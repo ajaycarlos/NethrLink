@@ -4,9 +4,13 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -293,6 +297,85 @@ public:
             }
         }
         CloseClipboard();
+    }
+
+    uint64_t clipboard_sequence() const override {
+        return static_cast<uint64_t>(GetClipboardSequenceNumber());
+    }
+
+    std::vector<std::string> get_clipboard_files() override {
+        std::vector<std::string> out;
+        if (!IsClipboardFormatAvailable(CF_HDROP)) return out;
+        if (!OpenClipboard(nullptr)) return out;
+        HDROP hDrop = static_cast<HDROP>(GetClipboardData(CF_HDROP));
+        if (hDrop) {
+            UINT count = DragQueryFileW(hDrop, 0xFFFFFFFFu, nullptr, 0);
+            for (UINT i = 0; i < count; ++i) {
+                UINT len = DragQueryFileW(hDrop, i, nullptr, 0);
+                if (len == 0) continue;
+                std::wstring ws(len + 1, L'\0');
+                if (DragQueryFileW(hDrop, i, ws.data(), len + 1) > 0) {
+                    ws.resize(len);
+                    int u8len = WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, nullptr, 0, nullptr, nullptr);
+                    if (u8len > 1) {
+                        std::string u8(static_cast<size_t>(u8len - 1), '\0');
+                        WideCharToMultiByte(CP_UTF8, 0, ws.c_str(), -1, u8.data(), u8len, nullptr, nullptr);
+                        std::error_code ec;
+                        if (std::filesystem::is_regular_file(u8, ec)) {
+                            out.push_back(std::move(u8));
+                        }
+                    }
+                }
+            }
+        }
+        CloseClipboard();
+        return out;
+    }
+
+    bool set_clipboard_files(const std::vector<std::string>& paths) override {
+        if (paths.empty()) return false;
+        std::vector<std::wstring> wpaths;
+        size_t total_chars = 1; // double-null terminator
+        for (const auto& p : paths) {
+            int wlen = MultiByteToWideChar(CP_UTF8, 0, p.c_str(), -1, nullptr, 0);
+            if (wlen > 1) {
+                std::wstring ws(static_cast<size_t>(wlen), L'\0');
+                MultiByteToWideChar(CP_UTF8, 0, p.c_str(), -1, ws.data(), wlen);
+                ws.resize(static_cast<size_t>(wlen - 1));
+                total_chars += ws.size() + 1;
+                wpaths.push_back(std::move(ws));
+            }
+        }
+        if (wpaths.empty()) return false;
+        size_t bytes = sizeof(DROPFILES) + total_chars * sizeof(wchar_t);
+        HGLOBAL hMem = GlobalAlloc(GHND, bytes);
+        if (!hMem) return false;
+        auto* df = static_cast<DROPFILES*>(GlobalLock(hMem));
+        if (!df) {
+            GlobalFree(hMem);
+            return false;
+        }
+        df->pFiles = sizeof(DROPFILES);
+        df->fWide = TRUE;
+        wchar_t* dst = reinterpret_cast<wchar_t*>(reinterpret_cast<uint8_t*>(df) + sizeof(DROPFILES));
+        for (const auto& wp : wpaths) {
+            std::memcpy(dst, wp.data(), (wp.size() + 1) * sizeof(wchar_t));
+            dst += wp.size() + 1;
+        }
+        *dst = L'\0';
+        GlobalUnlock(hMem);
+        if (!OpenClipboard(nullptr)) {
+            GlobalFree(hMem);
+            return false;
+        }
+        EmptyClipboard();
+        if (!SetClipboardData(CF_HDROP, hMem)) {
+            GlobalFree(hMem);
+            CloseClipboard();
+            return false;
+        }
+        CloseClipboard();
+        return true;
     }
 
     std::string backend_name() const override {

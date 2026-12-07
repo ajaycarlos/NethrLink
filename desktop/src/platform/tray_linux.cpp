@@ -15,6 +15,7 @@ public:
         callbacks_ = callbacks;
         assets_dir_ = assets_dir;
 #ifdef NETHRLINK_HAS_APPINDICATOR
+        if (initialized_) return true;
         if (!gtk_init_check(nullptr, nullptr)) {
             return false;
         }
@@ -63,6 +64,7 @@ public:
         }));
 
         app_indicator_set_menu(indicator_, GTK_MENU(menu_));
+        g_object_ref_sink(menu_);
         initialized_ = true;
 #endif
         return true;
@@ -94,8 +96,21 @@ public:
 #ifdef NETHRLINK_HAS_APPINDICATOR
         if (indicator_) {
             app_indicator_set_status(indicator_, APP_INDICATOR_STATUS_PASSIVE);
+            for (int i = 0; i < 16 && gtk_events_pending(); ++i) {
+                gtk_main_iteration_do(FALSE);
+            }
             g_object_unref(indicator_);
             indicator_ = nullptr;
+        }
+        if (menu_) {
+            if (GTK_IS_WIDGET(menu_)) {
+                gtk_widget_destroy(menu_);
+            }
+            g_object_unref(menu_);
+            menu_ = nullptr;
+        }
+        for (int i = 0; i < 16 && gtk_events_pending(); ++i) {
+            gtk_main_iteration_do(FALSE);
         }
         initialized_ = false;
 #endif

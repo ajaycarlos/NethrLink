@@ -41,6 +41,14 @@ public:
     virtual std::string get_clipboard_text() = 0;
     virtual void set_clipboard_text(const std::string& text) = 0;
 
+    // Monotonic counter incremented when OS clipboard contents change.
+    virtual uint64_t clipboard_sequence() const { return 0; }
+    virtual std::vector<std::string> get_clipboard_files() { return {}; }
+    virtual bool set_clipboard_files(const std::vector<std::string>& paths) {
+        (void)paths;
+        return false;
+    }
+
     virtual std::string backend_name() const = 0;
 };
 

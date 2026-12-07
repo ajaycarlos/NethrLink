@@ -76,12 +76,14 @@ set(DESKTOP_SOURCES
 if(WIN32)
     list(APPEND DESKTOP_SOURCES
         src/platform/input_hook_win32.cpp
+        src/platform/single_instance_win32.cpp
         src/platform/tray_win32.cpp
         resources/nethrlink.rc
     )
 else()
     list(APPEND DESKTOP_SOURCES
         src/platform/input_hook_linux.cpp
+        src/platform/single_instance_linux.cpp
         src/platform/tray_linux.cpp
     )
 endif()
@@ -132,6 +134,7 @@ else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(X11_DEPS REQUIRED x11 xfixes xtst xi xrandr gl)
     pkg_check_modules(TRAY_DEPS gtk+-3.0 ayatana-appindicator3-0.1)
+    pkg_check_modules(GIO_DEPS gio-2.0)
 
     target_include_directories(nethrlink PRIVATE ${X11_DEPS_INCLUDE_DIRS})
     target_link_libraries(nethrlink PRIVATE ${X11_DEPS_LIBRARIES} pthread dl)
@@ -140,5 +143,11 @@ else()
         target_compile_definitions(nethrlink PRIVATE NETHRLINK_HAS_APPINDICATOR=1)
         target_include_directories(nethrlink PRIVATE ${TRAY_DEPS_INCLUDE_DIRS})
         target_link_libraries(nethrlink PRIVATE ${TRAY_DEPS_LIBRARIES})
+    endif()
+
+    if(GIO_DEPS_FOUND)
+        target_compile_definitions(nethrlink PRIVATE NETHRLINK_HAS_GIO=1)
+        target_include_directories(nethrlink PRIVATE ${GIO_DEPS_INCLUDE_DIRS})
+        target_link_libraries(nethrlink PRIVATE ${GIO_DEPS_LIBRARIES})
     endif()
 endif()

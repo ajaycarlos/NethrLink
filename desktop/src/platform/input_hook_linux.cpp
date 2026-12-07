@@ -5,6 +5,7 @@
 // Prevent X11's `typedef unsigned char KeyCode;` and `None` macro from colliding with nethrlink types.
 #define KeyCode X11_KeyCode
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
@@ -15,6 +16,10 @@
 #undef KeyCode
 #undef None
 
+#ifdef NETHRLINK_HAS_GIO
+#include <gio/gio.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -23,8 +28,11 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <linux/input.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -127,9 +135,123 @@ uint32_t keysym_to_unicode(KeySym ks) {
         return static_cast<uint32_t>(ks);
     }
     if ((ks & 0xFF000000u) == 0x01000000u) {
-        return static_cast<uint32_t>(ks & 0x00FFFFFFu);
+        uint32_t cp = static_cast<uint32_t>(ks & 0x00FFFFFFu);
+        if (cp >= 0x20 && cp != 0x7F && !(cp >= 0x80 && cp <= 0x9F)) {
+            return cp;
+        }
     }
     return 0;
+}
+
+bool is_non_text_keycode(nethrlink::KeyCode kc) noexcept {
+    using K = nethrlink::KeyCode;
+    switch (kc) {
+        case K::Enter:
+        case K::Escape:
+        case K::Backspace:
+        case K::Tab:
+        case K::CapsLock:
+        case K::PrintScreen:
+        case K::ScrollLock:
+        case K::Pause:
+        case K::Insert:
+        case K::Home:
+        case K::PageUp:
+        case K::Delete:
+        case K::End:
+        case K::PageDown:
+        case K::Right:
+        case K::Left:
+        case K::Down:
+        case K::Up:
+        case K::LeftCtrl:
+        case K::LeftShift:
+        case K::LeftAlt:
+        case K::LeftSuper:
+        case K::RightCtrl:
+        case K::RightShift:
+        case K::RightAlt:
+        case K::RightSuper:
+        case K::VolumeUp:
+        case K::VolumeDown:
+        case K::Mute:
+        case K::MediaPlayPause:
+        case K::BrowserBack:
+        case K::AppHome:
+        case K::AppSwitch:
+            return true;
+        default:
+            return (kc >= K::F1 && kc <= K::F12);
+    }
+}
+
+std::string url_decode(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (size_t i = 0; i < in.size(); ++i) {
+        if (in[i] == '%' && i + 2 < in.size()) {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                return -1;
+            };
+            int hi = hex(in[i + 1]);
+            int lo = hex(in[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(in[i]);
+    }
+    return out;
+}
+
+std::string url_encode_path(const std::string& path) {
+    std::string out = "file://";
+    static const char kHex[] = "0123456789ABCDEF";
+    for (unsigned char c : path) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
+            out.push_back(static_cast<char>(c));
+        } else {
+            out.push_back('%');
+            out.push_back(kHex[(c >> 4) & 0x0F]);
+            out.push_back(kHex[c & 0x0F]);
+        }
+    }
+    return out;
+}
+
+std::vector<std::string> parse_uri_list_payload(const std::string& raw, bool gnome_format) {
+    std::vector<std::string> paths;
+    size_t pos = 0;
+    bool first_line = true;
+    while (pos < raw.size()) {
+        size_t end = raw.find('\n', pos);
+        if (end == std::string::npos) end = raw.size();
+        std::string line = raw.substr(pos, end - pos);
+        pos = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) {
+            line.pop_back();
+        }
+        if (line.empty() || line[0] == '#') continue;
+        if (gnome_format && first_line) {
+            first_line = false;
+            if (line == "copy" || line == "cut") continue;
+        }
+        first_line = false;
+        if (line.rfind("file://", 0) == 0) {
+            std::string p = url_decode(line.substr(7));
+            std::error_code ec;
+            if (!p.empty() && std::filesystem::is_regular_file(p, ec)) {
+                paths.push_back(std::move(p));
+            }
+        }
+    }
+    return paths;
 }
 
 class LinuxInputHook final : public IInputHook {
@@ -152,6 +274,21 @@ public:
 
         int xfixes_ev = 0, xfixes_err = 0;
         xfixes_ready_ = (XFixesQueryExtension(dpy_, &xfixes_ev, &xfixes_err) != False);
+        xfixes_ev_base_ = xfixes_ev;
+
+        atom_clipboard_ = XInternAtom(dpy_, "CLIPBOARD", False);
+        atom_targets_ = XInternAtom(dpy_, "TARGETS", False);
+        atom_uri_list_ = XInternAtom(dpy_, "text/uri-list", False);
+        atom_gnome_files_ = XInternAtom(dpy_, "x-special/gnome-copied-files", False);
+        atom_utf8_ = XInternAtom(dpy_, "UTF8_STRING", False);
+        atom_prop_ = XInternAtom(dpy_, "NETHRLINK_CLIP_PROP", False);
+
+        sel_win_ = XCreateSimpleWindow(dpy_, root_, -10, -10, 1, 1, 0, 0, 0);
+        if (xfixes_ready_ && atom_clipboard_ != 0L) {
+            XFixesSelectSelectionInput(dpy_, root_, atom_clipboard_, XFixesSetSelectionOwnerNotifyMask);
+        }
+
+        init_cinnamon_gestures_guard();
 
         // Create a 1x1 transparent cursor used during XGrabPointer so X11 hides
         // the cursor without relying solely on XFixes hide-refcounts.
@@ -207,11 +344,17 @@ public:
 
     void shutdown() override {
         set_remote_capture(false);
+        restore_cinnamon_gestures_if_needed();
+        cleanup_cinnamon_gestures_guard();
         for (int fd : evdev_fds_) {
             if (fd >= 0) ::close(fd);
         }
         evdev_fds_.clear();
         if (dpy_) {
+            if (sel_win_ != 0L) {
+                XDestroyWindow(dpy_, sel_win_);
+                sel_win_ = 0L;
+            }
             if (blank_cursor_ != 0L) {
                 XFreeCursor(dpy_, blank_cursor_);
                 blank_cursor_ = 0L;
@@ -368,9 +511,23 @@ public:
             }
         };
 
+        const bool capture_at_start = remote_capture_;
         while (XPending(dpy_) > 0) {
             XEvent ev{};
             XNextEvent(dpy_, &ev);
+
+            if (xfixes_ready_ && ev.type == xfixes_ev_base_ + XFixesSelectionNotify) {
+                auto* xfe = reinterpret_cast<XFixesSelectionNotifyEvent*>(&ev);
+                if (xfe->selection == atom_clipboard_) {
+                    ++clipboard_seq_;
+                }
+                continue;
+            }
+
+            if (ev.type == SelectionRequest && ev.xselectionrequest.requestor != 0L) {
+                handle_selection_request(ev.xselectionrequest);
+                continue;
+            }
 
             if (xi2_ready_ && ev.type == GenericEvent && ev.xcookie.extension == xi_opcode_) {
                 if (XGetEventData(dpy_, &ev.xcookie)) {
@@ -434,6 +591,10 @@ public:
                     }
                     XFreeEventData(dpy_, &ev.xcookie);
                 }
+                if (remote_capture_ != capture_at_start) {
+                    drain_grabbed_events();
+                    break;
+                }
                 continue;
             }
 
@@ -479,9 +640,12 @@ public:
                     }
                     unsigned int st = ev.xkey.state;
                     uint32_t uc = 0;
-                    if (down && !(st & (ControlMask | Mod1Mask | Mod4Mask))) {
-                        if (str_len == 1 && static_cast<unsigned char>(str_buf[0]) >= 0x20) {
-                            uc = static_cast<unsigned char>(str_buf[0]);
+                    if (down && !is_non_text_keycode(kc) && !(st & (ControlMask | Mod1Mask | Mod4Mask))) {
+                        if (str_len == 1) {
+                            unsigned char ch = static_cast<unsigned char>(str_buf[0]);
+                            if (ch >= 0x20 && ch != 0x7F) {
+                                uc = ch;
+                            }
                         } else if (shifted_ks != NoSymbol) {
                             uc = keysym_to_unicode(shifted_ks);
                         } else {
@@ -495,10 +659,18 @@ public:
                             std::fprintf(stderr, "[NethrLink][Hook] Panic hotkey Ctrl+Alt+Shift+Esc pressed\n");
                         }
                         if (callbacks_.on_panic_hotkey) callbacks_.on_panic_hotkey();
+                        if (remote_capture_ != capture_at_start) {
+                            drain_grabbed_events();
+                            break;
+                        }
                         break;
                     }
                     if (callbacks_.on_key_event && kc != nethrlink::KeyCode::Unknown) {
                         callbacks_.on_key_event(kc, down, uc);
+                    }
+                    if (remote_capture_ != capture_at_start) {
+                        drain_grabbed_events();
+                        break;
                     }
                     break;
                 }
@@ -570,6 +742,8 @@ public:
                 xfixes_hidden_ = true;
             }
 
+            disable_cinnamon_gestures_if_enabled();
+            drain_grabbed_events();
             warp_remote_to_center();
             if (verbose_) {
                 std::fprintf(stderr,
@@ -592,6 +766,7 @@ public:
                 xfixes_hidden_ = false;
             }
 
+            restore_cinnamon_gestures_if_needed();
             XSync(dpy_, False);
             drain_grabbed_events();
             if (verbose_) {
@@ -648,7 +823,49 @@ public:
     }
 
     void set_clipboard_text(const std::string& text) override {
+        owned_file_paths_.clear();
+        owned_uri_list_.clear();
+        owned_gnome_files_.clear();
         SDL_SetClipboardText(text.c_str());
+    }
+
+    uint64_t clipboard_sequence() const override {
+        return clipboard_seq_;
+    }
+
+    std::vector<std::string> get_clipboard_files() override {
+        if (!dpy_ || sel_win_ == 0L || atom_clipboard_ == 0L) return {};
+        Window owner = XGetSelectionOwner(dpy_, atom_clipboard_);
+        if (owner == 0L) return {};
+        if (owner == sel_win_) {
+            return owned_file_paths_;
+        }
+        std::string gnome_raw = query_x11_selection(atom_gnome_files_);
+        if (!gnome_raw.empty()) {
+            auto files = parse_uri_list_payload(gnome_raw, true);
+            if (!files.empty()) return files;
+        }
+        std::string uri_raw = query_x11_selection(atom_uri_list_);
+        if (!uri_raw.empty()) {
+            return parse_uri_list_payload(uri_raw, false);
+        }
+        return {};
+    }
+
+    bool set_clipboard_files(const std::vector<std::string>& paths) override {
+        if (!dpy_ || sel_win_ == 0L || atom_clipboard_ == 0L || paths.empty()) return false;
+        owned_file_paths_ = paths;
+        owned_uri_list_.clear();
+        owned_gnome_files_ = "copy\n";
+        for (size_t i = 0; i < paths.size(); ++i) {
+            std::string uri = url_encode_path(paths[i]);
+            owned_uri_list_ += uri + "\r\n";
+            owned_gnome_files_ += uri;
+            if (i + 1 < paths.size()) owned_gnome_files_ += "\n";
+        }
+        XSetSelectionOwner(dpy_, atom_clipboard_, sel_win_, CurrentTime);
+        XFlush(dpy_);
+        return XGetSelectionOwner(dpy_, atom_clipboard_) == sel_win_;
     }
 
     std::string backend_name() const override {
@@ -657,6 +874,150 @@ public:
     }
 
 private:
+    std::string query_x11_selection(Atom target_atom) {
+        if (!dpy_ || sel_win_ == 0L || target_atom == 0L) return {};
+        XDeleteProperty(dpy_, sel_win_, atom_prop_);
+        XConvertSelection(dpy_, atom_clipboard_, target_atom, atom_prop_, sel_win_, CurrentTime);
+        XFlush(dpy_);
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(120);
+        while (std::chrono::steady_clock::now() < deadline) {
+            XEvent ev{};
+            if (XCheckTypedWindowEvent(dpy_, sel_win_, SelectionNotify, &ev)) {
+                if (ev.xselection.property == 0L) return {};
+                Atom actual_type = 0L;
+                int actual_format = 0;
+                unsigned long nitems = 0, bytes_after = 0;
+                unsigned char* prop_data = nullptr;
+                std::string result;
+                if (XGetWindowProperty(
+                        dpy_, sel_win_, atom_prop_, 0, 65536, True, AnyPropertyType,
+                        &actual_type, &actual_format, &nitems, &bytes_after, &prop_data) == Success &&
+                    prop_data) {
+                    if (actual_format == 8 && nitems > 0) {
+                        result.assign(reinterpret_cast<const char*>(prop_data), nitems);
+                    }
+                    XFree(prop_data);
+                }
+                return result;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        return {};
+    }
+
+    void handle_selection_request(const XSelectionRequestEvent& req) {
+        XEvent reply{};
+        reply.type = SelectionNotify;
+        reply.xselection.display = req.display;
+        reply.xselection.requestor = req.requestor;
+        reply.xselection.selection = req.selection;
+        reply.xselection.target = req.target;
+        reply.xselection.time = req.time;
+        reply.xselection.property = 0L;
+
+        if (req.selection == atom_clipboard_ && !owned_file_paths_.empty()) {
+            Atom prop = (req.property != 0L) ? req.property : req.target;
+            if (req.target == atom_targets_) {
+                Atom targets[] = {atom_targets_, atom_uri_list_, atom_gnome_files_, atom_utf8_, XA_STRING};
+                XChangeProperty(dpy_, req.requestor, prop, XA_ATOM, 32, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(targets),
+                                static_cast<int>(sizeof(targets) / sizeof(targets[0])));
+                reply.xselection.property = prop;
+            } else if (req.target == atom_uri_list_) {
+                XChangeProperty(dpy_, req.requestor, prop, atom_uri_list_, 8, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(owned_uri_list_.data()),
+                                static_cast<int>(owned_uri_list_.size()));
+                reply.xselection.property = prop;
+            } else if (req.target == atom_gnome_files_) {
+                XChangeProperty(dpy_, req.requestor, prop, atom_gnome_files_, 8, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(owned_gnome_files_.data()),
+                                static_cast<int>(owned_gnome_files_.size()));
+                reply.xselection.property = prop;
+            } else if (req.target == atom_utf8_ || req.target == XA_STRING) {
+                std::string joined;
+                for (size_t i = 0; i < owned_file_paths_.size(); ++i) {
+                    joined += owned_file_paths_[i];
+                    if (i + 1 < owned_file_paths_.size()) joined += "\n";
+                }
+                XChangeProperty(dpy_, req.requestor, prop, req.target, 8, PropModeReplace,
+                                reinterpret_cast<const unsigned char*>(joined.data()),
+                                static_cast<int>(joined.size()));
+                reply.xselection.property = prop;
+            }
+        }
+        XSendEvent(dpy_, req.requestor, False, 0, &reply);
+        XFlush(dpy_);
+    }
+
+    std::string gesture_marker_path() const {
+        const char* home = std::getenv("HOME");
+        std::filesystem::path dir = home ? (std::filesystem::path(home) / ".config" / "nethrlink") : std::filesystem::current_path();
+        return (dir / ".restore_cinnamon_gestures").string();
+    }
+
+    void init_cinnamon_gestures_guard() {
+#ifdef NETHRLINK_HAS_GIO
+        GSettingsSchemaSource* src = g_settings_schema_source_get_default();
+        if (!src) return;
+        GSettingsSchema* schema = g_settings_schema_source_lookup(src, "org.cinnamon.gestures", TRUE);
+        if (!schema) return;
+        cinnamon_gestures_ = g_settings_new_full(schema, nullptr, nullptr);
+        g_settings_schema_unref(schema);
+        if (cinnamon_gestures_) {
+            std::error_code ec;
+            std::string marker = gesture_marker_path();
+            if (std::filesystem::exists(marker, ec)) {
+                g_settings_set_boolean(cinnamon_gestures_, "enabled", TRUE);
+                g_settings_sync();
+                std::filesystem::remove(marker, ec);
+            }
+        }
+#endif
+    }
+
+    void disable_cinnamon_gestures_if_enabled() {
+#ifdef NETHRLINK_HAS_GIO
+        if (!cinnamon_gestures_ || cinnamon_gestures_disabled_by_us_) return;
+        if (g_settings_get_boolean(cinnamon_gestures_, "enabled")) {
+            std::error_code ec;
+            std::filesystem::path mp(gesture_marker_path());
+            std::filesystem::create_directories(mp.parent_path(), ec);
+            std::ofstream ofs(mp, std::ios::trunc);
+            if (ofs) ofs << "1\n";
+            g_settings_set_boolean(cinnamon_gestures_, "enabled", FALSE);
+            g_settings_sync();
+            cinnamon_gestures_disabled_by_us_ = true;
+            if (verbose_) {
+                std::fprintf(stderr, "[NethrLink][Hook] Temporarily paused Cinnamon touchpad gestures for remote ownership\n");
+            }
+        }
+#endif
+    }
+
+    void restore_cinnamon_gestures_if_needed() {
+#ifdef NETHRLINK_HAS_GIO
+        if (!cinnamon_gestures_ || !cinnamon_gestures_disabled_by_us_) return;
+        g_settings_set_boolean(cinnamon_gestures_, "enabled", TRUE);
+        g_settings_sync();
+        cinnamon_gestures_disabled_by_us_ = false;
+        std::error_code ec;
+        std::filesystem::remove(gesture_marker_path(), ec);
+        if (verbose_) {
+            std::fprintf(stderr, "[NethrLink][Hook] Restored Cinnamon touchpad gestures for LocalPc\n");
+        }
+#endif
+    }
+
+    void cleanup_cinnamon_gestures_guard() {
+#ifdef NETHRLINK_HAS_GIO
+        if (cinnamon_gestures_) {
+            g_object_unref(cinnamon_gestures_);
+            cinnamon_gestures_ = nullptr;
+        }
+#endif
+    }
+
     bool is_outer_edge(const ScreenNode& cur, int gx, int gy, Edge edge) const {
         int probe_x = gx;
         int probe_y = gy;
@@ -750,8 +1111,24 @@ private:
     HookCallbacks callbacks_;
     Display* dpy_ = nullptr;
     Window root_ = 0;
+    Window sel_win_ = 0;
     Cursor blank_cursor_ = 0;
     int xi_opcode_ = 0;
+    int xfixes_ev_base_ = 0;
+    Atom atom_clipboard_ = 0;
+    Atom atom_targets_ = 0;
+    Atom atom_uri_list_ = 0;
+    Atom atom_gnome_files_ = 0;
+    Atom atom_utf8_ = 0;
+    Atom atom_prop_ = 0;
+    uint64_t clipboard_seq_ = 1;
+    std::vector<std::string> owned_file_paths_;
+    std::string owned_uri_list_;
+    std::string owned_gnome_files_;
+#ifdef NETHRLINK_HAS_GIO
+    GSettings* cinnamon_gestures_ = nullptr;
+    bool cinnamon_gestures_disabled_by_us_ = false;
+#endif
     bool xi2_ready_ = false;
     bool xfixes_ready_ = false;
     bool xfixes_hidden_ = false;

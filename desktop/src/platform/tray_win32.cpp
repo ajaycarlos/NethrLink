@@ -14,6 +14,7 @@ namespace nethrlink::desktop {
 namespace {
 
 constexpr UINT kTrayMsg = WM_APP + 42;
+constexpr UINT kTrayShowExistingMsg = WM_APP + 43;
 constexpr UINT kCmdShow = 1001;
 constexpr UINT kCmdReclaim = 1002;
 constexpr UINT kCmdDisconnect = 1003;
@@ -24,6 +25,7 @@ public:
     bool initialize(const TrayCallbacks& callbacks, const std::string& assets_dir) override {
         callbacks_ = callbacks;
         (void)assets_dir;
+        if (added_) return true;
 
         HINSTANCE hInst = GetModuleHandleW(nullptr);
         WNDCLASSW wc{};
@@ -83,11 +85,16 @@ public:
             DestroyWindow(hwnd_);
             hwnd_ = nullptr;
         }
+        UnregisterClassW(L"NethrLinkTrayWindowClass", GetModuleHandleW(nullptr));
     }
 
 private:
     static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         auto* self = reinterpret_cast<Win32TrayIcon*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (msg == kTrayShowExistingMsg && self) {
+            if (self->callbacks_.on_show_window) self->callbacks_.on_show_window();
+            return 0;
+        }
         if (msg == kTrayMsg && self) {
             if (lp == WM_LBUTTONDBLCLK && self->callbacks_.on_show_window) {
                 self->callbacks_.on_show_window();

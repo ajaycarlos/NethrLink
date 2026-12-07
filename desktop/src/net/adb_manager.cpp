@@ -26,7 +26,7 @@ namespace nethrlink::desktop {
 
 namespace {
 
-std::string run_command_capture(const std::string& cmd, int& exit_code) {
+std::string run_command_capture(const std::string& cmd, int& exit_code, const std::atomic<bool>* running_flag = nullptr) {
     exit_code = -1;
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa{};
@@ -96,6 +96,10 @@ std::string run_command_capture(const std::string& cmd, int& exit_code) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4000);
     bool timed_out = false;
     while (true) {
+        if (running_flag && !running_flag->load()) {
+            timed_out = true;
+            break;
+        }
         auto now = std::chrono::steady_clock::now();
         if (now >= deadline) {
             timed_out = true;
@@ -103,7 +107,7 @@ std::string run_command_capture(const std::string& cmd, int& exit_code) {
         }
         int rem_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
         struct pollfd pfd{pipefd[0], POLLIN, 0};
-        int pr = ::poll(&pfd, 1, std::max(1, rem_ms));
+        int pr = ::poll(&pfd, 1, std::min(100, std::max(1, rem_ms)));
         if (pr > 0) {
             ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
             if (n > 0) {
@@ -212,7 +216,7 @@ bool AdbManager::remove_forward(const std::string& serial, uint16_t local_port) 
 
 std::vector<ManagedDevice> AdbManager::query_devices() {
     int code = -1;
-    std::string output = run_command_capture(quote_path(adb_path_) + " devices -l", code);
+    std::string output = run_command_capture(quote_path(adb_path_) + " devices -l", code, &running_);
     if (code != 0) {
         adb_available_.store(false);
         return {};
