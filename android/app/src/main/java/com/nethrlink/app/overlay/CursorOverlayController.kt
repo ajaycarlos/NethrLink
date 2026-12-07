@@ -9,6 +9,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Log
@@ -17,7 +18,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import com.nethrlink.app.accessibility.NethrAccessibilityService
+import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -43,6 +46,7 @@ object CursorOverlayController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val smoother = CursorMotionSmoother()
     private val frameScheduled = AtomicBoolean(false)
+    private val lifecycleGen = AtomicLong(0L)
 
     @Volatile
     private var appContext: Context? = null
@@ -57,6 +61,8 @@ object CursorOverlayController {
     private var cursorView: CursorOverlayView? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var hostMode: HostMode = HostMode.NONE
+    private var attachedA11yRef: WeakReference<NethrAccessibilityService>? = null
+    private var attachedAtMs: Long = 0L
 
     @Volatile
     private var screenWidth = 1080
@@ -74,26 +80,50 @@ object CursorOverlayController {
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
+        val gen = lifecycleGen.incrementAndGet()
         serviceActive = true
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        val setup = Runnable {
+            if (!serviceActive || lifecycleGen.get() != gen) return@Runnable
             mainChoreographer = Choreographer.getInstance()
             refreshDisplayBounds()
             ensureBestOverlayHost(initialVisible = false)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            setup.run()
         } else {
-            mainHandler.post {
-                mainChoreographer = Choreographer.getInstance()
-                refreshDisplayBounds()
-                ensureBestOverlayHost(initialVisible = false)
-            }
+            mainHandler.post(setup)
+        }
+    }
+
+    fun resetForNewSession(context: Context? = null) {
+        context?.let { appContext = it.applicationContext }
+        if (!serviceActive && appContext != null) {
+            initialize(appContext!!)
+            return
+        }
+        mainHandler.post {
+            if (!serviceActive) return@post
+            mainChoreographer = mainChoreographer ?: Choreographer.getInstance()
+            refreshDisplayBounds()
+            smoother.invalidateCommittedLayout()
+            frameScheduled.set(false)
+            ensureBestOverlayHost(initialVisible = false)
         }
     }
 
     fun shutdown() {
+        val gen = lifecycleGen.incrementAndGet()
         serviceActive = false
         frameScheduled.set(false)
-        mainHandler.post {
+        val cleanup = Runnable {
+            if (lifecycleGen.get() != gen) return@Runnable
             mainChoreographer?.removeFrameCallback(frameCallback)
             removeOverlayInternal()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            cleanup.run()
+        } else {
+            mainHandler.post(cleanup)
         }
     }
 
@@ -101,9 +131,10 @@ object CursorOverlayController {
         if (!serviceActive) return
         mainHandler.post {
             if (!serviceActive) return@post
-            val a11yRunning = NethrAccessibilityService.current() != null
-            val desired = resolveDesiredHostMode(a11yRunning)
-            if (desired != hostMode) {
+            val a11y = NethrAccessibilityService.current()
+            val desired = resolveDesiredHostMode(a11y != null)
+            val a11yInstanceChanged = a11y != null && attachedA11yRef?.get() !== a11y
+            if (desired != hostMode || a11yInstanceChanged) {
                 val wasVisible = cursorView?.visibility == View.VISIBLE
                 val (rx, ry) = smoother.currentRenderPx()
                 val hotspot = smoother.currentHotspotPx()
@@ -184,7 +215,11 @@ object CursorOverlayController {
             return
         }
 
-        if (cursorView == null || shouldUpgradeToAccessibilityHost()) {
+        if (cursorView == null || shouldUpgradeToAccessibilityHost() || isViewStaleDetached()) {
+            if (isViewStaleDetached()) {
+                removeOverlayInternal()
+                smoother.invalidateCommittedLayout()
+            }
             ensureBestOverlayHost(
                 initialX = step.layoutX,
                 initialY = step.layoutY,
@@ -205,8 +240,10 @@ object CursorOverlayController {
             sizeChanged = true
         }
 
-        if (step.visibilityChanged && view.visibility != View.VISIBLE) {
+        if (view.visibility != View.VISIBLE) {
             view.visibility = View.VISIBLE
+            view.alpha = 1.0f
+            view.invalidate()
         }
 
         if (step.layoutChanged || sizeChanged) {
@@ -230,7 +267,13 @@ object CursorOverlayController {
     }
 
     private fun shouldUpgradeToAccessibilityHost(): Boolean {
-        return hostMode != HostMode.ACCESSIBILITY_OVERLAY && NethrAccessibilityService.current() != null
+        val a11y = NethrAccessibilityService.current() ?: return false
+        return hostMode != HostMode.ACCESSIBILITY_OVERLAY || attachedA11yRef?.get() !== a11y
+    }
+
+    private fun isViewStaleDetached(): Boolean {
+        val v = cursorView ?: return false
+        return !v.isAttachedToWindow && (SystemClock.elapsedRealtime() - attachedAtMs) > 350L
     }
 
     private fun resolveDesiredHostMode(a11yRunning: Boolean): HostMode {
@@ -244,13 +287,14 @@ object CursorOverlayController {
         initialY: Int = 0,
         initialVisible: Boolean = false
     ) {
-        val a11yRunning = NethrAccessibilityService.current() != null
-        val desired = resolveDesiredHostMode(a11yRunning)
+        val a11y = NethrAccessibilityService.current()
+        val desired = resolveDesiredHostMode(a11y != null)
         if (desired == HostMode.NONE) {
             if (cursorView != null) removeOverlayInternal()
             return
         }
-        if (cursorView != null && hostMode == desired) {
+        val sameA11y = (desired != HostMode.ACCESSIBILITY_OVERLAY) || (attachedA11yRef?.get() === a11y)
+        if (cursorView != null && hostMode == desired && sameA11y && !isViewStaleDetached()) {
             return
         }
         if (cursorView != null) {
@@ -318,6 +362,8 @@ object CursorOverlayController {
             cursorView = view
             overlayParams = params
             hostMode = desiredMode
+            attachedA11yRef = if (desiredMode == HostMode.ACCESSIBILITY_OVERLAY && a11y != null) WeakReference(a11y) else null
+            attachedAtMs = SystemClock.elapsedRealtime()
         } else if (desiredMode == HostMode.ACCESSIBILITY_OVERLAY && Settings.canDrawOverlays(ctx)) {
             // Fallback to APPLICATION_OVERLAY if Accessibility WindowManager rejects addView
             val appCtx = appContext ?: return
@@ -351,6 +397,8 @@ object CursorOverlayController {
                 cursorView = fallbackView
                 overlayParams = fallbackParams
                 hostMode = HostMode.APPLICATION_OVERLAY
+                attachedA11yRef = null
+                attachedAtMs = SystemClock.elapsedRealtime()
             }
         }
     }
@@ -369,6 +417,8 @@ object CursorOverlayController {
         overlayParams = null
         activeWindowManager = null
         hostMode = HostMode.NONE
+        attachedA11yRef = null
+        attachedAtMs = 0L
     }
 
     private fun refreshDisplayBounds(

@@ -26,9 +26,14 @@ object AdbInputBridge {
     private val bridgeActive = AtomicBoolean(false)
     private val lastProbeMs = AtomicLong(0L)
     private val probeInFlight = AtomicBoolean(false)
+    private val sessionEpoch = AtomicLong(1L)
 
     private var persistentSocket: Socket? = null
     private var persistentWriter: PrintWriter? = null
+
+    fun resetSession() {
+        sessionEpoch.incrementAndGet()
+    }
 
     fun refreshAvailabilityAsync(force: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -68,16 +73,21 @@ object AdbInputBridge {
      * returns false immediately when no bridge daemon is active so Accessibility handles it inline.
      */
     fun dispatchKeyEvent(ev: NethrProto.KeyEventPayload, onFallback: () -> Unit): Boolean {
+        if (ev.keyCode <= 0) return false
         if (!isBridgeActiveCached()) return false
         val androidKeyCode = KeyShortcutMapper.toAndroidKeyCode(ev.keyCode)
         if (androidKeyCode == 0) return false
         val metaState = KeyShortcutMapper.toAndroidMetaState(ev.modifiers)
         val action = if (ev.pressed) "DOWN" else "UP"
         val cmd = "KEY $action $androidKeyCode $metaState"
+        val epoch = sessionEpoch.get()
         executor.execute {
+            if (epoch != sessionEpoch.get()) return@execute
             if (!sendLineSync(cmd)) {
                 bridgeActive.set(false)
-                onFallback()
+                if (epoch == sessionEpoch.get()) {
+                    onFallback()
+                }
             }
         }
         return true

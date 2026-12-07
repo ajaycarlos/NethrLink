@@ -55,6 +55,32 @@ object TextEditHelper {
         return Pair(s, e)
     }
 
+    fun extractEffectiveEditableText(
+        rawText: String?,
+        hintText: String?,
+        isShowingHint: Boolean,
+        selStart: Int,
+        selEnd: Int
+    ): String {
+        if (isShowingHint) return ""
+        val txt = rawText ?: ""
+        if (txt.isEmpty()) return ""
+        if (!hintText.isNullOrEmpty() && txt == hintText && selStart <= 0 && selEnd <= 0) {
+            return ""
+        }
+        return txt
+    }
+
+    fun extractSelectedText(
+        effectiveText: String,
+        rawStart: Int,
+        rawEnd: Int
+    ): String {
+        if (effectiveText.isEmpty() || rawStart < 0 || rawEnd < 0) return ""
+        val (s, e) = normalizeSelection(effectiveText.length, rawStart, rawEnd)
+        return if (e > s) effectiveText.substring(s, e) else ""
+    }
+
     fun insertAtSelection(
         existing: String,
         rawStart: Int,

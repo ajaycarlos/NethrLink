@@ -100,4 +100,32 @@ class TextEditHelperTest {
         )
         assertEquals(Pair(6, 6), ctrlLeft)
     }
+
+    @Test
+    fun extractsHintAndSelectionSafelyForBrowserOmnibox() {
+        assertEquals(
+            "",
+            TextEditHelper.extractEffectiveEditableText(
+                rawText = "Search or type web address",
+                hintText = "Search or type web address",
+                isShowingHint = false,
+                selStart = -1,
+                selEnd = -1
+            )
+        )
+        assertEquals(
+            "",
+            TextEditHelper.extractEffectiveEditableText(
+                rawText = "Search",
+                hintText = null,
+                isShowingHint = true,
+                selStart = 0,
+                selEnd = 0
+            )
+        )
+        assertEquals(
+            "hello",
+            TextEditHelper.extractSelectedText("say hello world", 4, 9)
+        )
+    }
 }

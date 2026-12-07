@@ -80,6 +80,14 @@ class KeyShortcutMapperTest {
             AccessibilityAction.NONE,
             KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.A, pressed = false, cp = 'a'.code))
         )
+        assertEquals(
+            AccessibilityAction.NONE,
+            KeyShortcutMapper.resolveAccessibilityAction(key(0, cp = 0x7F))
+        )
+        assertEquals(
+            AccessibilityAction.NONE,
+            KeyShortcutMapper.resolveAccessibilityAction(key(0, cp = 0x85))
+        )
     }
 
     @Test

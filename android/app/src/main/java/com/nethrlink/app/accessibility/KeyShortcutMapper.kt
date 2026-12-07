@@ -231,10 +231,20 @@ object KeyShortcutMapper {
             HidKey.END -> if (!alt && !superKey) return AccessibilityAction.NAV_END
         }
 
-        if (!ctrl && !alt && !superKey && ev.unicodeCp >= 32) {
+        if (!ctrl && !alt && !superKey && isPrintableCodePoint(ev.unicodeCp)) {
             return AccessibilityAction.INSERT_TEXT
         }
 
         return AccessibilityAction.NONE
+    }
+
+    fun isPrintableCodePoint(cp: Int): Boolean {
+        if (cp < 32 || cp == 0x7F || cp in 0x80..0x9F || cp > 0x10FFFF) {
+            return false
+        }
+        if (cp in 0xD800..0xDFFF) {
+            return false
+        }
+        return true
     }
 }
