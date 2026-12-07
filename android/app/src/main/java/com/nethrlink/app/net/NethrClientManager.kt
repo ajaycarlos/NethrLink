@@ -148,7 +148,8 @@ class NethrClientManager internal constructor(
         @Volatile var udpJob: Job? = null,
         @Volatile var sessionKey: ByteArray? = null,
         @Volatile var encryptionActive: Boolean = false,
-        @Volatile var lastUdpSeq: Long = -1L
+        @Volatile var lastUdpSeq: Long = -1L,
+        @Volatile var lastReleaseAllAtMs: Long = 0L
     )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -651,7 +652,7 @@ class NethrClientManager internal constructor(
                             if (seq <= session.lastUdpSeq) continue
                             session.lastUdpSeq = seq
                             val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
-                            dispatchIncoming(session, pkt.header.msgType, plain, out)
+                            dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = true)
                         }
                     } catch (_: Throwable) {
                         break
@@ -736,7 +737,7 @@ class NethrClientManager internal constructor(
                         NethrProto.MsgType.DISCONNECT -> {
                             return
                         }
-                        else -> dispatchIncoming(session, pkt.header.msgType, plain, out)
+                        else -> dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = false)
                     }
                 }
                 if (offset > 0) {
@@ -777,11 +778,15 @@ class NethrClientManager internal constructor(
         session: ClientSession,
         msgType: Int,
         payload: ByteArray,
-        tcpOut: OutputStream
+        tcpOut: OutputStream,
+        fromUdp: Boolean = false
     ) {
         if (currentSession !== session) return
         when (msgType) {
             NethrProto.MsgType.POINTER_MOVE -> {
+                if (fromUdp && ((System.nanoTime() / 1_000_000L) - session.lastReleaseAllAtMs) < 40L) {
+                    return
+                }
                 NethrProto.deserializePointerMove(payload)?.let {
                     runCatching { listener.onCursorState(it.normX, it.normY, it.visible != 0) }
                 }
@@ -811,6 +816,7 @@ class NethrClientManager internal constructor(
                 }
             }
             NethrProto.MsgType.RELEASE_ALL -> {
+                session.lastReleaseAllAtMs = System.nanoTime() / 1_000_000L
                 runCatching { listener.onReleaseAll() }
                 runCatching { listener.onCursorState(0, 0, false) }
             }

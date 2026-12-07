@@ -64,6 +64,8 @@ class CursorMotionSmoother(
 
     fun currentRenderPx(): Pair<Float, Float> = synchronized(lock) { Pair(renderPxX, renderPxY) }
 
+    fun isTargetVisible(): Boolean = synchronized(lock) { targetVisible }
+
     fun normToPx(normX: Int, normY: Int): Pair<Float, Float> = synchronized(lock) {
         normToPxLocked(normX, normY)
     }
@@ -76,14 +78,19 @@ class CursorMotionSmoother(
         return Pair(px, py)
     }
 
-    fun updateTarget(normX: Int, normY: Int, visible: Boolean) {
+    /**
+     * Updates the cursor target. Returns `true` when transitioning from hidden to visible
+     * (i.e. entering `RemoteAndroid`).
+     */
+    fun updateTarget(normX: Int, normY: Int, visible: Boolean): Boolean {
         synchronized(lock) {
             if (!visible) {
                 targetVisible = false
                 hasTargetSample = false
                 lastFrameTimeNs = 0L
-                return
+                return false
             }
+            val enteredVisible = !targetVisible
             val (px, py) = normToPxLocked(normX, normY)
             targetPxX = px
             targetPxY = py
@@ -94,6 +101,7 @@ class CursorMotionSmoother(
                 lastFrameTimeNs = 0L
             }
             targetVisible = true
+            return enteredVisible
         }
     }
 

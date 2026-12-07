@@ -63,6 +63,43 @@ object CursorOverlayController {
     private var hostMode: HostMode = HostMode.NONE
     private var attachedA11yRef: WeakReference<NethrAccessibilityService>? = null
     private var attachedAtMs: Long = 0L
+    private var lastVerifiedEntryLogMs: Long = 0L
+
+    private val verifyVisibilityRunnable = Runnable {
+        if (!serviceActive || !smoother.isTargetVisible()) return@Runnable
+        val view = cursorView
+        val healthy = isViewHealthyForVisibleDisplay(view)
+        if (!healthy) {
+            val a11yOk = NethrAccessibilityService.current() != null
+            val overlayOk = appContext?.let { Settings.canDrawOverlays(it) } == true
+            Log.w(
+                TAG,
+                "Post-entry cursor visibility check failed: host=$hostMode view=${view != null} " +
+                    "attached=${view?.isAttachedToWindow} vis=${view?.visibility} " +
+                    "winVis=${view?.windowVisibility} size=${view?.width}x${view?.height} " +
+                    "a11y=$a11yOk overlayPerm=$overlayOk; forcing re-attach"
+            )
+            val (rx, ry) = smoother.currentRenderPx()
+            val hotspot = smoother.currentHotspotPx()
+            val lx = (rx - hotspot).roundToInt()
+            val ly = (ry - hotspot).roundToInt()
+            val prevMode = hostMode
+            removeOverlayInternal()
+            smoother.invalidateCommittedLayout()
+            if (prevMode == HostMode.ACCESSIBILITY_OVERLAY && overlayOk) {
+                attachOverlayInternal(lx, ly, initialVisible = true, forceApplicationOverlay = true)
+            } else {
+                ensureBestOverlayHost(initialX = lx, initialY = ly, initialVisible = true)
+            }
+        } else {
+            Log.i(
+                TAG,
+                "Verified cursor visible on RemoteAndroid: host=$hostMode " +
+                    "attached=${view?.isAttachedToWindow} winVis=${view?.windowVisibility} " +
+                    "size=${view?.width}x${view?.height}"
+            )
+        }
+    }
 
     @Volatile
     private var screenWidth = 1080
@@ -104,10 +141,21 @@ object CursorOverlayController {
         mainHandler.post {
             if (!serviceActive) return@post
             mainChoreographer = mainChoreographer ?: Choreographer.getInstance()
+            mainChoreographer?.removeFrameCallback(frameCallback)
             refreshDisplayBounds()
             smoother.invalidateCommittedLayout()
             frameScheduled.set(false)
-            ensureBestOverlayHost(initialVisible = false)
+            val wantVisible = smoother.isTargetVisible()
+            val (rx, ry) = smoother.currentRenderPx()
+            val hotspot = smoother.currentHotspotPx()
+            ensureBestOverlayHost(
+                initialX = (rx - hotspot).roundToInt(),
+                initialY = (ry - hotspot).roundToInt(),
+                initialVisible = wantVisible
+            )
+            if (wantVisible) {
+                scheduleNextFrame()
+            }
         }
     }
 
@@ -117,6 +165,7 @@ object CursorOverlayController {
         frameScheduled.set(false)
         val cleanup = Runnable {
             if (lifecycleGen.get() != gen) return@Runnable
+            mainHandler.removeCallbacks(verifyVisibilityRunnable)
             mainChoreographer?.removeFrameCallback(frameCallback)
             removeOverlayInternal()
         }
@@ -173,7 +222,22 @@ object CursorOverlayController {
 
     fun updateCursorTarget(normX: Int, normY: Int, visible: Boolean) {
         if (!serviceActive) return
-        smoother.updateTarget(normX, normY, visible)
+        val enteredRemote = smoother.updateTarget(normX, normY, visible)
+        if (!visible) {
+            mainHandler.removeCallbacks(verifyVisibilityRunnable)
+        } else if (enteredRemote) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastVerifiedEntryLogMs > 150L) {
+                lastVerifiedEntryLogMs = now
+                Log.i(
+                    TAG,
+                    "RemoteAndroid entry: norm=($normX,$normY) host=$hostMode " +
+                        "hasView=${cursorView != null} attached=${cursorView?.isAttachedToWindow}"
+                )
+            }
+            mainHandler.removeCallbacks(verifyVisibilityRunnable)
+            mainHandler.postDelayed(verifyVisibilityRunnable, 90L)
+        }
         scheduleNextFrame()
     }
 
@@ -209,14 +273,26 @@ object CursorOverlayController {
 
         val step = smoother.stepFrame(frameTimeNs)
         if (!step.visible) {
-            if (step.visibilityChanged) {
-                cursorView?.visibility = View.GONE
+            if (step.visibilityChanged || cursorView != null) {
+                mainHandler.removeCallbacks(verifyVisibilityRunnable)
+                // Detach cleanly on LocalPc return so the Surface/ViewRootImpl is never left
+                // in a stale View.GONE state across RemoteAndroid -> LocalPc -> RemoteAndroid cycles.
+                removeOverlayInternal()
+                smoother.invalidateCommittedLayout()
             }
             return
         }
 
-        if (cursorView == null || shouldUpgradeToAccessibilityHost() || isViewStaleDetached()) {
-            if (isViewStaleDetached()) {
+        val currentView = cursorView
+        val needsFreshAttach = currentView == null ||
+            shouldUpgradeToAccessibilityHost() ||
+            isViewStaleDetached() ||
+            currentView.visibility != View.VISIBLE ||
+            currentView.windowToken == null ||
+            currentView.display == null
+
+        if (needsFreshAttach) {
+            if (currentView != null) {
                 removeOverlayInternal()
                 smoother.invalidateCommittedLayout()
             }
@@ -240,19 +316,22 @@ object CursorOverlayController {
             sizeChanged = true
         }
 
-        if (view.visibility != View.VISIBLE) {
+        if (view.visibility != View.VISIBLE || view.alpha < 1.0f) {
             view.visibility = View.VISIBLE
             view.alpha = 1.0f
+            view.requestLayout()
             view.invalidate()
         }
 
         if (step.layoutChanged || sizeChanged) {
             params.x = step.layoutX
             params.y = step.layoutY
+            params.alpha = 1.0f
             val updated = runCatching {
                 wm.updateViewLayout(view, params)
             }.isSuccess
             if (!updated) {
+                Log.w(TAG, "updateViewLayout failed; re-attaching cursor overlay")
                 removeOverlayInternal()
                 smoother.invalidateCommittedLayout()
                 attachOverlayInternal(step.layoutX, step.layoutY, initialVisible = true)
@@ -274,6 +353,14 @@ object CursorOverlayController {
     private fun isViewStaleDetached(): Boolean {
         val v = cursorView ?: return false
         return !v.isAttachedToWindow && (SystemClock.elapsedRealtime() - attachedAtMs) > 350L
+    }
+
+    private fun isViewHealthyForVisibleDisplay(v: CursorOverlayView?): Boolean {
+        if (v == null) return false
+        if (!v.isAttachedToWindow || v.windowToken == null || v.display == null) return false
+        if (v.visibility != View.VISIBLE || v.windowVisibility != View.VISIBLE) return false
+        if (v.width <= 0 || v.height <= 0) return false
+        return true
     }
 
     private fun resolveDesiredHostMode(a11yRunning: Boolean): HostMode {
@@ -303,9 +390,14 @@ object CursorOverlayController {
         attachOverlayInternal(initialX, initialY, initialVisible)
     }
 
-    private fun attachOverlayInternal(initialX: Int, initialY: Int, initialVisible: Boolean) {
+    private fun attachOverlayInternal(
+        initialX: Int,
+        initialY: Int,
+        initialVisible: Boolean,
+        forceApplicationOverlay: Boolean = false
+    ) {
         if (cursorView != null) return
-        val a11y = NethrAccessibilityService.current()
+        val a11y = if (forceApplicationOverlay) null else NethrAccessibilityService.current()
         val ctx = a11y ?: appContext ?: return
         val desiredMode: HostMode
         val wm: WindowManager?
@@ -344,6 +436,7 @@ object CursorOverlayController {
             gravity = Gravity.TOP or Gravity.START
             x = initialX
             y = initialY
+            alpha = 1.0f
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -351,6 +444,7 @@ object CursorOverlayController {
         }
 
         view.visibility = if (initialVisible) View.VISIBLE else View.GONE
+        view.alpha = 1.0f
         val added = runCatching {
             wm.addView(view, params)
         }.onFailure {
@@ -364,6 +458,9 @@ object CursorOverlayController {
             hostMode = desiredMode
             attachedA11yRef = if (desiredMode == HostMode.ACCESSIBILITY_OVERLAY && a11y != null) WeakReference(a11y) else null
             attachedAtMs = SystemClock.elapsedRealtime()
+            if (initialVisible) {
+                Log.i(TAG, "Attached cursor overlay mode=$desiredMode pos=($initialX,$initialY) size=$sz")
+            }
         } else if (desiredMode == HostMode.ACCESSIBILITY_OVERLAY && Settings.canDrawOverlays(ctx)) {
             // Fallback to APPLICATION_OVERLAY if Accessibility WindowManager rejects addView
             val appCtx = appContext ?: return

@@ -77,4 +77,32 @@ class CursorMotionSmootherTest {
         assertTrue(hidden.visibilityChanged)
         assertFalse(hidden.keepAnimating)
     }
+
+    @Test
+    fun reportsReEntryAndLayoutChangesAcrossRemoteLocalRemoteCycle() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(1200, 2000, 2.0f)
+
+        // 1) First RemoteAndroid entry
+        assertTrue(smoother.updateTarget(10000, 20000, true))
+        val enter1 = smoother.stepFrame(1_000_000_000L)
+        assertTrue(enter1.visible)
+        assertTrue(enter1.visibilityChanged)
+        assertTrue(enter1.layoutChanged)
+
+        // 2) Return to LocalPc (hide)
+        assertFalse(smoother.updateTarget(0, 0, false))
+        val exit1 = smoother.stepFrame(1_016_000_000L)
+        assertFalse(exit1.visible)
+        assertTrue(exit1.visibilityChanged)
+        assertFalse(smoother.isTargetVisible())
+
+        // 3) Re-enter RemoteAndroid at the exact same coordinates
+        assertTrue(smoother.updateTarget(10000, 20000, true))
+        assertTrue(smoother.isTargetVisible())
+        val enter2 = smoother.stepFrame(1_032_000_000L)
+        assertTrue(enter2.visible)
+        assertTrue(enter2.visibilityChanged)
+        assertTrue(enter2.layoutChanged)
+    }
 }
