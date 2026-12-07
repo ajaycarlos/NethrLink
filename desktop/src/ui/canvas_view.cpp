@@ -21,10 +21,13 @@ void render_workspace_canvas(
     std::string& selected_screen_id,
     const UiFonts& fonts,
     const UiActions& actions,
-    float dt_sec
+    float dt_sec,
+    bool os_file_drag_active,
+    std::vector<ScreenTileHitbox>* out_hitboxes
 ) {
     static float anim_time = 0.0f;
     anim_time += dt_sec;
+    if (out_hitboxes) out_hitboxes->clear();
 
     ImGui::BeginChild("WorkspaceCanvasCard", ImVec2(0, 0), true, ImGuiWindowFlags_NoScrollbar);
 
@@ -88,12 +91,18 @@ void render_workspace_canvas(
     for (const auto& s : screens_copy) {
         ImVec2 r0 = to_canvas(s.x, s.y);
         ImVec2 r1 = to_canvas(s.right(), s.bottom());
+        if (out_hitboxes) {
+            out_hitboxes->push_back(ScreenTileHitbox{s.id, s.is_pc, s.connected, r0, r1});
+        }
         bool is_active_target = (state_machine.active_screen_id() == s.id);
         bool is_selected = (selected_screen_id == s.id);
 
         bool hovered_tile = canvas_hovered &&
                             mouse_pos.x >= r0.x && mouse_pos.x <= r1.x &&
                             mouse_pos.y >= r0.y && mouse_pos.y <= r1.y;
+        bool drop_highlight = os_file_drag_active && !s.is_pc && s.connected &&
+                              mouse_pos.x >= r0.x && mouse_pos.x <= r1.x &&
+                              mouse_pos.y >= r0.y && mouse_pos.y <= r1.y;
 
         if (hovered_tile && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             selected_screen_id = s.id;
@@ -109,8 +118,14 @@ void render_workspace_canvas(
             : (s.connected ? IM_COL32(34, 18, 48, 245) : IM_COL32(22, 22, 28, 200));
         dl->AddRectFilled(r0, r1, fill_col, 8.0f);
 
-        // Nether Portal glow aura when active target
-        if (is_active_target) {
+        // Nether Portal glow aura when active target or OS file drop hover
+        if (drop_highlight) {
+            dl->AddRect(
+                ImVec2(r0.x - 5, r0.y - 5), ImVec2(r1.x + 5, r1.y + 5),
+                col_u32(kColActiveEmerald, 0.55f), 10.0f, 0, 7.0f
+            );
+            dl->AddRect(r0, r1, col_u32(kColActiveEmerald, 1.0f), 8.0f, 0, 3.0f);
+        } else if (is_active_target) {
             float pulse = 0.55f + 0.35f * std::sin(anim_time * 4.2f);
             ImVec4 aura = s.is_pc ? kColActiveEmerald : kColPortalMagenta;
             dl->AddRect(
@@ -149,8 +164,10 @@ void render_workspace_canvas(
             if (fonts.mono) ImGui::PushFont(fonts.mono);
             dl->AddText(ImVec2(r0.x + 10, r0.y + 28), col_u32(kColTextMuted), dim_buf);
 
-            const char* badge = s.is_pc ? "PC" : (s.transport == TransportType::UsbAdb ? "USB" : "WI-FI");
-            ImU32 badge_col = s.is_pc ? col_u32(kColActiveEmerald) : col_u32(kColPortalMagenta);
+            const char* badge = drop_highlight
+                ? "DROP TO SEND"
+                : (s.is_pc ? "PC" : (s.transport == TransportType::UsbAdb ? "USB" : "WI-FI"));
+            ImU32 badge_col = (s.is_pc || drop_highlight) ? col_u32(kColActiveEmerald) : col_u32(kColPortalMagenta);
             dl->AddText(ImVec2(r0.x + 10, r1.y - 24), badge_col, badge);
             if (fonts.mono) ImGui::PopFont();
         }

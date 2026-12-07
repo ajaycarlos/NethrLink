@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -24,6 +25,7 @@ struct NetCallbacks {
     std::function<void(const std::string& device_id, double rtt_ms)> on_latency_updated;
     std::function<void(const std::string& device_id)> on_device_disconnected;
     std::function<void(const std::string& device_id, const std::string& text)> on_remote_clipboard;
+    std::function<void(const FileTransferStatus& status)> on_file_transfer_updated;
 };
 
 class NetTransportServer {
@@ -47,6 +49,9 @@ public:
 
     void send_input_action(const InputAction& action);
     void send_clipboard(const std::string& device_id, const std::string& text);
+    uint32_t send_file(const std::string& device_id, const std::string& local_path, uint16_t flags = 0);
+    void cancel_file_transfer(const std::string& device_id, uint32_t transfer_id, const std::string& reason = "Cancelled");
+    static std::string default_downloads_dir();
 
     static std::string detect_local_lan_ip();
 
@@ -68,6 +73,35 @@ private:
         uint64_t last_heartbeat_us = 0;
         std::mutex send_mtx;
     };
+
+    struct IncomingTransfer {
+        uint32_t transfer_id = 0;
+        std::string device_id;
+        std::string device_name;
+        std::string file_name;
+        std::string temp_path;
+        std::string final_path;
+        uint64_t total_bytes = 0;
+        uint64_t bytes_received = 0;
+        uint16_t flags = 0;
+        std::ofstream ofs;
+        crypto::Sha256Stream hasher;
+    };
+
+    struct OutgoingTransfer {
+        uint32_t transfer_id = 0;
+        std::string device_id;
+        std::string device_name;
+        std::string file_name;
+        std::string local_path;
+        uint64_t total_bytes = 0;
+        std::atomic<bool> cancelled{false};
+    };
+
+    std::mutex transfers_mtx_;
+    std::atomic<uint32_t> next_transfer_id_{1};
+    std::map<uint64_t, std::shared_ptr<IncomingTransfer>> incoming_transfers_;
+    std::map<uint32_t, std::shared_ptr<OutgoingTransfer>> outgoing_transfers_;
 
     void accept_loop();
     void udp_loop();

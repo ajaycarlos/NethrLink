@@ -59,4 +59,23 @@ struct PortalGlowState {
     std::string target_name;
 };
 
+enum class FileTransferDirection : uint8_t {
+    Outgoing = 0,
+    Incoming = 1,
+};
+
+struct FileTransferStatus {
+    uint32_t transfer_id = 0;
+    std::string device_id;
+    std::string device_name;
+    std::string file_name;
+    std::string local_path;
+    FileTransferDirection direction = FileTransferDirection::Outgoing;
+    uint64_t bytes_transferred = 0;
+    uint64_t total_bytes = 0;
+    bool completed = false;
+    bool failed = false;
+    std::string message;
+};
+
 } // namespace nethrlink::desktop

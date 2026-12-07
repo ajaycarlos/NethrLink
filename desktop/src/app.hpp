@@ -6,10 +6,12 @@
 #include "nethrlink/state_machine.hpp"
 #include "nethrlink/workspace.hpp"
 #include "platform/input_hook.hpp"
+#include "platform/single_instance.hpp"
 #include "platform/tray.hpp"
 #include "ui/theme.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -36,6 +38,9 @@ private:
     void rotate_device(const std::string& device_id);
     void regenerate_pairing();
     void update_tray_indicator();
+    void poll_clipboard_changes();
+    void send_files_to_device(const std::string& device_id, const std::vector<std::string>& paths, uint16_t flags);
+    void upsert_transfer_status(const FileTransferStatus& st);
 
     std::string config_file_path() const;
     void save_layout();
@@ -55,9 +60,26 @@ private:
     std::vector<ManagedDevice> devices_;
     std::string selected_screen_id_;
     std::string last_clipboard_text_;
+    std::string ignore_clipboard_echo_text_;
+    std::chrono::steady_clock::time_point ignore_clipboard_echo_until_{};
+    uint64_t last_clipboard_seq_ = 0;
+    uint64_t observed_clipboard_seq_ = 0;
+    std::chrono::steady_clock::time_point clipboard_debounce_until_{};
+    bool clipboard_debounce_pending_ = false;
+    bool clipboard_has_files_ = false;
+    std::vector<std::string> copied_local_files_;
+    std::vector<std::string> ignore_file_echo_paths_;
+    std::chrono::steady_clock::time_point ignore_file_echo_until_{};
+    std::vector<FileTransferStatus> transfers_;
+    bool os_file_drag_active_ = false;
+    std::vector<std::string> pending_drop_files_;
+    std::vector<ui::ScreenTileHitbox> tile_hitboxes_;
+    bool drop_target_modal_open_ = false;
+    std::vector<std::string> modal_drop_files_;
     uint16_t next_adb_forward_port_ = 55200;
     std::map<std::string, uint16_t> adb_forwarded_ports_;
 
+    SingleInstanceGuard single_instance_;
     std::unique_ptr<IInputHook> input_hook_;
     std::unique_ptr<ITrayIcon> tray_;
     AdbManager adb_;

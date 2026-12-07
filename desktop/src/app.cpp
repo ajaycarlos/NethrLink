@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,14 @@
 #include <sstream>
 
 namespace fs = std::filesystem;
+
+namespace {
+volatile sig_atomic_t g_sig_quit_requested = 0;
+
+void handle_termination_signal(int) {
+    g_sig_quit_requested = 1;
+}
+} // namespace
 
 namespace nethrlink::desktop {
 
@@ -167,6 +176,72 @@ void DesktopApp::update_tray_indicator() {
     );
 }
 
+void DesktopApp::upsert_transfer_status(const FileTransferStatus& st) {
+    for (auto& existing : transfers_) {
+        if (existing.transfer_id == st.transfer_id && existing.direction == st.direction && existing.device_id == st.device_id) {
+            existing = st;
+            return;
+        }
+    }
+    transfers_.insert(transfers_.begin(), st);
+    if (transfers_.size() > 12) {
+        transfers_.resize(12);
+    }
+}
+
+void DesktopApp::send_files_to_device(const std::string& device_id, const std::vector<std::string>& paths, uint16_t flags) {
+    if (device_id.empty() || paths.empty()) return;
+    for (const auto& p : paths) {
+        std::error_code ec;
+        if (fs::is_regular_file(p, ec)) {
+            net_.send_file(device_id, p, flags);
+        }
+    }
+}
+
+void DesktopApp::poll_clipboard_changes() {
+    if (!input_hook_) return;
+    const auto now = std::chrono::steady_clock::now();
+    uint64_t seq = input_hook_->clipboard_sequence();
+    if (seq != observed_clipboard_seq_) {
+        observed_clipboard_seq_ = seq;
+        clipboard_debounce_pending_ = true;
+        clipboard_debounce_until_ = now + std::chrono::milliseconds(120);
+    }
+    if (!clipboard_debounce_pending_ || now < clipboard_debounce_until_) {
+        return;
+    }
+    clipboard_debounce_pending_ = false;
+    last_clipboard_seq_ = observed_clipboard_seq_;
+
+    auto files = input_hook_->get_clipboard_files();
+    if (!files.empty()) {
+        if (now < ignore_file_echo_until_ && files == ignore_file_echo_paths_) {
+            return;
+        }
+        copied_local_files_ = std::move(files);
+        clipboard_has_files_ = true;
+        return;
+    }
+
+    if (!config_.clipboard_sync) return;
+    std::string clip = input_hook_->get_clipboard_text();
+    if (clip.empty()) return;
+    if (now < ignore_clipboard_echo_until_ && clip == ignore_clipboard_echo_text_) {
+        return;
+    }
+    if (clip == last_clipboard_text_) return;
+
+    last_clipboard_text_ = clip;
+    clipboard_has_files_ = false;
+    copied_local_files_.clear();
+    for (const auto& d : devices_) {
+        if (d.connected) {
+            net_.send_clipboard(d.id, clip);
+        }
+    }
+}
+
 void DesktopApp::handle_input_actions(const std::vector<InputAction>& actions) {
     for (const auto& a : actions) {
         switch (a.type) {
@@ -197,13 +272,8 @@ void DesktopApp::handle_input_actions(const std::vector<InputAction>& actions) {
                         state_machine_.sync_local_cursor(pc->id, safe_x, safe_y);
                         input_hook_->warp_cursor_on_screen(pc->id, safe_x, safe_y);
                     }
-                } else if (config_.clipboard_sync) {
-                    std::string clip = input_hook_->get_clipboard_text();
-                    if (!clip.empty() && clip != last_clipboard_text_) {
-                        last_clipboard_text_ = clip;
-                        net_.send_clipboard(a.target_device_id, clip);
-                    }
                 }
+                // Do not auto-push baseline clipboard on cursor entry to avoid spurious Android toasts.
                 update_tray_indicator();
                 break;
             }
@@ -339,9 +409,19 @@ void DesktopApp::rotate_device(const std::string& device_id) {
 }
 
 int DesktopApp::run() {
+    if (!single_instance_.acquire_or_notify_existing()) {
+        return 0;
+    }
+
+    std::signal(SIGINT, handle_termination_signal);
+    std::signal(SIGTERM, handle_termination_signal);
+
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+        single_instance_.release();
         return 1;
     }
+
+    SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
@@ -423,6 +503,19 @@ int DesktopApp::run() {
         handle_input_actions(state_machine_.on_scroll(dx, dy));
     };
     hook_cbs.on_key_event = [this](KeyCode k, bool down, uint32_t uc) {
+        if (down && state_machine_.owner() == ControlOwner::RemoteAndroid &&
+            k == KeyCode::V &&
+            has_modifier(state_machine_.held_modifiers(), Modifiers::Ctrl) &&
+            !has_modifier(state_machine_.held_modifiers(), Modifiers::Alt) &&
+            !has_modifier(state_machine_.held_modifiers(), Modifiers::Super) &&
+            clipboard_has_files_ && !copied_local_files_.empty()) {
+            std::string target = state_machine_.active_screen_id();
+            std::vector<std::string> files = copied_local_files_;
+            enqueue_ui_task([this, target, files]() {
+                send_files_to_device(target, files, 0x01);
+            });
+            return;
+        }
         handle_input_actions(state_machine_.on_key_event(k, down, uc));
     };
     hook_cbs.on_panic_hotkey = [this]() {
@@ -430,6 +523,18 @@ int DesktopApp::run() {
         handle_input_actions(state_machine_.trigger_panic_reclaim(pc_id));
     };
     input_hook_->initialize(hook_cbs);
+
+    // Record baseline clipboard without sending it on startup or initial connection.
+    last_clipboard_text_ = input_hook_->get_clipboard_text();
+    last_clipboard_seq_ = input_hook_->clipboard_sequence();
+    observed_clipboard_seq_ = last_clipboard_seq_;
+    {
+        auto init_files = input_hook_->get_clipboard_files();
+        if (!init_files.empty()) {
+            copied_local_files_ = std::move(init_files);
+            clipboard_has_files_ = true;
+        }
+    }
 
     for (const auto& m : input_hook_->enumerate_monitors()) {
         workspace_.upsert_screen(m);
@@ -583,11 +688,36 @@ int DesktopApp::run() {
             update_tray_indicator();
         });
     };
-    net_cbs.on_remote_clipboard = [this](const std::string&, const std::string& text) {
-        enqueue_ui_task([this, text]() {
+    net_cbs.on_remote_clipboard = [this](const std::string& src_id, const std::string& text) {
+        enqueue_ui_task([this, src_id, text]() {
             if (config_.clipboard_sync && !text.empty()) {
+                ignore_clipboard_echo_text_ = text;
+                ignore_clipboard_echo_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
                 last_clipboard_text_ = text;
+                clipboard_has_files_ = false;
+                copied_local_files_.clear();
                 input_hook_->set_clipboard_text(text);
+                last_clipboard_seq_ = input_hook_->clipboard_sequence();
+                observed_clipboard_seq_ = last_clipboard_seq_;
+                for (const auto& d : devices_) {
+                    if (d.connected && d.id != src_id) {
+                        net_.send_clipboard(d.id, text);
+                    }
+                }
+            }
+        });
+    };
+    net_cbs.on_file_transfer_updated = [this](const FileTransferStatus& st) {
+        enqueue_ui_task([this, st]() {
+            upsert_transfer_status(st);
+            if (st.direction == FileTransferDirection::Incoming && st.completed && !st.local_path.empty()) {
+                ignore_file_echo_paths_ = {st.local_path};
+                ignore_file_echo_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
+                copied_local_files_.clear();
+                clipboard_has_files_ = false;
+                input_hook_->set_clipboard_files({st.local_path});
+                last_clipboard_seq_ = input_hook_->clipboard_sequence();
+                observed_clipboard_seq_ = last_clipboard_seq_;
             }
         });
     };
@@ -664,16 +794,88 @@ int DesktopApp::run() {
             }
         }
     };
+    ui_actions.on_paste_copied_files = [this](const std::string& did) {
+        if (!copied_local_files_.empty()) {
+            send_files_to_device(did, copied_local_files_, 0x01);
+        }
+    };
+    ui_actions.on_cancel_transfer = [this](const std::string& did, uint32_t tid) {
+        net_.cancel_file_transfer(did, tid);
+    };
+    ui_actions.on_sync_clipboard_now = [this]() {
+        if (!config_.clipboard_sync) return;
+        std::string clip = input_hook_->get_clipboard_text();
+        if (!clip.empty()) {
+            last_clipboard_text_ = clip;
+            for (const auto& d : devices_) {
+                if (d.connected) net_.send_clipboard(d.id, clip);
+            }
+        }
+    };
+    ui_actions.on_quit_app = [this]() { quit_requested_.store(true); };
 
     Uint64 last_ticks = SDL_GetTicks64();
     Uint64 last_render_ticks = 0;
     int current_swap_interval = 1;
-    while (!quit_requested_.load()) {
+    while (!quit_requested_.load() && !g_sig_quit_requested) {
         Uint64 frame_start = SDL_GetTicks64();
+        if (single_instance_.poll_show_request()) {
+            window_visible_ = true;
+            SDL_ShowWindow(window);
+            SDL_RaiseWindow(window);
+        }
+
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL2_ProcessEvent(&event);
-            if (event.type == SDL_QUIT) {
+            if (event.type == SDL_DROPBEGIN) {
+                os_file_drag_active_ = true;
+                pending_drop_files_.clear();
+            } else if (event.type == SDL_DROPFILE) {
+                if (event.drop.file) {
+                    std::string fpath(event.drop.file);
+                    SDL_free(event.drop.file);
+                    std::error_code ec;
+                    if (fs::is_regular_file(fpath, ec)) {
+                        pending_drop_files_.push_back(std::move(fpath));
+                    }
+                }
+            } else if (event.type == SDL_DROPCOMPLETE) {
+                os_file_drag_active_ = false;
+                if (!pending_drop_files_.empty()) {
+                    int mx = 0, my = 0;
+                    SDL_GetMouseState(&mx, &my);
+                    std::string target_id;
+                    for (const auto& hb : tile_hitboxes_) {
+                        if (!hb.is_pc && hb.connected &&
+                            mx >= hb.r0.x && mx <= hb.r1.x &&
+                            my >= hb.r0.y && my <= hb.r1.y) {
+                            target_id = hb.screen_id;
+                            break;
+                        }
+                    }
+                    if (target_id.empty()) {
+                        std::vector<std::string> connected_ids;
+                        for (const auto& d : devices_) {
+                            if (d.connected) connected_ids.push_back(d.id);
+                        }
+                        if (connected_ids.size() == 1) {
+                            target_id = connected_ids.front();
+                        } else if (connected_ids.size() > 1) {
+                            if (std::find(connected_ids.begin(), connected_ids.end(), selected_screen_id_) != connected_ids.end()) {
+                                target_id = selected_screen_id_;
+                            } else {
+                                modal_drop_files_ = pending_drop_files_;
+                                drop_target_modal_open_ = true;
+                            }
+                        }
+                    }
+                    if (!target_id.empty()) {
+                        send_files_to_device(target_id, pending_drop_files_, 0x02);
+                    }
+                    pending_drop_files_.clear();
+                }
+            } else if (event.type == SDL_QUIT) {
                 if (config_.minimize_to_tray) {
                     window_visible_ = false;
                     SDL_HideWindow(window);
@@ -688,12 +890,18 @@ int DesktopApp::run() {
                 } else {
                     quit_requested_.store(true);
                 }
+            } else if (event.type == SDL_KEYDOWN &&
+                       event.key.keysym.sym == SDLK_q &&
+                       (event.key.keysym.mod & KMOD_CTRL) != 0 &&
+                       state_machine_.owner() == ControlOwner::LocalPc) {
+                quit_requested_.store(true);
             }
         }
 
         input_hook_->poll_events();
         tray_->poll_events();
         drain_ui_tasks();
+        poll_clipboard_changes();
 
         Uint64 now = SDL_GetTicks64();
         float dt = static_cast<float>(now - last_ticks) / 1000.0f;
@@ -729,16 +937,40 @@ int DesktopApp::run() {
 
                 ui::render_device_manager_panel(
                     devices_, workspace_, state_machine_, selected_screen_id_,
-                    config_, adb_.adb_available(), fonts, ui_actions
+                    config_, adb_.adb_available(), fonts, ui_actions,
+                    transfers_, clipboard_has_files_ ? copied_local_files_.size() : 0
                 );
                 ImGui::SameLine();
                 ui::render_workspace_canvas(
                     workspace_, state_machine_, portal_glow_, selected_screen_id_,
-                    fonts, ui_actions, dt
+                    fonts, ui_actions, dt,
+                    os_file_drag_active_, &tile_hitboxes_
                 );
 
                 ui::render_pairing_modal(config_.show_pairing_modal, pairing_, fonts, ui_actions);
                 ui::render_usb_assistant_modal(config_.show_usb_assistant, adb_.adb_available(), devices_, fonts, ui_actions);
+
+                if (drop_target_modal_open_) {
+                    ImGui::OpenPopup("Send Dropped Files");
+                }
+                if (ImGui::BeginPopupModal("Send Dropped Files", &drop_target_modal_open_, ImGuiWindowFlags_AlwaysAutoResize)) {
+                    ImGui::Text("Select target device for %zu file(s):", modal_drop_files_.size());
+                    for (const auto& d : devices_) {
+                        if (!d.connected) continue;
+                        if (ImGui::Button(d.name.c_str(), ImVec2(240, 0))) {
+                            send_files_to_device(d.id, modal_drop_files_, 0x02);
+                            modal_drop_files_.clear();
+                            drop_target_modal_open_ = false;
+                            ImGui::CloseCurrentPopup();
+                        }
+                    }
+                    if (ImGui::Button("Cancel", ImVec2(240, 0))) {
+                        modal_drop_files_.clear();
+                        drop_target_modal_open_ = false;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::EndPopup();
+                }
 
                 ImGui::End();
 
@@ -761,10 +993,20 @@ int DesktopApp::run() {
     }
 
     save_layout();
+    for (const auto& [did, port] : adb_forwarded_ports_) {
+        for (const auto& d : devices_) {
+            if (d.id == did && d.transport == TransportType::UsbAdb) {
+                adb_.remove_forward(d.address, port);
+                break;
+            }
+        }
+    }
+    adb_forwarded_ports_.clear();
     adb_.stop();
     net_.stop();
     tray_->shutdown();
     input_hook_->shutdown();
+    single_instance_.release();
 
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL2_Shutdown();

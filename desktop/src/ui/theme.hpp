@@ -27,6 +27,14 @@ struct UiFonts {
     ImFont* mono = nullptr;
 };
 
+struct ScreenTileHitbox {
+    std::string screen_id;
+    bool is_pc = false;
+    bool connected = false;
+    ImVec2 r0;
+    ImVec2 r1;
+};
+
 struct UiActions {
     std::function<void(const std::string& device_id)> on_connect_device;
     std::function<void(const std::string& device_id)> on_disconnect_device;
@@ -37,6 +45,10 @@ struct UiActions {
     std::function<void()> on_save_layout;
     std::function<void(const std::string& screen_id, Edge edge, bool enabled)> on_edge_toggled;
     std::function<void(const std::string& screen_id)> on_snap_screen;
+    std::function<void(const std::string& device_id)> on_paste_copied_files;
+    std::function<void(const std::string& device_id, uint32_t transfer_id)> on_cancel_transfer;
+    std::function<void()> on_sync_clipboard_now;
+    std::function<void()> on_quit_app;
 };
 
 void apply_nether_portal_theme(const std::string& assets_dir, UiFonts& out_fonts);
@@ -48,7 +60,9 @@ void render_workspace_canvas(
     std::string& selected_screen_id,
     const UiFonts& fonts,
     const UiActions& actions,
-    float dt_sec
+    float dt_sec,
+    bool os_file_drag_active = false,
+    std::vector<ScreenTileHitbox>* out_hitboxes = nullptr
 );
 
 void render_device_manager_panel(
@@ -59,7 +73,9 @@ void render_device_manager_panel(
     AppConfig& config,
     bool adb_available,
     const UiFonts& fonts,
-    const UiActions& actions
+    const UiActions& actions,
+    const std::vector<FileTransferStatus>& transfers = {},
+    size_t copied_files_count = 0
 );
 
 void render_pairing_modal(

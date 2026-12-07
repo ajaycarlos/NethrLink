@@ -4,7 +4,10 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 
 #ifdef _WIN32
@@ -15,6 +18,7 @@
 #include <ws2tcpip.h>
 using socklen_t_nl = int;
 #define CLOSE_SOCKET(s) closesocket(static_cast<SOCKET>(s))
+#define SHUTDOWN_SOCKET(s) ::shutdown(static_cast<SOCKET>(s), SD_BOTH)
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -25,11 +29,38 @@ using socklen_t_nl = int;
 #include <unistd.h>
 using socklen_t_nl = socklen_t;
 #define CLOSE_SOCKET(s) ::close(static_cast<int>(s))
+#define SHUTDOWN_SOCKET(s) ::shutdown(static_cast<int>(s), SHUT_RDWR)
 #endif
 
 namespace nethrlink::desktop {
 
 namespace {
+
+void shutdown_and_close_sock(intptr_t& sock) {
+    if (sock >= 0) {
+        SHUTDOWN_SOCKET(sock);
+        CLOSE_SOCKET(sock);
+        sock = -1;
+    }
+}
+
+bool wait_readable(intptr_t sock, int timeout_ms) {
+    if (sock < 0) return false;
+#ifdef _WIN32
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(static_cast<SOCKET>(sock), &rfds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    int rc = ::select(0, &rfds, nullptr, nullptr, &tv);
+    return rc > 0;
+#else
+    struct pollfd pfd{static_cast<int>(sock), POLLIN, 0};
+    int rc = ::poll(&pfd, 1, timeout_ms);
+    return rc > 0;
+#endif
+}
 
 uint64_t now_us() {
     using namespace std::chrono;
@@ -70,7 +101,87 @@ std::string get_hostname_str() {
     return "NethrLink-PC";
 }
 
+std::string sanitize_filename(const std::string& raw) {
+    std::string base = std::filesystem::path(raw).filename().string();
+    std::string out;
+    out.reserve(base.size());
+    for (unsigned char c : base) {
+        if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
+            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            out.push_back('_');
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    if (out.empty() || out == "." || out == "..") {
+        out = "nethrlink_file";
+    }
+    return out;
+}
+
+std::filesystem::path make_unique_path(const std::filesystem::path& dir, const std::string& safe_name) {
+    std::filesystem::path candidate = dir / safe_name;
+    std::error_code ec;
+    if (!std::filesystem::exists(candidate, ec)) {
+        return candidate;
+    }
+    std::string stem = candidate.stem().string();
+    std::string ext = candidate.extension().string();
+    for (int i = 1; i < 10000; ++i) {
+        std::filesystem::path next = dir / (stem + " (" + std::to_string(i) + ")" + ext);
+        if (!std::filesystem::exists(next, ec)) {
+            return next;
+        }
+    }
+    return dir / (stem + "_" + std::to_string(now_us()) + ext);
+}
+
+std::string guess_mime_type(const std::string& name) {
+    auto ext = std::filesystem::path(name).extension().string();
+    for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (ext == ".png") return "image/png";
+    if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
+    if (ext == ".webp") return "image/webp";
+    if (ext == ".gif") return "image/gif";
+    if (ext == ".pdf") return "application/pdf";
+    if (ext == ".txt" || ext == ".log" || ext == ".md") return "text/plain";
+    if (ext == ".mp4") return "video/mp4";
+    if (ext == ".mp3") return "audio/mpeg";
+    if (ext == ".zip") return "application/zip";
+    if (ext == ".apk") return "application/vnd.android.package-archive";
+    return "application/octet-stream";
+}
+
+uint64_t make_incoming_key(const std::string& device_id, uint32_t transfer_id) {
+    uint64_t h = 1469598103934665603ULL;
+    for (unsigned char c : device_id) {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    return (h << 32) ^ static_cast<uint64_t>(transfer_id);
+}
+
 } // namespace
+
+std::string NetTransportServer::default_downloads_dir() {
+    std::filesystem::path base;
+#ifdef _WIN32
+    if (const char* up = std::getenv("USERPROFILE")) {
+        base = std::filesystem::path(up) / "Downloads" / "NethrLink";
+    } else {
+        base = std::filesystem::current_path() / "Downloads" / "NethrLink";
+    }
+#else
+    if (const char* home = std::getenv("HOME")) {
+        base = std::filesystem::path(home) / "Downloads" / "NethrLink";
+    } else {
+        base = std::filesystem::current_path() / "Downloads" / "NethrLink";
+    }
+#endif
+    std::error_code ec;
+    std::filesystem::create_directories(base, ec);
+    return base.string();
+}
 
 NetTransportServer::~NetTransportServer() {
     stop();
@@ -178,11 +289,23 @@ bool NetTransportServer::start(const PairingState& pairing, const NetCallbacks& 
 
 void NetTransportServer::stop() {
     if (!running_.exchange(false)) return;
+    {
+        std::lock_guard<std::mutex> lk(transfers_mtx_);
+        for (auto& [_, tx] : outgoing_transfers_) {
+            tx->cancelled.store(true);
+        }
+        for (auto& [_, inc] : incoming_transfers_) {
+            if (inc->ofs.is_open()) inc->ofs.close();
+            std::error_code ec;
+            std::filesystem::remove(inc->temp_path, ec);
+        }
+        incoming_transfers_.clear();
+    }
     disconnect_all();
 
-    if (tcp_listen_sock_ >= 0) { CLOSE_SOCKET(tcp_listen_sock_); tcp_listen_sock_ = -1; }
-    if (udp_sock_ >= 0) { CLOSE_SOCKET(udp_sock_); udp_sock_ = -1; }
-    if (disc_sock_ >= 0) { CLOSE_SOCKET(disc_sock_); disc_sock_ = -1; }
+    shutdown_and_close_sock(tcp_listen_sock_);
+    shutdown_and_close_sock(udp_sock_);
+    shutdown_and_close_sock(disc_sock_);
 
     if (accept_thread_.joinable()) accept_thread_.join();
     if (udp_thread_.joinable()) udp_thread_.join();
@@ -251,8 +374,7 @@ bool NetTransportServer::connect_adb_forwarded(const std::string& serial, const 
         }
     }
     if (old_session && old_session->tcp_sock >= 0) {
-        CLOSE_SOCKET(old_session->tcp_sock);
-        old_session->tcp_sock = -1;
+        shutdown_and_close_sock(old_session->tcp_sock);
     }
 
     std::thread(&NetTransportServer::handle_tcp_client, this, session).detach();
@@ -279,10 +401,7 @@ void NetTransportServer::disconnect_all() {
     }
     for (auto& s : all) {
         send_tcp_packet(s, proto::MsgType::Disconnect, {});
-        if (s->tcp_sock >= 0) {
-            CLOSE_SOCKET(s->tcp_sock);
-            s->tcp_sock = -1;
-        }
+        shutdown_and_close_sock(s->tcp_sock);
     }
     std::lock_guard<std::mutex> lk(sessions_mtx_);
     sessions_.clear();
@@ -309,7 +428,7 @@ void NetTransportServer::send_input_action(const InputAction& action) {
                 .visible = 1,
             };
             auto bytes = proto::serialize(p);
-            if (!send_udp_packet(sess, proto::MsgType::PointerMove, bytes)) {
+            if (action.reliable || !send_udp_packet(sess, proto::MsgType::PointerMove, bytes)) {
                 send_tcp_packet(sess, proto::MsgType::PointerMove, bytes);
             }
             break;
@@ -366,6 +485,212 @@ void NetTransportServer::send_clipboard(const std::string& device_id, const std:
     }
     proto::TextPayload tp{.text = text};
     send_tcp_packet(sess, proto::MsgType::ClipboardSync, proto::serialize(tp));
+}
+
+uint32_t NetTransportServer::send_file(const std::string& device_id, const std::string& local_path, uint16_t flags) {
+    std::error_code ec;
+    std::filesystem::path p(local_path);
+    if (!std::filesystem::is_regular_file(p, ec)) return 0;
+    uint64_t fsize = std::filesystem::file_size(p, ec);
+    if (ec) return 0;
+
+    std::shared_ptr<PeerSession> sess;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(device_id);
+        if (it == sessions_.end() || !it->second->authenticated) return 0;
+        sess = it->second;
+    }
+
+    uint32_t tid = next_transfer_id_.fetch_add(1);
+    auto tx = std::make_shared<OutgoingTransfer>();
+    tx->transfer_id = tid;
+    tx->device_id = device_id;
+    tx->device_name = sess->device_name.empty() ? device_id : sess->device_name;
+    tx->file_name = sanitize_filename(p.filename().string());
+    tx->local_path = local_path;
+    tx->total_bytes = fsize;
+    {
+        std::lock_guard<std::mutex> lk(transfers_mtx_);
+        outgoing_transfers_[tid] = tx;
+    }
+
+    if (callbacks_.on_file_transfer_updated) {
+        callbacks_.on_file_transfer_updated(FileTransferStatus{
+            .transfer_id = tid,
+            .device_id = device_id,
+            .device_name = tx->device_name,
+            .file_name = tx->file_name,
+            .local_path = local_path,
+            .direction = FileTransferDirection::Outgoing,
+            .bytes_transferred = 0,
+            .total_bytes = fsize,
+            .completed = false,
+            .failed = false,
+            .message = "Sending...",
+        });
+    }
+
+    std::thread([this, sess, tx, flags]() {
+        constexpr uint32_t kChunkSize = 8192;
+        std::ifstream ifs(tx->local_path, std::ios::binary);
+        if (!ifs) {
+            if (callbacks_.on_file_transfer_updated) {
+                callbacks_.on_file_transfer_updated(FileTransferStatus{
+                    .transfer_id = tx->transfer_id,
+                    .device_id = tx->device_id,
+                    .device_name = tx->device_name,
+                    .file_name = tx->file_name,
+                    .local_path = tx->local_path,
+                    .direction = FileTransferDirection::Outgoing,
+                    .bytes_transferred = 0,
+                    .total_bytes = tx->total_bytes,
+                    .completed = false,
+                    .failed = true,
+                    .message = "Failed to open local file",
+                });
+            }
+            std::lock_guard<std::mutex> lk(transfers_mtx_);
+            outgoing_transfers_.erase(tx->transfer_id);
+            return;
+        }
+
+        proto::FileOfferPayload offer{
+            .transfer_id = tx->transfer_id,
+            .file_size = tx->total_bytes,
+            .chunk_size = kChunkSize,
+            .flags = flags,
+            .file_name = tx->file_name,
+            .mime_type = guess_mime_type(tx->file_name),
+        };
+        if (!send_tcp_packet(sess, proto::MsgType::FileOffer, proto::serialize(offer))) {
+            if (callbacks_.on_file_transfer_updated) {
+                callbacks_.on_file_transfer_updated(FileTransferStatus{
+                    .transfer_id = tx->transfer_id,
+                    .device_id = tx->device_id,
+                    .device_name = tx->device_name,
+                    .file_name = tx->file_name,
+                    .local_path = tx->local_path,
+                    .direction = FileTransferDirection::Outgoing,
+                    .bytes_transferred = 0,
+                    .total_bytes = tx->total_bytes,
+                    .completed = false,
+                    .failed = true,
+                    .message = "Link disconnected",
+                });
+            }
+            std::lock_guard<std::mutex> lk(transfers_mtx_);
+            outgoing_transfers_.erase(tx->transfer_id);
+            return;
+        }
+
+        crypto::Sha256Stream hasher;
+        std::vector<uint8_t> buf(kChunkSize);
+        uint64_t offset = 0;
+        uint64_t last_report = 0;
+        bool failed = false;
+        std::string err_msg;
+
+        while (running_.load() && !tx->cancelled.load()) {
+            ifs.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+            std::streamsize got = ifs.gcount();
+            if (got <= 0) break;
+
+            hasher.update(std::span<const uint8_t>(buf.data(), static_cast<size_t>(got)));
+            proto::FileChunkPayload chunk;
+            chunk.transfer_id = tx->transfer_id;
+            chunk.offset = offset;
+            chunk.data.assign(buf.data(), buf.data() + got);
+            if (!send_tcp_packet(sess, proto::MsgType::FileChunk, proto::serialize(chunk))) {
+                failed = true;
+                err_msg = "Transfer interrupted";
+                break;
+            }
+            offset += static_cast<uint64_t>(got);
+            if (offset - last_report >= 65536 || offset == tx->total_bytes) {
+                last_report = offset;
+                if (callbacks_.on_file_transfer_updated) {
+                    callbacks_.on_file_transfer_updated(FileTransferStatus{
+                        .transfer_id = tx->transfer_id,
+                        .device_id = tx->device_id,
+                        .device_name = tx->device_name,
+                        .file_name = tx->file_name,
+                        .local_path = tx->local_path,
+                        .direction = FileTransferDirection::Outgoing,
+                        .bytes_transferred = offset,
+                        .total_bytes = tx->total_bytes,
+                        .completed = false,
+                        .failed = false,
+                        .message = "Sending...",
+                    });
+                }
+            }
+        }
+
+        if (tx->cancelled.load() || !running_.load()) {
+            proto::FileCancelPayload cp{.transfer_id = tx->transfer_id, .reason = "Cancelled"};
+            send_tcp_packet(sess, proto::MsgType::FileCancel, proto::serialize(cp));
+            failed = true;
+            err_msg = "Cancelled";
+        } else if (!failed) {
+            auto digest = hasher.finish();
+            proto::FileCompletePayload comp{
+                .transfer_id = tx->transfer_id,
+                .total_bytes = offset,
+                .sha256 = std::vector<uint8_t>(digest.begin(), digest.end()),
+            };
+            if (!send_tcp_packet(sess, proto::MsgType::FileComplete, proto::serialize(comp))) {
+                failed = true;
+                err_msg = "Failed to send completion";
+            }
+        }
+
+        if (failed && callbacks_.on_file_transfer_updated) {
+            callbacks_.on_file_transfer_updated(FileTransferStatus{
+                .transfer_id = tx->transfer_id,
+                .device_id = tx->device_id,
+                .device_name = tx->device_name,
+                .file_name = tx->file_name,
+                .local_path = tx->local_path,
+                .direction = FileTransferDirection::Outgoing,
+                .bytes_transferred = offset,
+                .total_bytes = tx->total_bytes,
+                .completed = false,
+                .failed = true,
+                .message = err_msg,
+            });
+            std::lock_guard<std::mutex> lk(transfers_mtx_);
+            outgoing_transfers_.erase(tx->transfer_id);
+        }
+    }).detach();
+
+    return tid;
+}
+
+void NetTransportServer::cancel_file_transfer(const std::string& device_id, uint32_t transfer_id, const std::string& reason) {
+    {
+        std::lock_guard<std::mutex> lk(transfers_mtx_);
+        if (auto it = outgoing_transfers_.find(transfer_id); it != outgoing_transfers_.end()) {
+            it->second->cancelled.store(true);
+        }
+        uint64_t key = make_incoming_key(device_id, transfer_id);
+        if (auto it = incoming_transfers_.find(key); it != incoming_transfers_.end()) {
+            if (it->second->ofs.is_open()) it->second->ofs.close();
+            std::error_code ec;
+            std::filesystem::remove(it->second->temp_path, ec);
+            incoming_transfers_.erase(it);
+        }
+    }
+    std::shared_ptr<PeerSession> sess;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(device_id);
+        if (it != sessions_.end() && it->second->authenticated) sess = it->second;
+    }
+    if (sess) {
+        proto::FileCancelPayload cp{.transfer_id = transfer_id, .reason = reason};
+        send_tcp_packet(sess, proto::MsgType::FileCancel, proto::serialize(cp));
+    }
 }
 
 bool NetTransportServer::send_tcp_packet(
@@ -435,7 +760,10 @@ bool NetTransportServer::send_udp_packet(
 }
 
 void NetTransportServer::accept_loop() {
-    while (running_.load()) {
+    while (running_.load() && tcp_listen_sock_ >= 0) {
+        if (!wait_readable(tcp_listen_sock_, 100)) {
+            continue;
+        }
         sockaddr_in client_addr{};
         socklen_t_nl len = sizeof(client_addr);
         intptr_t csock = static_cast<intptr_t>(
@@ -443,7 +771,7 @@ void NetTransportServer::accept_loop() {
         );
         if (csock < 0) {
             if (!running_.load()) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
 
@@ -459,10 +787,11 @@ void NetTransportServer::accept_loop() {
 }
 
 void NetTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session) {
+    session->last_heartbeat_us = now_us();
     // Send server Hello + PairChallenge if Wi-Fi
     proto::HelloPayload srv_hello{
         .udp_port = bound_udp_port_,
-        .capabilities = 0x0F,
+        .capabilities = 0x1F,
         .device_id = "nethrlink-desktop",
         .device_name = get_hostname_str(),
     };
@@ -486,21 +815,17 @@ void NetTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session)
     std::string fail_reason = "Connection closed before handshake";
     std::vector<uint8_t> rx_buf(4096);
     while (running_.load() && session->tcp_sock >= 0) {
-#ifndef _WIN32
-        if (!session->handshake_completed) {
-            struct pollfd pfd{static_cast<int>(session->tcp_sock), POLLIN, 0};
-            int pr = ::poll(&pfd, 1, 4000);
-            if (pr == 0) {
-                fail_reason = "Handshake timed out — open NethrLink on Android";
-                break;
+        if (!wait_readable(session->tcp_sock, session->handshake_completed ? 100 : 250)) {
+            if (!running_.load()) break;
+            if (!session->handshake_completed) {
+                // Check total 4000ms handshake deadline cleanly
+                if (now_us() - session->last_heartbeat_us > 4000000ULL && session->last_heartbeat_us > 0) {
+                    fail_reason = "Handshake timed out — open NethrLink on Android";
+                    break;
+                }
             }
-            if (pr < 0) {
-                if (errno == EINTR) continue;
-                fail_reason = std::string("Socket poll error: ") + std::strerror(errno);
-                break;
-            }
+            continue;
         }
-#endif
         int n = ::recv(
             static_cast<int>(session->tcp_sock),
             reinterpret_cast<char*>(rx_buf.data()),
@@ -572,8 +897,7 @@ void NetTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
                         sessions_[session->device_id] = session;
                     }
                     if (replaced && replaced->tcp_sock >= 0) {
-                        CLOSE_SOCKET(replaced->tcp_sock);
-                        replaced->tcp_sock = -1;
+                        shutdown_and_close_sock(replaced->tcp_sock);
                     }
                     if (callbacks_.on_device_connected) {
                         ManagedDevice dev;
@@ -619,8 +943,7 @@ void NetTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
                         sessions_[session->device_id] = session;
                     }
                     if (replaced && replaced->tcp_sock >= 0) {
-                        CLOSE_SOCKET(replaced->tcp_sock);
-                        replaced->tcp_sock = -1;
+                        shutdown_and_close_sock(replaced->tcp_sock);
                     }
                     if (callbacks_.on_device_connected) {
                         ManagedDevice dev;
@@ -673,6 +996,247 @@ void NetTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
             }
             break;
         }
+        case proto::MsgType::FileOffer: {
+            proto::FileOfferPayload fo;
+            if (session->authenticated && proto::deserialize(plain_payload, fo)) {
+                std::string safe = sanitize_filename(fo.file_name);
+                std::filesystem::path dir(default_downloads_dir());
+                std::filesystem::path final_p = make_unique_path(dir, safe);
+                std::filesystem::path temp_p = final_p;
+                temp_p += ".part";
+
+                auto inc = std::make_shared<IncomingTransfer>();
+                inc->transfer_id = fo.transfer_id;
+                inc->device_id = session->device_id;
+                inc->device_name = session->device_name.empty() ? session->device_id : session->device_name;
+                inc->file_name = final_p.filename().string();
+                inc->temp_path = temp_p.string();
+                inc->final_path = final_p.string();
+                inc->total_bytes = fo.file_size;
+                inc->flags = fo.flags;
+                inc->ofs.open(inc->temp_path, std::ios::binary | std::ios::trunc);
+                if (!inc->ofs) {
+                    proto::FileAckPayload ack{
+                        .transfer_id = fo.transfer_id,
+                        .status = proto::FileAckStatus::Error,
+                        .bytes_received = 0,
+                        .message = "Cannot write to Downloads/NethrLink",
+                    };
+                    send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                    break;
+                }
+                {
+                    std::lock_guard<std::mutex> lk(transfers_mtx_);
+                    incoming_transfers_[make_incoming_key(session->device_id, fo.transfer_id)] = inc;
+                }
+                proto::FileAckPayload ack{
+                    .transfer_id = fo.transfer_id,
+                    .status = proto::FileAckStatus::Accepted,
+                    .bytes_received = 0,
+                    .message = "Accepted",
+                };
+                send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                if (callbacks_.on_file_transfer_updated) {
+                    callbacks_.on_file_transfer_updated(FileTransferStatus{
+                        .transfer_id = inc->transfer_id,
+                        .device_id = inc->device_id,
+                        .device_name = inc->device_name,
+                        .file_name = inc->file_name,
+                        .local_path = inc->final_path,
+                        .direction = FileTransferDirection::Incoming,
+                        .bytes_transferred = 0,
+                        .total_bytes = inc->total_bytes,
+                        .completed = false,
+                        .failed = false,
+                        .message = "Receiving...",
+                    });
+                }
+            }
+            break;
+        }
+        case proto::MsgType::FileChunk: {
+            proto::FileChunkPayload fc;
+            if (session->authenticated && proto::deserialize(plain_payload, fc)) {
+                std::shared_ptr<IncomingTransfer> inc;
+                {
+                    std::lock_guard<std::mutex> lk(transfers_mtx_);
+                    auto it = incoming_transfers_.find(make_incoming_key(session->device_id, fc.transfer_id));
+                    if (it != incoming_transfers_.end()) inc = it->second;
+                }
+                if (inc && inc->ofs.is_open() && !fc.data.empty()) {
+                    inc->ofs.write(reinterpret_cast<const char*>(fc.data.data()), static_cast<std::streamsize>(fc.data.size()));
+                    inc->hasher.update(fc.data);
+                    inc->bytes_received += fc.data.size();
+                    if (callbacks_.on_file_transfer_updated &&
+                        ((inc->bytes_received % 65536) < fc.data.size() || inc->bytes_received >= inc->total_bytes)) {
+                        callbacks_.on_file_transfer_updated(FileTransferStatus{
+                            .transfer_id = inc->transfer_id,
+                            .device_id = inc->device_id,
+                            .device_name = inc->device_name,
+                            .file_name = inc->file_name,
+                            .local_path = inc->final_path,
+                            .direction = FileTransferDirection::Incoming,
+                            .bytes_transferred = inc->bytes_received,
+                            .total_bytes = inc->total_bytes,
+                            .completed = false,
+                            .failed = false,
+                            .message = "Receiving...",
+                        });
+                    }
+                }
+            }
+            break;
+        }
+        case proto::MsgType::FileComplete: {
+            proto::FileCompletePayload comp;
+            if (session->authenticated && proto::deserialize(plain_payload, comp)) {
+                std::shared_ptr<IncomingTransfer> inc;
+                uint64_t key = make_incoming_key(session->device_id, comp.transfer_id);
+                {
+                    std::lock_guard<std::mutex> lk(transfers_mtx_);
+                    auto it = incoming_transfers_.find(key);
+                    if (it != incoming_transfers_.end()) {
+                        inc = it->second;
+                        incoming_transfers_.erase(it);
+                    }
+                }
+                if (!inc) break;
+                if (inc->ofs.is_open()) inc->ofs.close();
+                auto digest = inc->hasher.finish();
+                bool size_ok = (inc->bytes_received == comp.total_bytes);
+                bool hash_ok = (comp.sha256.size() == 32 &&
+                                std::equal(digest.begin(), digest.end(), comp.sha256.begin()));
+                std::error_code ec;
+                if (size_ok && hash_ok) {
+                    std::filesystem::rename(inc->temp_path, inc->final_path, ec);
+                }
+                if (size_ok && hash_ok && !ec) {
+                    proto::FileAckPayload ack{
+                        .transfer_id = inc->transfer_id,
+                        .status = proto::FileAckStatus::Completed,
+                        .bytes_received = inc->bytes_received,
+                        .message = inc->final_path,
+                    };
+                    send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                    if (callbacks_.on_file_transfer_updated) {
+                        callbacks_.on_file_transfer_updated(FileTransferStatus{
+                            .transfer_id = inc->transfer_id,
+                            .device_id = inc->device_id,
+                            .device_name = inc->device_name,
+                            .file_name = inc->file_name,
+                            .local_path = inc->final_path,
+                            .direction = FileTransferDirection::Incoming,
+                            .bytes_transferred = inc->bytes_received,
+                            .total_bytes = inc->total_bytes,
+                            .completed = true,
+                            .failed = false,
+                            .message = "Saved to Downloads/NethrLink",
+                        });
+                    }
+                } else {
+                    std::filesystem::remove(inc->temp_path, ec);
+                    proto::FileAckPayload ack{
+                        .transfer_id = inc->transfer_id,
+                        .status = proto::FileAckStatus::Error,
+                        .bytes_received = inc->bytes_received,
+                        .message = "Checksum or size mismatch",
+                    };
+                    send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                    if (callbacks_.on_file_transfer_updated) {
+                        callbacks_.on_file_transfer_updated(FileTransferStatus{
+                            .transfer_id = inc->transfer_id,
+                            .device_id = inc->device_id,
+                            .device_name = inc->device_name,
+                            .file_name = inc->file_name,
+                            .local_path = inc->final_path,
+                            .direction = FileTransferDirection::Incoming,
+                            .bytes_transferred = inc->bytes_received,
+                            .total_bytes = inc->total_bytes,
+                            .completed = false,
+                            .failed = true,
+                            .message = "Checksum verification failed",
+                        });
+                    }
+                }
+            }
+            break;
+        }
+        case proto::MsgType::FileAck: {
+            proto::FileAckPayload ack;
+            if (session->authenticated && proto::deserialize(plain_payload, ack)) {
+                std::shared_ptr<OutgoingTransfer> tx;
+                {
+                    std::lock_guard<std::mutex> lk(transfers_mtx_);
+                    auto it = outgoing_transfers_.find(ack.transfer_id);
+                    if (it != outgoing_transfers_.end()) {
+                        tx = it->second;
+                        if (ack.status == proto::FileAckStatus::Completed ||
+                            ack.status == proto::FileAckStatus::Error ||
+                            ack.status == proto::FileAckStatus::Cancelled) {
+                            outgoing_transfers_.erase(it);
+                        }
+                    }
+                }
+                if (tx && callbacks_.on_file_transfer_updated) {
+                    const bool done = (ack.status == proto::FileAckStatus::Completed);
+                    const bool fail = (ack.status == proto::FileAckStatus::Error ||
+                                       ack.status == proto::FileAckStatus::Cancelled);
+                    if (fail) tx->cancelled.store(true);
+                    callbacks_.on_file_transfer_updated(FileTransferStatus{
+                        .transfer_id = tx->transfer_id,
+                        .device_id = tx->device_id,
+                        .device_name = tx->device_name,
+                        .file_name = tx->file_name,
+                        .local_path = tx->local_path,
+                        .direction = FileTransferDirection::Outgoing,
+                        .bytes_transferred = done ? tx->total_bytes : ack.bytes_received,
+                        .total_bytes = tx->total_bytes,
+                        .completed = done,
+                        .failed = fail,
+                        .message = done ? (ack.message.empty() ? "Delivered to device" : ack.message) : ack.message,
+                    });
+                }
+            }
+            break;
+        }
+        case proto::MsgType::FileCancel: {
+            proto::FileCancelPayload fc;
+            if (session->authenticated && proto::deserialize(plain_payload, fc)) {
+                uint64_t key = make_incoming_key(session->device_id, fc.transfer_id);
+                std::shared_ptr<IncomingTransfer> inc;
+                {
+                    std::lock_guard<std::mutex> lk(transfers_mtx_);
+                    if (auto it = incoming_transfers_.find(key); it != incoming_transfers_.end()) {
+                        inc = it->second;
+                        incoming_transfers_.erase(it);
+                    }
+                    if (auto it = outgoing_transfers_.find(fc.transfer_id); it != outgoing_transfers_.end()) {
+                        it->second->cancelled.store(true);
+                    }
+                }
+                if (inc) {
+                    if (inc->ofs.is_open()) inc->ofs.close();
+                    std::error_code ec;
+                    std::filesystem::remove(inc->temp_path, ec);
+                    if (callbacks_.on_file_transfer_updated) {
+                        callbacks_.on_file_transfer_updated(FileTransferStatus{
+                            .transfer_id = inc->transfer_id,
+                            .device_id = inc->device_id,
+                            .device_name = inc->device_name,
+                            .file_name = inc->file_name,
+                            .local_path = inc->final_path,
+                            .direction = FileTransferDirection::Incoming,
+                            .bytes_transferred = inc->bytes_received,
+                            .total_bytes = inc->total_bytes,
+                            .completed = false,
+                            .failed = true,
+                            .message = fc.reason.empty() ? "Cancelled" : fc.reason,
+                        });
+                    }
+                }
+            }
+            break;
+        }
         case proto::MsgType::Disconnect: {
             close_session_if_match(session);
             break;
@@ -693,8 +1257,7 @@ void NetTransportServer::close_session(const std::string& device_id) {
         sessions_.erase(it);
     }
     if (removed->tcp_sock >= 0) {
-        CLOSE_SOCKET(removed->tcp_sock);
-        removed->tcp_sock = -1;
+        shutdown_and_close_sock(removed->tcp_sock);
     }
     if (callbacks_.on_device_disconnected) {
         callbacks_.on_device_disconnected(device_id);
@@ -713,8 +1276,7 @@ void NetTransportServer::close_session_if_match(const std::shared_ptr<PeerSessio
         }
     }
     if (session->tcp_sock >= 0) {
-        CLOSE_SOCKET(session->tcp_sock);
-        session->tcp_sock = -1;
+        shutdown_and_close_sock(session->tcp_sock);
     }
     if (was_active && callbacks_.on_device_disconnected) {
         callbacks_.on_device_disconnected(session->device_id);
@@ -724,6 +1286,9 @@ void NetTransportServer::close_session_if_match(const std::shared_ptr<PeerSessio
 void NetTransportServer::udp_loop() {
     std::vector<uint8_t> buf(2048);
     while (running_.load() && udp_sock_ >= 0) {
+        if (!wait_readable(udp_sock_, 100)) {
+            continue;
+        }
         sockaddr_in src{};
         socklen_t_nl srclen = sizeof(src);
         int n = ::recvfrom(

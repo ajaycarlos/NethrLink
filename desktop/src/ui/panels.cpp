@@ -12,11 +12,13 @@ void render_device_manager_panel(
     AppConfig& config,
     bool adb_available,
     const UiFonts& fonts,
-    const UiActions& actions
+    const UiActions& actions,
+    const std::vector<FileTransferStatus>& transfers,
+    size_t copied_files_count
 ) {
     ImGui::BeginChild("DeviceManagerPanel", ImVec2(360.0f, 0.0f), true);
 
-    // Header + Ownership Status Pill
+    // Header + Ownership Status Pill + Quit button
     ImGui::PushFont(fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont());
     ImGui::TextColored(kColTextPrimary, "NethrLink");
     ImGui::PopFont();
@@ -30,6 +32,10 @@ void render_device_manager_panel(
         ImGui::TextColored(kColActiveEmerald, " [PC LOCAL]");
     }
     if (fonts.mono) ImGui::PopFont();
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 42.0f);
+    if (ImGui::SmallButton("Quit")) {
+        if (actions.on_quit_app) actions.on_quit_app();
+    }
 
     ImGui::TextColored(kColTextMuted, "Emergency Reclaim: Ctrl+Alt+Shift+Esc");
     if (state_machine.owner() == ControlOwner::RemoteAndroid) {
@@ -52,6 +58,11 @@ void render_device_manager_panel(
     ImGui::Checkbox("Sync Clipboard", &config.clipboard_sync);
     ImGui::SameLine();
     ImGui::Checkbox("Minimize to Tray", &config.minimize_to_tray);
+    if (config.clipboard_sync) {
+        if (ImGui::SmallButton("Sync Clipboard Now")) {
+            if (actions.on_sync_clipboard_now) actions.on_sync_clipboard_now();
+        }
+    }
 
     ImGui::Separator();
     ImGui::TextColored(kColTextPrimary, "Devices (%zu)", devices.size());
@@ -98,16 +109,24 @@ void render_device_manager_panel(
             if (fonts.mono) ImGui::PopFont();
 
             if (dev.connected) {
-                if (ImGui::Button("Disconnect", ImVec2(110, 0))) {
+                if (ImGui::Button("Disconnect", ImVec2(96, 0))) {
                     if (actions.on_disconnect_device) actions.on_disconnect_device(dev.id);
                 }
                 ImGui::SameLine();
-                if (ImGui::Button("Rotate 90°", ImVec2(100, 0))) {
+                if (ImGui::Button("Rotate", ImVec2(72, 0))) {
                     if (actions.on_rotate_device) actions.on_rotate_device(dev.id);
                 }
                 ImGui::SameLine();
-                if (ImGui::Button("Select", ImVec2(-1, 0))) {
-                    selected_screen_id = dev.id;
+                if (copied_files_count > 0) {
+                    char paste_lbl[48]{};
+                    std::snprintf(paste_lbl, sizeof(paste_lbl), "Paste (%zu)", copied_files_count);
+                    if (ImGui::Button(paste_lbl, ImVec2(-1, 0))) {
+                        if (actions.on_paste_copied_files) actions.on_paste_copied_files(dev.id);
+                    }
+                } else {
+                    if (ImGui::Button("Select", ImVec2(-1, 0))) {
+                        selected_screen_id = dev.id;
+                    }
                 }
             } else {
                 bool can_connect = !(dev.transport == TransportType::UsbAdb && dev.adb_status != AdbDeviceStatus::Ready) && !dev.connecting;
@@ -121,6 +140,36 @@ void render_device_manager_panel(
             ImGui::EndChild();
             ImGui::PopID();
         }
+    }
+
+    if (!transfers.empty()) {
+        ImGui::Separator();
+        ImGui::TextColored(kColTextPrimary, "File Transfers (Drag & Drop or Ctrl+V)");
+        for (const auto& t : transfers) {
+            ImGui::PushID(static_cast<int>(t.transfer_id) + (t.direction == FileTransferDirection::Incoming ? 100000 : 0));
+            ImGui::BeginChild("TxItem", ImVec2(0, 56), true);
+            const char* dir_tag = (t.direction == FileTransferDirection::Outgoing) ? "->" : "<-";
+            ImGui::TextColored(kColTextPrimary, "%s %s (%s)", dir_tag, t.file_name.c_str(), t.device_name.c_str());
+            float frac = (t.total_bytes > 0)
+                ? static_cast<float>(t.bytes_transferred) / static_cast<float>(t.total_bytes)
+                : (t.completed ? 1.0f : 0.0f);
+            if (t.completed) {
+                ImGui::TextColored(kColActiveEmerald, "%s", t.message.c_str());
+            } else if (t.failed) {
+                ImGui::TextColored(kColWarningCrimson, "%s", t.message.c_str());
+            } else {
+                ImGui::ProgressBar(frac, ImVec2(-64.0f, 14.0f));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Cancel")) {
+                    if (actions.on_cancel_transfer) actions.on_cancel_transfer(t.device_id, t.transfer_id);
+                }
+            }
+            ImGui::EndChild();
+            ImGui::PopID();
+        }
+    } else {
+        ImGui::Spacing();
+        ImGui::TextColored(kColTextMuted, "Tip: Drag files onto a device tile or copy files and press Ctrl+V on Android.");
     }
 
     (void)workspace;
