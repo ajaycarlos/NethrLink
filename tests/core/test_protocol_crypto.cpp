@@ -124,3 +124,62 @@ TEST_CASE("Pairing PIN and HMAC proof verify properly", "[crypto]") {
         REQUIRE_FALSE(crypto::constant_time_equal(proof, wrong));
     }
 }
+
+TEST_CASE("NethrProto file transfer packets and Sha256Stream round-trip cleanly", "[protocol][file]") {
+    proto::FileOfferPayload offer{
+        .transfer_id = 77,
+        .file_size = 16384,
+        .chunk_size = 8192,
+        .flags = 0x02,
+        .file_name = "demo_report.pdf",
+        .mime_type = "application/pdf",
+    };
+    proto::FileOfferPayload decoded_offer;
+    REQUIRE(proto::deserialize(proto::serialize(offer), decoded_offer));
+    REQUIRE(decoded_offer.transfer_id == 77);
+    REQUIRE(decoded_offer.file_size == 16384);
+    REQUIRE(decoded_offer.chunk_size == 8192);
+    REQUIRE(decoded_offer.flags == 0x02);
+    REQUIRE(decoded_offer.file_name == "demo_report.pdf");
+    REQUIRE(decoded_offer.mime_type == "application/pdf");
+
+    proto::FileChunkPayload chunk{
+        .transfer_id = 77,
+        .offset = 8192,
+        .data = std::vector<uint8_t>{0x10, 0x20, 0x30, 0x40},
+    };
+    proto::FileChunkPayload decoded_chunk;
+    REQUIRE(proto::deserialize(proto::serialize(chunk), decoded_chunk));
+    REQUIRE(decoded_chunk.transfer_id == 77);
+    REQUIRE(decoded_chunk.offset == 8192);
+    REQUIRE(decoded_chunk.data == chunk.data);
+
+    crypto::Sha256Stream stream;
+    stream.update(std::span<const uint8_t>(chunk.data.data(), 2));
+    stream.update(std::span<const uint8_t>(chunk.data.data() + 2, 2));
+    auto stream_digest = stream.finish();
+    auto direct_digest = crypto::sha256(chunk.data);
+    REQUIRE(stream_digest == direct_digest);
+
+    proto::FileCompletePayload comp{
+        .transfer_id = 77,
+        .total_bytes = 4,
+        .sha256 = std::vector<uint8_t>(stream_digest.begin(), stream_digest.end()),
+    };
+    proto::FileCompletePayload decoded_comp;
+    REQUIRE(proto::deserialize(proto::serialize(comp), decoded_comp));
+    REQUIRE(decoded_comp.transfer_id == 77);
+    REQUIRE(decoded_comp.total_bytes == 4);
+    REQUIRE(decoded_comp.sha256 == comp.sha256);
+
+    proto::FileAckPayload ack{
+        .transfer_id = 77,
+        .status = proto::FileAckStatus::Completed,
+        .bytes_received = 4,
+        .message = "Saved",
+    };
+    proto::FileAckPayload decoded_ack;
+    REQUIRE(proto::deserialize(proto::serialize(ack), decoded_ack));
+    REQUIRE(decoded_ack.status == proto::FileAckStatus::Completed);
+    REQUIRE(decoded_ack.message == "Saved");
+}

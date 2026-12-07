@@ -25,6 +25,20 @@ std::string to_hex(std::span<const uint8_t> data);
 // Compute SHA-256 digest (RFC 6234).
 Hash256 sha256(std::span<const uint8_t> data);
 
+class Sha256Stream {
+public:
+    Sha256Stream();
+    void update(std::span<const uint8_t> data);
+    Hash256 finish();
+
+private:
+    void compress_block(const uint8_t block[64]);
+    std::array<uint32_t, 8> state_;
+    std::array<uint8_t, 64> buf_{};
+    size_t buf_len_ = 0;
+    uint64_t total_bytes_ = 0;
+};
+
 // Compute HMAC-SHA256 (RFC 2104).
 Hash256 hmac_sha256(std::span<const uint8_t> key, std::span<const uint8_t> data);
 

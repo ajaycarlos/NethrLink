@@ -326,64 +326,98 @@ std::string to_hex(std::span<const uint8_t> data) {
     return out;
 }
 
-Hash256 sha256(std::span<const uint8_t> data) {
-    std::array<uint32_t, 8> h = {
+Sha256Stream::Sha256Stream()
+    : state_{
         0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
         0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u,
-    };
+    } {}
 
-    const uint64_t bit_len = static_cast<uint64_t>(data.size()) * 8ULL;
-    size_t padded_len = ((data.size() + 1 + 8 + 63) / 64) * 64;
-    std::vector<uint8_t> buf(padded_len, 0);
-    if (!data.empty()) {
-        std::memcpy(buf.data(), data.data(), data.size());
+void Sha256Stream::compress_block(const uint8_t block[64]) {
+    std::array<uint32_t, 64> w{};
+    for (int i = 0; i < 16; ++i) {
+        w[i] = load_be32(block + i * 4);
     }
-    buf[data.size()] = 0x80;
+    for (int i = 16; i < 64; ++i) {
+        uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
+        uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+
+    uint32_t a = state_[0], b = state_[1], c = state_[2], d = state_[3];
+    uint32_t e = state_[4], f = state_[5], g = state_[6], hh = state_[7];
+
+    for (int i = 0; i < 64; ++i) {
+        uint32_t S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t temp1 = hh + S1 + ch + kSha256K[i] + w[i];
+        uint32_t S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t temp2 = S0 + maj;
+
+        hh = g;
+        g = f;
+        f = e;
+        e = d + temp1;
+        d = c;
+        c = b;
+        b = a;
+        a = temp1 + temp2;
+    }
+
+    state_[0] += a; state_[1] += b; state_[2] += c; state_[3] += d;
+    state_[4] += e; state_[5] += f; state_[6] += g; state_[7] += hh;
+}
+
+void Sha256Stream::update(std::span<const uint8_t> data) {
+    size_t off = 0;
+    total_bytes_ += data.size();
+    if (buf_len_ > 0) {
+        size_t take = std::min(64 - buf_len_, data.size());
+        std::memcpy(buf_.data() + buf_len_, data.data(), take);
+        buf_len_ += take;
+        off += take;
+        if (buf_len_ == 64) {
+            compress_block(buf_.data());
+            buf_len_ = 0;
+        }
+    }
+    while (off + 64 <= data.size()) {
+        compress_block(data.data() + off);
+        off += 64;
+    }
+    if (off < data.size()) {
+        buf_len_ = data.size() - off;
+        std::memcpy(buf_.data(), data.data() + off, buf_len_);
+    }
+}
+
+Hash256 Sha256Stream::finish() {
+    uint64_t bit_len = total_bytes_ * 8ULL;
+    uint8_t pad_one = 0x80;
+    update(std::span<const uint8_t>(&pad_one, 1));
+    uint8_t zero = 0x00;
+    while (buf_len_ != 56) {
+        update(std::span<const uint8_t>(&zero, 1));
+    }
+    std::array<uint8_t, 8> len_be{};
     for (int i = 0; i < 8; ++i) {
-        buf[padded_len - 1 - i] = static_cast<uint8_t>((bit_len >> (i * 8)) & 0xff);
+        len_be[7 - i] = static_cast<uint8_t>((bit_len >> (i * 8)) & 0xff);
     }
-
-    for (size_t offset = 0; offset < padded_len; offset += 64) {
-        std::array<uint32_t, 64> w{};
-        for (int i = 0; i < 16; ++i) {
-            w[i] = load_be32(buf.data() + offset + i * 4);
-        }
-        for (int i = 16; i < 64; ++i) {
-            uint32_t s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            uint32_t s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-
-        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
-        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
-
-        for (int i = 0; i < 64; ++i) {
-            uint32_t S1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
-            uint32_t ch = (e & f) ^ ((~e) & g);
-            uint32_t temp1 = hh + S1 + ch + kSha256K[i] + w[i];
-            uint32_t S0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
-            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-            uint32_t temp2 = S0 + maj;
-
-            hh = g;
-            g = f;
-            f = e;
-            e = d + temp1;
-            d = c;
-            c = b;
-            b = a;
-            a = temp1 + temp2;
-        }
-
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
-    }
+    // Directly append final 8 bytes and compress without changing bit_len
+    std::memcpy(buf_.data() + 56, len_be.data(), 8);
+    compress_block(buf_.data());
 
     Hash256 digest{};
     for (int i = 0; i < 8; ++i) {
-        store_be32(digest.data() + i * 4, h[i]);
+        store_be32(digest.data() + i * 4, state_[i]);
     }
     return digest;
+}
+
+Hash256 sha256(std::span<const uint8_t> data) {
+    Sha256Stream s;
+    s.update(data);
+    return s.finish();
 }
 
 Hash256 hmac_sha256(std::span<const uint8_t> key, std::span<const uint8_t> data) {

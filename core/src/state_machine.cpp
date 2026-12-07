@@ -126,6 +126,7 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
                 mv.norm_y = tr->norm_y;
                 mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
                 mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
+                mv.reliable = true;
                 actions.push_back(mv);
             }
             return actions;

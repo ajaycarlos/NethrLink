@@ -48,6 +48,11 @@ enum class MsgType : uint8_t {
     Heartbeat      = 0x20,
     HeartbeatAck   = 0x21,
     Disconnect     = 0x30,
+    FileOffer      = 0x40,
+    FileChunk      = 0x41,
+    FileComplete   = 0x42,
+    FileAck        = 0x43,
+    FileCancel     = 0x44,
 };
 
 struct Header {
@@ -129,6 +134,47 @@ struct HeartbeatPayload {
     uint64_t send_timestamp_us = 0;
 };
 
+enum class FileAckStatus : uint8_t {
+    Accepted  = 0,
+    Progress  = 1,
+    Completed = 2,
+    Error     = 3,
+    Cancelled = 4,
+};
+
+struct FileOfferPayload {
+    uint32_t transfer_id = 0;
+    uint64_t file_size = 0;
+    uint32_t chunk_size = 8192;
+    uint16_t flags = 0;
+    std::string file_name;
+    std::string mime_type;
+};
+
+struct FileChunkPayload {
+    uint32_t transfer_id = 0;
+    uint64_t offset = 0;
+    std::vector<uint8_t> data;
+};
+
+struct FileCompletePayload {
+    uint32_t transfer_id = 0;
+    uint64_t total_bytes = 0;
+    std::vector<uint8_t> sha256; // 32 bytes
+};
+
+struct FileAckPayload {
+    uint32_t transfer_id = 0;
+    FileAckStatus status = FileAckStatus::Accepted;
+    uint64_t bytes_received = 0;
+    std::string message;
+};
+
+struct FileCancelPayload {
+    uint32_t transfer_id = 0;
+    std::string reason;
+};
+
 // Encode header + payload into big-endian wire bytes.
 std::vector<uint8_t> encode_packet(
     MsgType type,
@@ -171,6 +217,21 @@ bool deserialize(std::span<const uint8_t> data, TextPayload& out);
 
 std::vector<uint8_t> serialize(const HeartbeatPayload& p);
 bool deserialize(std::span<const uint8_t> data, HeartbeatPayload& out);
+
+std::vector<uint8_t> serialize(const FileOfferPayload& p);
+bool deserialize(std::span<const uint8_t> data, FileOfferPayload& out);
+
+std::vector<uint8_t> serialize(const FileChunkPayload& p);
+bool deserialize(std::span<const uint8_t> data, FileChunkPayload& out);
+
+std::vector<uint8_t> serialize(const FileCompletePayload& p);
+bool deserialize(std::span<const uint8_t> data, FileCompletePayload& out);
+
+std::vector<uint8_t> serialize(const FileAckPayload& p);
+bool deserialize(std::span<const uint8_t> data, FileAckPayload& out);
+
+std::vector<uint8_t> serialize(const FileCancelPayload& p);
+bool deserialize(std::span<const uint8_t> data, FileCancelPayload& out);
 
 // Streaming TCP frame accumulator
 class FrameDecoder {

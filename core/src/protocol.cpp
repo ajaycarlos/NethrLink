@@ -330,6 +330,98 @@ bool deserialize(std::span<const uint8_t> data, HeartbeatPayload& out) {
     return r.read_u64(out.send_timestamp_us);
 }
 
+std::vector<uint8_t> serialize(const FileOfferPayload& p) {
+    std::vector<uint8_t> out;
+    write_u32(out, p.transfer_id);
+    write_u64(out, p.file_size);
+    write_u32(out, p.chunk_size);
+    write_u16(out, p.flags);
+    write_str16(out, p.file_name);
+    write_str16(out, p.mime_type);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, FileOfferPayload& out) {
+    Reader r{data};
+    return r.read_u32(out.transfer_id) &&
+           r.read_u64(out.file_size) &&
+           r.read_u32(out.chunk_size) &&
+           r.read_u16(out.flags) &&
+           r.read_str16(out.file_name) &&
+           r.read_str16(out.mime_type);
+}
+
+std::vector<uint8_t> serialize(const FileChunkPayload& p) {
+    std::vector<uint8_t> out;
+    write_u32(out, p.transfer_id);
+    write_u64(out, p.offset);
+    uint16_t len = static_cast<uint16_t>(std::min<size_t>(p.data.size(), kMaxPayloadSize - 16));
+    write_u16(out, len);
+    out.insert(out.end(), p.data.begin(), p.data.begin() + len);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, FileChunkPayload& out) {
+    Reader r{data};
+    uint16_t len = 0;
+    if (!r.read_u32(out.transfer_id) || !r.read_u64(out.offset) || !r.read_u16(len) || !r.has(len)) {
+        return false;
+    }
+    out.data.assign(data.begin() + r.pos, data.begin() + r.pos + len);
+    return true;
+}
+
+std::vector<uint8_t> serialize(const FileCompletePayload& p) {
+    std::vector<uint8_t> out;
+    write_u32(out, p.transfer_id);
+    write_u64(out, p.total_bytes);
+    uint16_t len = static_cast<uint16_t>(std::min<size_t>(p.sha256.size(), 64));
+    write_u16(out, len);
+    out.insert(out.end(), p.sha256.begin(), p.sha256.begin() + len);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, FileCompletePayload& out) {
+    Reader r{data};
+    uint16_t len = 0;
+    if (!r.read_u32(out.transfer_id) || !r.read_u64(out.total_bytes) || !r.read_u16(len) || !r.has(len)) {
+        return false;
+    }
+    out.sha256.assign(data.begin() + r.pos, data.begin() + r.pos + len);
+    return true;
+}
+
+std::vector<uint8_t> serialize(const FileAckPayload& p) {
+    std::vector<uint8_t> out;
+    write_u32(out, p.transfer_id);
+    write_u8(out, static_cast<uint8_t>(p.status));
+    write_u64(out, p.bytes_received);
+    write_str16(out, p.message);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, FileAckPayload& out) {
+    Reader r{data};
+    uint8_t st = 0;
+    if (!r.read_u32(out.transfer_id) || !r.read_u8(st) || !r.read_u64(out.bytes_received) || !r.read_str16(out.message)) {
+        return false;
+    }
+    out.status = static_cast<FileAckStatus>(st);
+    return true;
+}
+
+std::vector<uint8_t> serialize(const FileCancelPayload& p) {
+    std::vector<uint8_t> out;
+    write_u32(out, p.transfer_id);
+    write_str16(out, p.reason);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, FileCancelPayload& out) {
+    Reader r{data};
+    return r.read_u32(out.transfer_id) && r.read_str16(out.reason);
+}
+
 void FrameDecoder::push_bytes(std::span<const uint8_t> bytes) {
     buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
 }

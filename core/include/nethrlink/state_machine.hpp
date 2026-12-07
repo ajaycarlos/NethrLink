@@ -44,6 +44,7 @@ struct InputAction {
     Modifiers modifiers = Modifiers::None;
     bool pressed = false;
     uint32_t unicode_cp = 0;
+    bool reliable = false;
 };
 
 class InputStateMachine {
