@@ -124,6 +124,15 @@ KeyCode vk_to_keycode(DWORD vk) {
         case VK_RMENU:      return KeyCode::RightAlt;
         case VK_LWIN:       return KeyCode::LeftSuper;
         case VK_RWIN:       return KeyCode::RightSuper;
+        case VK_BROWSER_BACK: return KeyCode::BrowserBack;
+        case VK_BROWSER_HOME: return KeyCode::AppHome;
+        case VK_VOLUME_UP:    return KeyCode::VolumeUp;
+        case VK_VOLUME_DOWN:  return KeyCode::VolumeDown;
+        case VK_VOLUME_MUTE:  return KeyCode::Mute;
+        case VK_MEDIA_PLAY_PAUSE: return KeyCode::MediaPlayPause;
+        case VK_SNAPSHOT:   return KeyCode::PrintScreen;
+        case VK_SCROLL:     return KeyCode::ScrollLock;
+        case VK_PAUSE:      return KeyCode::Pause;
         default:            return KeyCode::Unknown;
     }
 }
@@ -344,6 +353,14 @@ private:
                             if (g_instance->callbacks_.on_mouse_button)
                                 g_instance->callbacks_.on_mouse_button(MouseButton::Middle, wparam == WM_MBUTTONDOWN);
                             return 1;
+                        case WM_XBUTTONDOWN:
+                        case WM_XBUTTONUP: {
+                            WORD xb = HIWORD(info->mouseData);
+                            MouseButton btn = (xb == XBUTTON2) ? MouseButton::Forward : MouseButton::Back;
+                            if (g_instance->callbacks_.on_mouse_button)
+                                g_instance->callbacks_.on_mouse_button(btn, wparam == WM_XBUTTONDOWN);
+                            return 1;
+                        }
                         case WM_MOUSEWHEEL: {
                             short wheel = static_cast<short>(HIWORD(info->mouseData));
                             if (g_instance->callbacks_.on_scroll)
@@ -383,8 +400,24 @@ private:
 
             if (g_instance->remote_capture_) {
                 KeyCode kc = vk_to_keycode(info->vkCode);
+                uint32_t uc = 0;
+                if (down) {
+                    bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                    bool win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+                    if (!ctrl && !alt && !win) {
+                        BYTE kbd_state[256]{};
+                        if (GetAsyncKeyState(VK_SHIFT) & 0x8000) kbd_state[VK_SHIFT] = 0x80;
+                        if (GetKeyState(VK_CAPITAL) & 0x0001) kbd_state[VK_CAPITAL] = 0x01;
+                        wchar_t wbuf[4]{};
+                        int rc = ToUnicode(info->vkCode, info->scanCode, kbd_state, wbuf, 4, 0);
+                        if (rc == 1 && wbuf[0] >= 0x20) {
+                            uc = static_cast<uint32_t>(wbuf[0]);
+                        }
+                    }
+                }
                 if (kc != KeyCode::Unknown && g_instance->callbacks_.on_key_event) {
-                    g_instance->callbacks_.on_key_event(kc, down, 0);
+                    g_instance->callbacks_.on_key_event(kc, down, uc);
                 }
                 return 1;
             }

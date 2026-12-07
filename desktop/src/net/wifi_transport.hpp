@@ -64,7 +64,7 @@ private:
         crypto::Key256 session_key{};
         std::array<uint8_t, 16> challenge_nonce{};
         proto::FrameDecoder decoder;
-        uint32_t tx_seq = 1;
+        std::atomic<uint32_t> tx_seq{1};
         uint64_t last_heartbeat_us = 0;
         std::mutex send_mtx;
     };

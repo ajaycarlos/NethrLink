@@ -666,7 +666,10 @@ int DesktopApp::run() {
     };
 
     Uint64 last_ticks = SDL_GetTicks64();
+    Uint64 last_render_ticks = 0;
+    int current_swap_interval = 1;
     while (!quit_requested_.load()) {
+        Uint64 frame_start = SDL_GetTicks64();
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL2_ProcessEvent(&event);
@@ -699,45 +702,61 @@ int DesktopApp::run() {
             portal_glow_.intensity = std::max(0.0f, portal_glow_.intensity - dt * 1.4f);
         }
 
+        const bool remote_active = (state_machine_.owner() == ControlOwner::RemoteAndroid);
         if (window_visible_) {
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplSDL2_NewFrame();
-            ImGui::NewFrame();
+            const int desired_swap = remote_active ? 0 : 1;
+            if (current_swap_interval != desired_swap) {
+                SDL_GL_SetSwapInterval(desired_swap);
+                current_swap_interval = desired_swap;
+            }
+            const bool should_render = !remote_active || (now - last_render_ticks >= 16);
+            if (should_render) {
+                last_render_ticks = now;
+                ImGui_ImplOpenGL3_NewFrame();
+                ImGui_ImplSDL2_NewFrame();
+                ImGui::NewFrame();
 
-            const ImGuiViewport* vp = ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos(vp->WorkPos);
-            ImGui::SetNextWindowSize(vp->WorkSize);
-            ImGui::Begin(
-                "NethrLinkRoot",
-                nullptr,
-                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                ImGuiWindowFlags_NoBringToFrontOnFocus
-            );
+                const ImGuiViewport* vp = ImGui::GetMainViewport();
+                ImGui::SetNextWindowPos(vp->WorkPos);
+                ImGui::SetNextWindowSize(vp->WorkSize);
+                ImGui::Begin(
+                    "NethrLinkRoot",
+                    nullptr,
+                    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+                    ImGuiWindowFlags_NoBringToFrontOnFocus
+                );
 
-            ui::render_device_manager_panel(
-                devices_, workspace_, state_machine_, selected_screen_id_,
-                config_, adb_.adb_available(), fonts, ui_actions
-            );
-            ImGui::SameLine();
-            ui::render_workspace_canvas(
-                workspace_, state_machine_, portal_glow_, selected_screen_id_,
-                fonts, ui_actions, dt
-            );
+                ui::render_device_manager_panel(
+                    devices_, workspace_, state_machine_, selected_screen_id_,
+                    config_, adb_.adb_available(), fonts, ui_actions
+                );
+                ImGui::SameLine();
+                ui::render_workspace_canvas(
+                    workspace_, state_machine_, portal_glow_, selected_screen_id_,
+                    fonts, ui_actions, dt
+                );
 
-            ui::render_pairing_modal(config_.show_pairing_modal, pairing_, fonts, ui_actions);
-            ui::render_usb_assistant_modal(config_.show_usb_assistant, adb_.adb_available(), devices_, fonts, ui_actions);
+                ui::render_pairing_modal(config_.show_pairing_modal, pairing_, fonts, ui_actions);
+                ui::render_usb_assistant_modal(config_.show_usb_assistant, adb_.adb_available(), devices_, fonts, ui_actions);
 
-            ImGui::End();
+                ImGui::End();
 
-            ImGui::Render();
-            glViewport(0, 0, static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y));
-            glClearColor(0.039f, 0.039f, 0.047f, 1.0f);
-            glClear(GL_COLOR_BUFFER_BIT);
-            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-            SDL_GL_SwapWindow(window);
+                ImGui::Render();
+                glViewport(0, 0, static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y));
+                glClearColor(0.039f, 0.039f, 0.047f, 1.0f);
+                glClear(GL_COLOR_BUFFER_BIT);
+                ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+                SDL_GL_SwapWindow(window);
+            }
+            if (remote_active) {
+                Uint64 elapsed = SDL_GetTicks64() - frame_start;
+                if (elapsed < 4) {
+                    SDL_Delay(static_cast<Uint32>(4 - elapsed));
+                }
+            }
         } else {
-            SDL_Delay(16);
+            SDL_Delay(remote_active ? 4 : 8);
         }
     }
 

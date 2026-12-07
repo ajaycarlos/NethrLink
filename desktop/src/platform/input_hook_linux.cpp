@@ -8,6 +8,7 @@
 #include <X11/Xutil.h>
 #include <X11/XKBlib.h>
 #include <X11/keysym.h>
+#include <X11/XF86keysym.h>
 #include <X11/extensions/XInput2.h>
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/Xrandr.h>
@@ -51,8 +52,11 @@ nethrlink::KeyCode xkeysym_to_keycode(KeySym ks) {
         case XK_KP_Enter:   return nethrlink::KeyCode::Enter;
         case XK_Escape:     return nethrlink::KeyCode::Escape;
         case XK_BackSpace:  return nethrlink::KeyCode::Backspace;
-        case XK_Tab:        return nethrlink::KeyCode::Tab;
-        case XK_space:      return nethrlink::KeyCode::Space;
+        case XK_Tab:
+        case XK_KP_Tab:
+        case XK_ISO_Left_Tab: return nethrlink::KeyCode::Tab;
+        case XK_space:
+        case XK_KP_Space:   return nethrlink::KeyCode::Space;
         case XK_minus:      return nethrlink::KeyCode::Minus;
         case XK_equal:      return nethrlink::KeyCode::Equal;
         case XK_bracketleft:  return nethrlink::KeyCode::LeftBracket;
@@ -65,25 +69,53 @@ nethrlink::KeyCode xkeysym_to_keycode(KeySym ks) {
         case XK_period:     return nethrlink::KeyCode::Period;
         case XK_slash:      return nethrlink::KeyCode::Slash;
         case XK_Caps_Lock:  return nethrlink::KeyCode::CapsLock;
-        case XK_Home:       return nethrlink::KeyCode::Home;
-        case XK_End:        return nethrlink::KeyCode::End;
-        case XK_Page_Up:    return nethrlink::KeyCode::PageUp;
-        case XK_Page_Down:  return nethrlink::KeyCode::PageDown;
-        case XK_Insert:     return nethrlink::KeyCode::Insert;
-        case XK_Delete:     return nethrlink::KeyCode::Delete;
-        case XK_Right:      return nethrlink::KeyCode::Right;
-        case XK_Left:       return nethrlink::KeyCode::Left;
-        case XK_Down:       return nethrlink::KeyCode::Down;
-        case XK_Up:         return nethrlink::KeyCode::Up;
+        case XK_Home:
+        case XK_KP_Home:    return nethrlink::KeyCode::Home;
+        case XK_End:
+        case XK_KP_End:     return nethrlink::KeyCode::End;
+        case XK_Page_Up:
+        case XK_KP_Page_Up: return nethrlink::KeyCode::PageUp;
+        case XK_Page_Down:
+        case XK_KP_Page_Down: return nethrlink::KeyCode::PageDown;
+        case XK_Insert:
+        case XK_KP_Insert:  return nethrlink::KeyCode::Insert;
+        case XK_Delete:
+        case XK_KP_Delete:  return nethrlink::KeyCode::Delete;
+        case XK_Right:
+        case XK_KP_Right:   return nethrlink::KeyCode::Right;
+        case XK_Left:
+        case XK_KP_Left:    return nethrlink::KeyCode::Left;
+        case XK_Down:
+        case XK_KP_Down:    return nethrlink::KeyCode::Down;
+        case XK_Up:
+        case XK_KP_Up:      return nethrlink::KeyCode::Up;
         case XK_Control_L:  return nethrlink::KeyCode::LeftCtrl;
         case XK_Control_R:  return nethrlink::KeyCode::RightCtrl;
         case XK_Shift_L:    return nethrlink::KeyCode::LeftShift;
         case XK_Shift_R:    return nethrlink::KeyCode::RightShift;
         case XK_Alt_L:      return nethrlink::KeyCode::LeftAlt;
         case XK_Alt_R:      return nethrlink::KeyCode::RightAlt;
-        case XK_Super_L:    return nethrlink::KeyCode::LeftSuper;
-        case XK_Super_R:    return nethrlink::KeyCode::RightSuper;
-        default:            return nethrlink::KeyCode::Unknown;
+        case XK_Super_L:
+        case XK_Hyper_L:    return nethrlink::KeyCode::LeftSuper;
+        case XK_Super_R:
+        case XK_Hyper_R:    return nethrlink::KeyCode::RightSuper;
+        case XK_KP_0:       return nethrlink::KeyCode::Num0;
+        case XK_KP_1:       return nethrlink::KeyCode::Num1;
+        case XK_KP_2:       return nethrlink::KeyCode::Num2;
+        case XK_KP_3:       return nethrlink::KeyCode::Num3;
+        case XK_KP_4:       return nethrlink::KeyCode::Num4;
+        case XK_KP_5:       return nethrlink::KeyCode::Num5;
+        case XK_KP_6:       return nethrlink::KeyCode::Num6;
+        case XK_KP_7:       return nethrlink::KeyCode::Num7;
+        case XK_KP_8:       return nethrlink::KeyCode::Num8;
+        case XK_KP_9:       return nethrlink::KeyCode::Num9;
+        case XF86XK_Back:   return nethrlink::KeyCode::BrowserBack;
+        case XF86XK_HomePage: return nethrlink::KeyCode::AppHome;
+        case XF86XK_AudioRaiseVolume: return nethrlink::KeyCode::VolumeUp;
+        case XF86XK_AudioLowerVolume: return nethrlink::KeyCode::VolumeDown;
+        case XF86XK_AudioMute:        return nethrlink::KeyCode::Mute;
+        case XF86XK_AudioPlay:        return nethrlink::KeyCode::MediaPlayPause;
+        default:                      return nethrlink::KeyCode::Unknown;
     }
 }
 
@@ -445,8 +477,9 @@ public:
                     if (kc == nethrlink::KeyCode::Unknown && shifted_ks != NoSymbol) {
                         kc = xkeysym_to_keycode(shifted_ks);
                     }
+                    unsigned int st = ev.xkey.state;
                     uint32_t uc = 0;
-                    if (down) {
+                    if (down && !(st & (ControlMask | Mod1Mask | Mod4Mask))) {
                         if (str_len == 1 && static_cast<unsigned char>(str_buf[0]) >= 0x20) {
                             uc = static_cast<unsigned char>(str_buf[0]);
                         } else if (shifted_ks != NoSymbol) {
@@ -456,7 +489,6 @@ public:
                         }
                     }
 
-                    unsigned int st = ev.xkey.state;
                     if (down && (base_ks == XK_Escape || shifted_ks == XK_Escape) &&
                         (st & ControlMask) && (st & ShiftMask) && (st & Mod1Mask)) {
                         if (verbose_) {
