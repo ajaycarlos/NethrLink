@@ -1,6 +1,7 @@
 package com.nethrlink.app.net
 
 import android.content.Context
+import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
@@ -28,6 +29,9 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 data class DiscoveredHost(
@@ -51,8 +55,11 @@ interface InputDispatchListener {
     fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int)
     fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int)
     fun onKeyEvent(ev: NethrProto.KeyEventPayload)
+    fun onTextUtf8(text: String) {}
     fun onReleaseAll()
     fun onClipboardSync(text: String)
+    fun onSessionStarted() {}
+    fun onFileReceived(fileName: String, savedUriString: String, isPaste: Boolean) {}
 }
 
 internal interface PlatformBridge {
@@ -60,6 +67,8 @@ internal interface PlatformBridge {
     fun deviceName(): String
     fun displayMetrics(): NethrProto.DisplayMetricsPayload
     fun log(msg: String, err: Throwable? = null)
+    fun openIncomingFileSink(fileName: String, mimeType: String): IncomingFileSink? = null
+    fun readOutgoingFileSource(uri: Uri): OutgoingFileSource? = null
 }
 
 private class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
@@ -110,6 +119,12 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
         if (err != null) Log.w("NethrClientManager", msg, err)
         else Log.i("NethrClientManager", msg)
     }
+
+    override fun openIncomingFileSink(fileName: String, mimeType: String): IncomingFileSink? =
+        FileTransferHelper.openIncomingSink(context, fileName, mimeType)
+
+    override fun readOutgoingFileSource(uri: Uri): OutgoingFileSource? =
+        FileTransferHelper.readOutgoingFileSource(context, uri)
 }
 
 class NethrClientManager internal constructor(
@@ -132,7 +147,8 @@ class NethrClientManager internal constructor(
         @Volatile var tcpJob: Job? = null,
         @Volatile var udpJob: Job? = null,
         @Volatile var sessionKey: ByteArray? = null,
-        @Volatile var encryptionActive: Boolean = false
+        @Volatile var encryptionActive: Boolean = false,
+        @Volatile var lastUdpSeq: Long = -1L
     )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -156,13 +172,36 @@ class NethrClientManager internal constructor(
     @Volatile
     private var currentSession: ClientSession? = null
 
+    private class IncomingTransfer(
+        val transferId: Long,
+        val fileName: String,
+        val totalBytes: Long,
+        val flags: Int,
+        val sink: IncomingFileSink,
+        val digest: MessageDigest = FileTransferHelper.newSha256(),
+        var bytesReceived: Long = 0L
+    )
+
+    private class OutgoingTransfer(
+        val transferId: Long,
+        val fileName: String,
+        val totalBytes: Long,
+        val cancelled: AtomicBoolean = AtomicBoolean(false)
+    )
+
     private val txSeq = AtomicLong(1L)
+    private val nextTransferId = AtomicLong(1L)
+    private val incomingTransfers = ConcurrentHashMap<Long, IncomingTransfer>()
+    private val outgoingTransfers = ConcurrentHashMap<Long, OutgoingTransfer>()
 
     private val _uiState = MutableStateFlow(ConnectionUiState())
     val uiState: StateFlow<ConnectionUiState> = _uiState
 
     private val _discoveredHosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
     val discoveredHosts: StateFlow<List<DiscoveredHost>> = _discoveredHosts
+
+    private val _transfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
+    val transfers: StateFlow<List<FileTransferProgress>> = _transfers
 
     val deviceId: String
         get() = bridge.deviceId()
@@ -215,6 +254,143 @@ class NethrClientManager internal constructor(
                     NethrProto.serializeText(text)
                 )
             }
+        }
+    }
+
+    fun sendFileUri(uri: Uri, flags: Int = 0) {
+        val sess = currentSession ?: return
+        if (sess.tcpSocket.isClosed) return
+        scope.launch {
+            val source = bridge.readOutgoingFileSource(uri) ?: return@launch
+            sendFileSourceInternal(sess, source, flags)
+        }
+    }
+
+    internal fun sendFileSource(source: OutgoingFileSource, flags: Int = 0) {
+        val sess = currentSession ?: return
+        if (sess.tcpSocket.isClosed) return
+        scope.launch {
+            sendFileSourceInternal(sess, source, flags)
+        }
+    }
+
+    private fun sendFileSourceInternal(sess: ClientSession, source: OutgoingFileSource, flags: Int) {
+        val chunkSize = 8192
+        val tid = nextTransferId.getAndIncrement()
+        val tx = OutgoingTransfer(tid, source.fileName, source.fileSize)
+        outgoingTransfers[tid] = tx
+        upsertTransfer(
+            FileTransferProgress(
+                transferId = tid,
+                fileName = source.fileName,
+                direction = TransferDirection.OUTGOING,
+                bytesTransferred = 0L,
+                totalBytes = source.fileSize,
+                message = "Sending..."
+            )
+        )
+        try {
+            val out = sess.tcpSocket.getOutputStream()
+            val offerBytes = NethrProto.serializeFileOffer(
+                NethrProto.FileOfferPayload(
+                    transferId = tid,
+                    fileSize = source.fileSize,
+                    chunkSize = chunkSize,
+                    flags = flags,
+                    fileName = source.fileName,
+                    mimeType = source.mimeType
+                )
+            )
+            if (!sendTcpPacket(sess, out, NethrProto.MsgType.FILE_OFFER, offerBytes)) {
+                throw IllegalStateException("Disconnected")
+            }
+
+            val stream = source.openStream() ?: throw IllegalStateException("Cannot open file")
+            val digest = FileTransferHelper.newSha256()
+            val buf = ByteArray(chunkSize)
+            var offset = 0L
+            var lastReport = 0L
+            stream.use { inp ->
+                while (!tx.cancelled.get() && currentSession === sess && !sess.tcpSocket.isClosed) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    digest.update(buf, 0, n)
+                    val chunkData = if (n == buf.size) buf else buf.copyOf(n)
+                    val chunkBytes = NethrProto.serializeFileChunk(
+                        NethrProto.FileChunkPayload(tid, offset, chunkData)
+                    )
+                    if (!sendTcpPacket(sess, out, NethrProto.MsgType.FILE_CHUNK, chunkBytes)) {
+                        throw IllegalStateException("Transfer interrupted")
+                    }
+                    offset += n
+                    if (offset - lastReport >= 65536L || offset >= source.fileSize) {
+                        lastReport = offset
+                        upsertTransfer(
+                            FileTransferProgress(
+                                transferId = tid,
+                                fileName = source.fileName,
+                                direction = TransferDirection.OUTGOING,
+                                bytesTransferred = offset,
+                                totalBytes = source.fileSize,
+                                message = "Sending..."
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (tx.cancelled.get()) {
+                sendTcpPacket(
+                    sess,
+                    out,
+                    NethrProto.MsgType.FILE_CANCEL,
+                    NethrProto.serializeFileCancel(NethrProto.FileCancelPayload(tid, "Cancelled"))
+                )
+                outgoingTransfers.remove(tid)
+                upsertTransfer(
+                    FileTransferProgress(
+                        transferId = tid,
+                        fileName = source.fileName,
+                        direction = TransferDirection.OUTGOING,
+                        bytesTransferred = offset,
+                        totalBytes = source.fileSize,
+                        failed = true,
+                        message = "Cancelled"
+                    )
+                )
+                return
+            }
+
+            val completeBytes = NethrProto.serializeFileComplete(
+                NethrProto.FileCompletePayload(tid, offset, digest.digest())
+            )
+            if (!sendTcpPacket(sess, out, NethrProto.MsgType.FILE_COMPLETE, completeBytes)) {
+                throw IllegalStateException("Failed to finish transfer")
+            }
+        } catch (t: Throwable) {
+            outgoingTransfers.remove(tid)
+            upsertTransfer(
+                FileTransferProgress(
+                    transferId = tid,
+                    fileName = source.fileName,
+                    direction = TransferDirection.OUTGOING,
+                    bytesTransferred = 0L,
+                    totalBytes = source.fileSize,
+                    failed = true,
+                    message = t.message ?: "Transfer failed"
+                )
+            )
+        }
+    }
+
+    private fun upsertTransfer(item: FileTransferProgress) {
+        val current = _transfers.value.toMutableList()
+        val idx = current.indexOfFirst { it.transferId == item.transferId && it.direction == item.direction }
+        if (idx >= 0) current[idx] = item else current.add(0, item)
+        if (current.size > 15) {
+            _transfers.value = current.take(15)
+        } else {
+            _transfers.value = current
         }
     }
 
@@ -390,6 +566,14 @@ class NethrClientManager internal constructor(
         runCatching { session.udpSocket.close() }
         session.encryptionActive = false
         session.sessionKey = null
+        for ((_, inc) in incomingTransfers) {
+            runCatching { inc.sink.abort() }
+        }
+        incomingTransfers.clear()
+        for ((_, tx) in outgoingTransfers) {
+            tx.cancelled.set(true)
+        }
+        outgoingTransfers.clear()
     }
 
     private fun cleanupSessionIfCurrent(session: ClientSession) {
@@ -432,7 +616,7 @@ class NethrClientManager internal constructor(
             val helloBytes = NethrProto.serializeHello(
                 NethrProto.HelloPayload(
                     udpPort = localUdpPort,
-                    capabilities = 0x0F,
+                    capabilities = 0x1F,
                     deviceId = deviceId,
                     deviceName = bridge.deviceName()
                 )
@@ -442,6 +626,7 @@ class NethrClientManager internal constructor(
             }
 
             if (isUsb && currentSession === session) {
+                runCatching { listener.onSessionStarted() }
                 _uiState.value = ConnectionUiState(
                     connected = true,
                     transportLabel = "USB ADB",
@@ -462,6 +647,9 @@ class NethrClientManager internal constructor(
                         if (currentSession !== session) break
                         val (pkt, consumed) = NethrProto.tryDecode(dp.data, 0, dp.length)
                         if (pkt != null && consumed > 0) {
+                            val seq = pkt.header.seq
+                            if (seq <= session.lastUdpSeq) continue
+                            session.lastUdpSeq = seq
                             val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
                             dispatchIncoming(session, pkt.header.msgType, plain, out)
                         }
@@ -513,6 +701,7 @@ class NethrClientManager internal constructor(
                         NethrProto.MsgType.PAIR_OK -> {
                             session.encryptionActive = true
                             if (currentSession === session) {
+                                runCatching { listener.onSessionStarted() }
                                 _uiState.value = ConnectionUiState(
                                     connected = true,
                                     transportLabel = "Wi-Fi Encrypted",
@@ -608,8 +797,17 @@ class NethrClientManager internal constructor(
                 }
             }
             NethrProto.MsgType.KEY_EVENT -> {
-                NethrProto.deserializeKeyEvent(payload)?.let {
-                    runCatching { listener.onKeyEvent(it) }
+                NethrProto.deserializeKeyEvent(payload)?.let { ev ->
+                    if (ev.keyCode in 1..0xFFFF) {
+                        runCatching { listener.onKeyEvent(ev) }
+                    }
+                }
+            }
+            NethrProto.MsgType.TEXT_UTF8 -> {
+                NethrProto.deserializeText(payload)?.let { txt ->
+                    if (txt.isNotEmpty()) {
+                        runCatching { listener.onTextUtf8(txt) }
+                    }
                 }
             }
             NethrProto.MsgType.RELEASE_ALL -> {
@@ -619,6 +817,203 @@ class NethrClientManager internal constructor(
             NethrProto.MsgType.CLIPBOARD_SYNC -> {
                 NethrProto.deserializeText(payload)?.let {
                     runCatching { listener.onClipboardSync(it) }
+                }
+            }
+            NethrProto.MsgType.FILE_OFFER -> {
+                NethrProto.deserializeFileOffer(payload)?.let { offer ->
+                    val sink = bridge.openIncomingFileSink(offer.fileName, offer.mimeType)
+                    if (sink == null) {
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    offer.transferId,
+                                    NethrProto.FileAckStatus.ERROR,
+                                    0L,
+                                    "Cannot create file in Downloads/NethrLink"
+                                )
+                            )
+                        )
+                    } else {
+                        val inc = IncomingTransfer(
+                            transferId = offer.transferId,
+                            fileName = FileTransferHelper.sanitizeFileName(offer.fileName),
+                            totalBytes = offer.fileSize,
+                            flags = offer.flags,
+                            sink = sink
+                        )
+                        incomingTransfers[offer.transferId] = inc
+                        upsertTransfer(
+                            FileTransferProgress(
+                                transferId = inc.transferId,
+                                fileName = inc.fileName,
+                                direction = TransferDirection.INCOMING,
+                                bytesTransferred = 0L,
+                                totalBytes = inc.totalBytes,
+                                message = "Receiving..."
+                            )
+                        )
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    offer.transferId,
+                                    NethrProto.FileAckStatus.ACCEPTED,
+                                    0L,
+                                    "Accepted"
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+            NethrProto.MsgType.FILE_CHUNK -> {
+                NethrProto.deserializeFileChunk(payload)?.let { chunk ->
+                    val inc = incomingTransfers[chunk.transferId] ?: return
+                    runCatching {
+                        inc.sink.write(chunk.data, chunk.data.size)
+                        inc.digest.update(chunk.data)
+                        inc.bytesReceived += chunk.data.size
+                        if ((inc.bytesReceived % 65536L) < chunk.data.size || inc.bytesReceived >= inc.totalBytes) {
+                            upsertTransfer(
+                                FileTransferProgress(
+                                    transferId = inc.transferId,
+                                    fileName = inc.fileName,
+                                    direction = TransferDirection.INCOMING,
+                                    bytesTransferred = inc.bytesReceived,
+                                    totalBytes = inc.totalBytes,
+                                    message = "Receiving..."
+                                )
+                            )
+                        }
+                    }.onFailure { err ->
+                        incomingTransfers.remove(chunk.transferId)
+                        runCatching { inc.sink.abort() }
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    chunk.transferId,
+                                    NethrProto.FileAckStatus.ERROR,
+                                    inc.bytesReceived,
+                                    err.message ?: "Write error"
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+            NethrProto.MsgType.FILE_COMPLETE -> {
+                NethrProto.deserializeFileComplete(payload)?.let { comp ->
+                    val inc = incomingTransfers.remove(comp.transferId) ?: return
+                    val actualHash = inc.digest.digest()
+                    val hashOk = comp.sha256.size == 32 && actualHash.contentEquals(comp.sha256)
+                    val sizeOk = inc.bytesReceived == comp.totalBytes
+                    if (hashOk && sizeOk) {
+                        val savedUri = runCatching { inc.sink.commit() }.getOrDefault("")
+                        upsertTransfer(
+                            FileTransferProgress(
+                                transferId = inc.transferId,
+                                fileName = inc.fileName,
+                                direction = TransferDirection.INCOMING,
+                                bytesTransferred = inc.bytesReceived,
+                                totalBytes = inc.totalBytes,
+                                completed = true,
+                                message = "Saved to Downloads/NethrLink",
+                                savedUriString = savedUri
+                            )
+                        )
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    inc.transferId,
+                                    NethrProto.FileAckStatus.COMPLETED,
+                                    inc.bytesReceived,
+                                    "Saved to Downloads/NethrLink"
+                                )
+                            )
+                        )
+                        runCatching {
+                            listener.onFileReceived(inc.fileName, savedUri, (inc.flags and 0x01) != 0)
+                        }
+                    } else {
+                        runCatching { inc.sink.abort() }
+                        upsertTransfer(
+                            FileTransferProgress(
+                                transferId = inc.transferId,
+                                fileName = inc.fileName,
+                                direction = TransferDirection.INCOMING,
+                                bytesTransferred = inc.bytesReceived,
+                                totalBytes = inc.totalBytes,
+                                failed = true,
+                                message = "Checksum mismatch"
+                            )
+                        )
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    inc.transferId,
+                                    NethrProto.FileAckStatus.ERROR,
+                                    inc.bytesReceived,
+                                    "Checksum mismatch"
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+            NethrProto.MsgType.FILE_ACK -> {
+                NethrProto.deserializeFileAck(payload)?.let { ack ->
+                    val tx = outgoingTransfers[ack.transferId] ?: return
+                    val done = ack.status == NethrProto.FileAckStatus.COMPLETED
+                    val fail = ack.status == NethrProto.FileAckStatus.ERROR || ack.status == NethrProto.FileAckStatus.CANCELLED
+                    if (done || fail) {
+                        outgoingTransfers.remove(ack.transferId)
+                        if (fail) tx.cancelled.set(true)
+                    }
+                    upsertTransfer(
+                        FileTransferProgress(
+                            transferId = tx.transferId,
+                            fileName = tx.fileName,
+                            direction = TransferDirection.OUTGOING,
+                            bytesTransferred = if (done) tx.totalBytes else ack.bytesReceived,
+                            totalBytes = tx.totalBytes,
+                            completed = done,
+                            failed = fail,
+                            message = ack.message.ifEmpty { if (done) "Sent to PC" else "Sending..." }
+                        )
+                    )
+                }
+            }
+            NethrProto.MsgType.FILE_CANCEL -> {
+                NethrProto.deserializeFileCancel(payload)?.let { fc ->
+                    incomingTransfers.remove(fc.transferId)?.let { inc ->
+                        runCatching { inc.sink.abort() }
+                        upsertTransfer(
+                            FileTransferProgress(
+                                transferId = inc.transferId,
+                                fileName = inc.fileName,
+                                direction = TransferDirection.INCOMING,
+                                bytesTransferred = inc.bytesReceived,
+                                totalBytes = inc.totalBytes,
+                                failed = true,
+                                message = fc.reason.ifEmpty { "Cancelled" }
+                            )
+                        )
+                    }
+                    outgoingTransfers.remove(fc.transferId)?.cancelled?.set(true)
                 }
             }
             NethrProto.MsgType.HEARTBEAT -> {

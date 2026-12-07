@@ -17,8 +17,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -26,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -44,18 +47,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nethrlink.app.net.ConnectionUiState
 import com.nethrlink.app.net.DiscoveredHost
+import com.nethrlink.app.net.FileTransferProgress
+import com.nethrlink.app.net.TransferDirection
 
 @Composable
 fun MainScreen(
     connectionState: ConnectionUiState,
     discoveredHosts: List<DiscoveredHost>,
+    transfers: List<FileTransferProgress> = emptyList(),
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onScanQr: () -> Unit,
     onConnectWifi: (ip: String, port: Int, pin: String) -> Unit,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    onSendFiles: () -> Unit = {}
 ) {
     var manualIp by remember { mutableStateOf("") }
     var manualPin by remember { mutableStateOf("") }
@@ -236,6 +243,78 @@ fun MainScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Connect with PIN", color = NethrColors.ObsidianBg, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Cross-Device File Transfer Card
+            Card(
+                colors = CardDefaults.cardColors(containerColor = NethrColors.ObsidianSurface),
+                border = BorderStroke(1.dp, NethrColors.ObsidianBorder),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Folder, contentDescription = null, tint = NethrColors.PortalMagenta)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Cross-Device File Transfer",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp,
+                            color = NethrColors.TextPrimary
+                        )
+                    }
+                    Text(
+                        text = "Incoming files are saved to Downloads/NethrLink/. You can also use Android Share -> NethrLink from any app.",
+                        fontSize = 12.sp,
+                        color = NethrColors.TextMuted
+                    )
+                    Button(
+                        onClick = onSendFiles,
+                        enabled = connectionState.connected,
+                        colors = ButtonDefaults.buttonColors(containerColor = NethrColors.PortalViolet),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Send Files to PC")
+                    }
+                    if (transfers.isNotEmpty()) {
+                        transfers.take(6).forEach { tx ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(NethrColors.ObsidianBg, RoundedCornerShape(8.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                val arrow = if (tx.direction == TransferDirection.OUTGOING) "->" else "<-"
+                                Text(
+                                    text = "$arrow ${tx.fileName}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = NethrColors.TextPrimary
+                                )
+                                if (!tx.completed && !tx.failed && tx.totalBytes > 0L) {
+                                    val progress = (tx.bytesTransferred.toFloat() / tx.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { progress },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        color = NethrColors.ActiveEmerald
+                                    )
+                                }
+                                Text(
+                                    text = tx.message,
+                                    fontSize = 11.sp,
+                                    color = when {
+                                        tx.completed -> NethrColors.ActiveEmerald
+                                        tx.failed -> NethrColors.WarningCrimson
+                                        else -> NethrColors.TextMuted
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }

@@ -32,6 +32,19 @@ object NethrProto {
         const val HEARTBEAT = 0x20
         const val HEARTBEAT_ACK = 0x21
         const val DISCONNECT = 0x30
+        const val FILE_OFFER = 0x40
+        const val FILE_CHUNK = 0x41
+        const val FILE_COMPLETE = 0x42
+        const val FILE_ACK = 0x43
+        const val FILE_CANCEL = 0x44
+    }
+
+    object FileAckStatus {
+        const val ACCEPTED = 0
+        const val PROGRESS = 1
+        const val COMPLETED = 2
+        const val ERROR = 3
+        const val CANCELLED = 4
     }
 
     data class Header(
@@ -90,6 +103,39 @@ object NethrProto {
         val pressed: Boolean,
         val modifiers: Int,
         val unicodeCp: Int
+    )
+
+    data class FileOfferPayload(
+        val transferId: Long,
+        val fileSize: Long,
+        val chunkSize: Int,
+        val flags: Int,
+        val fileName: String,
+        val mimeType: String
+    )
+
+    data class FileChunkPayload(
+        val transferId: Long,
+        val offset: Long,
+        val data: ByteArray
+    )
+
+    data class FileCompletePayload(
+        val transferId: Long,
+        val totalBytes: Long,
+        val sha256: ByteArray
+    )
+
+    data class FileAckPayload(
+        val transferId: Long,
+        val status: Int,
+        val bytesReceived: Long,
+        val message: String
+    )
+
+    data class FileCancelPayload(
+        val transferId: Long,
+        val reason: String
     )
 
     fun encodePacket(
@@ -273,5 +319,142 @@ object NethrProto {
     fun deserializeHeartbeat(payload: ByteArray): Long? {
         if (payload.size < 8) return null
         return ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN).long
+    }
+
+    fun serializeFileOffer(p: FileOfferPayload): ByteArray {
+        val nameBytes = p.fileName.toByteArray(StandardCharsets.UTF_8).let {
+            if (it.size > 4096) it.copyOf(4096) else it
+        }
+        val mimeBytes = p.mimeType.toByteArray(StandardCharsets.UTF_8).let {
+            if (it.size > 4096) it.copyOf(4096) else it
+        }
+        val buf = ByteBuffer.allocate(4 + 8 + 4 + 2 + 2 + nameBytes.size + 2 + mimeBytes.size)
+            .order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(p.transferId.toInt())
+        buf.putLong(p.fileSize)
+        buf.putInt(p.chunkSize)
+        buf.putShort(p.flags.toShort())
+        buf.putShort(nameBytes.size.toShort())
+        buf.put(nameBytes)
+        buf.putShort(mimeBytes.size.toShort())
+        buf.put(mimeBytes)
+        return buf.array()
+    }
+
+    fun deserializeFileOffer(payload: ByteArray): FileOfferPayload? {
+        if (payload.size < 22) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val transferId = buf.int.toLong() and 0xFFFFFFFFL
+        val fileSize = buf.long
+        val chunkSize = buf.int
+        val flags = buf.short.toInt() and 0xFFFF
+        val nameLen = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < nameLen + 2) return null
+        val nameBytes = ByteArray(nameLen)
+        buf.get(nameBytes)
+        val mimeLen = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < mimeLen) return null
+        val mimeBytes = ByteArray(mimeLen)
+        buf.get(mimeBytes)
+        return FileOfferPayload(
+            transferId = transferId,
+            fileSize = fileSize,
+            chunkSize = chunkSize,
+            flags = flags,
+            fileName = String(nameBytes, StandardCharsets.UTF_8),
+            mimeType = String(mimeBytes, StandardCharsets.UTF_8)
+        )
+    }
+
+    fun serializeFileChunk(p: FileChunkPayload): ByteArray {
+        val len = p.data.size.coerceAtMost(MAX_PAYLOAD_SIZE - 16)
+        val buf = ByteBuffer.allocate(4 + 8 + 2 + len).order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(p.transferId.toInt())
+        buf.putLong(p.offset)
+        buf.putShort(len.toShort())
+        buf.put(p.data, 0, len)
+        return buf.array()
+    }
+
+    fun deserializeFileChunk(payload: ByteArray): FileChunkPayload? {
+        if (payload.size < 14) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val transferId = buf.int.toLong() and 0xFFFFFFFFL
+        val offset = buf.long
+        val len = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < len) return null
+        val bytes = ByteArray(len)
+        buf.get(bytes)
+        return FileChunkPayload(transferId, offset, bytes)
+    }
+
+    fun serializeFileComplete(p: FileCompletePayload): ByteArray {
+        val len = p.sha256.size.coerceAtMost(64)
+        val buf = ByteBuffer.allocate(4 + 8 + 2 + len).order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(p.transferId.toInt())
+        buf.putLong(p.totalBytes)
+        buf.putShort(len.toShort())
+        buf.put(p.sha256, 0, len)
+        return buf.array()
+    }
+
+    fun deserializeFileComplete(payload: ByteArray): FileCompletePayload? {
+        if (payload.size < 14) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val transferId = buf.int.toLong() and 0xFFFFFFFFL
+        val totalBytes = buf.long
+        val len = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < len) return null
+        val sha = ByteArray(len)
+        buf.get(sha)
+        return FileCompletePayload(transferId, totalBytes, sha)
+    }
+
+    fun serializeFileAck(p: FileAckPayload): ByteArray {
+        val msgBytes = p.message.toByteArray(StandardCharsets.UTF_8).let {
+            if (it.size > 4096) it.copyOf(4096) else it
+        }
+        val buf = ByteBuffer.allocate(4 + 1 + 8 + 2 + msgBytes.size).order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(p.transferId.toInt())
+        buf.put(p.status.toByte())
+        buf.putLong(p.bytesReceived)
+        buf.putShort(msgBytes.size.toShort())
+        buf.put(msgBytes)
+        return buf.array()
+    }
+
+    fun deserializeFileAck(payload: ByteArray): FileAckPayload? {
+        if (payload.size < 15) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val transferId = buf.int.toLong() and 0xFFFFFFFFL
+        val status = buf.get().toInt() and 0xFF
+        val bytesReceived = buf.long
+        val len = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < len) return null
+        val msgBytes = ByteArray(len)
+        buf.get(msgBytes)
+        return FileAckPayload(transferId, status, bytesReceived, String(msgBytes, StandardCharsets.UTF_8))
+    }
+
+    fun serializeFileCancel(p: FileCancelPayload): ByteArray {
+        val msgBytes = p.reason.toByteArray(StandardCharsets.UTF_8).let {
+            if (it.size > 4096) it.copyOf(4096) else it
+        }
+        val buf = ByteBuffer.allocate(4 + 2 + msgBytes.size).order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(p.transferId.toInt())
+        buf.putShort(msgBytes.size.toShort())
+        buf.put(msgBytes)
+        return buf.array()
+    }
+
+    fun deserializeFileCancel(payload: ByteArray): FileCancelPayload? {
+        if (payload.size < 6) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val transferId = buf.int.toLong() and 0xFFFFFFFFL
+        val len = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < len) return null
+        val msgBytes = ByteArray(len)
+        buf.get(msgBytes)
+        return FileCancelPayload(transferId, String(msgBytes, StandardCharsets.UTF_8))
     }
 }

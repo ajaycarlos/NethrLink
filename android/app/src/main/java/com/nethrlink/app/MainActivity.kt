@@ -25,6 +25,7 @@ import com.nethrlink.app.accessibility.NethrAccessibilityService
 import com.nethrlink.app.crypto.NethrCrypto
 import com.nethrlink.app.net.ConnectionUiState
 import com.nethrlink.app.net.DiscoveredHost
+import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.service.NethrLinkService
 import com.nethrlink.app.ui.MainScreen
 import com.nethrlink.app.ui.NethrLinkTheme
@@ -38,10 +39,20 @@ class MainActivity : ComponentActivity() {
 
     private val fallbackConn = MutableStateFlow(ConnectionUiState())
     private val fallbackHosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
+    private val fallbackTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
+    private val pendingShareUris = mutableListOf<Uri>()
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (!uris.isNullOrEmpty()) {
+            sendOrQueueUris(uris)
+        }
+    }
 
     private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents ?: return@registerForActivityResult
@@ -53,11 +64,50 @@ class MainActivity : ComponentActivity() {
     private val serviceConn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val b = binder as? NethrLinkService.LocalBinder ?: return
-            linkService = b.getService()
+            val svc = b.getService()
+            linkService = svc
+            if (pendingShareUris.isNotEmpty()) {
+                val batch = pendingShareUris.toList()
+                pendingShareUris.clear()
+                batch.forEach { svc.clientManager.sendFileUri(it) }
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             linkService = null
+        }
+    }
+
+    private fun sendOrQueueUris(uris: List<Uri>) {
+        val svc = linkService
+        if (svc != null) {
+            uris.forEach { svc.clientManager.sendFileUri(it) }
+        } else {
+            pendingShareUris.addAll(uris)
+        }
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                @Suppress("DEPRECATION")
+                val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) sendOrQueueUris(listOf(uri))
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                @Suppress("DEPRECATION")
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                if (!list.isNullOrEmpty()) sendOrQueueUris(list)
+            }
         }
     }
 
@@ -73,15 +123,18 @@ class MainActivity : ComponentActivity() {
         val svcIntent = Intent(this, NethrLinkService::class.java)
         runCatching { ContextCompat.startForegroundService(this, svcIntent) }
         runCatching { bindService(svcIntent, serviceConn, Context.BIND_AUTO_CREATE) }
+        handleIncomingShareIntent(intent)
 
         setContent {
             NethrLinkTheme {
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
                 val hosts by (linkService?.clientManager?.discoveredHosts ?: fallbackHosts).collectAsState()
+                val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
 
                 MainScreen(
                     connectionState = connState,
                     discoveredHosts = hosts,
+                    transfers = transfers,
                     hasOverlayPermission = hasOverlay,
                     hasAccessibilityPermission = hasAccessibility,
                     onRequestOverlay = {
@@ -108,10 +161,19 @@ class MainActivity : ComponentActivity() {
                     },
                     onDisconnect = {
                         linkService?.clientManager?.disconnect()
+                    },
+                    onSendFiles = {
+                        filePickerLauncher.launch(arrayOf("*/*"))
                     }
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
     }
 
     override fun onResume() {

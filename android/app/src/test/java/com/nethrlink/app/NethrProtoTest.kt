@@ -54,4 +54,47 @@ class NethrProtoTest {
         ct[ct.size - 1] = (ct[ct.size - 1].toInt() xor 0xFF).toByte()
         assertNull(NethrCrypto.aeadDecrypt(key, nonce, aad, ct))
     }
+
+    @Test
+    fun fileTransferPacketsRoundTripCleanly() {
+        val offer = NethrProto.FileOfferPayload(
+            transferId = 99L,
+            fileSize = 123456L,
+            chunkSize = 8192,
+            flags = 2,
+            fileName = "photo.png",
+            mimeType = "image/png"
+        )
+        val decOffer = NethrProto.deserializeFileOffer(NethrProto.serializeFileOffer(offer))
+        assertNotNull(decOffer)
+        assertEquals(99L, decOffer!!.transferId)
+        assertEquals(123456L, decOffer.fileSize)
+        assertEquals("photo.png", decOffer.fileName)
+        assertEquals("image/png", decOffer.mimeType)
+
+        val payload = byteArrayOf(1, 2, 3, 4, 5)
+        val decChunk = NethrProto.deserializeFileChunk(
+            NethrProto.serializeFileChunk(NethrProto.FileChunkPayload(99L, 8192L, payload))
+        )
+        assertNotNull(decChunk)
+        assertEquals(99L, decChunk!!.transferId)
+        assertEquals(8192L, decChunk.offset)
+        assertArrayEquals(payload, decChunk.data)
+
+        val sha = ByteArray(32) { it.toByte() }
+        val decComp = NethrProto.deserializeFileComplete(
+            NethrProto.serializeFileComplete(NethrProto.FileCompletePayload(99L, 5L, sha))
+        )
+        assertNotNull(decComp)
+        assertArrayEquals(sha, decComp!!.sha256)
+
+        val decAck = NethrProto.deserializeFileAck(
+            NethrProto.serializeFileAck(
+                NethrProto.FileAckPayload(99L, NethrProto.FileAckStatus.COMPLETED, 5L, "Saved")
+            )
+        )
+        assertNotNull(decAck)
+        assertEquals(NethrProto.FileAckStatus.COMPLETED, decAck!!.status)
+        assertEquals("Saved", decAck.message)
+    }
 }
