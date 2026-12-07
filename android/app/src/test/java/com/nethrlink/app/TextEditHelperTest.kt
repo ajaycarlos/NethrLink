@@ -128,4 +128,133 @@ class TextEditHelperTest {
             TextEditHelper.extractSelectedText("say hello world", 4, 9)
         )
     }
+
+    @Test
+    fun typingWordInBrowserWithUnselectedAutocompleteSpanDoesNotCorruptSecondLetter() {
+        val pkg = "com.android.chrome"
+        val viewId = "com.android.chrome:id/url_bar"
+        val isBrowser = TextEditHelper.isBrowserLikeInput(pkg, viewId)
+        assertTrue(isBrowser)
+
+        // 1) User types 't' into empty Omnibox
+        var session = TextEditHelper.EditSessionState(
+            windowId = 42,
+            viewIdResourceName = viewId,
+            preText = "",
+            committedText = "t",
+            caretPos = 1,
+            updatedAtMs = 1000L
+        )
+
+        // 2) Chrome autocompletes "twitter.com" using an AutocompleteSpan where
+        // AccessibilityNodeInfo reports selection (1, 1) instead of (1, 11).
+        val stateBeforeY = TextEditHelper.resolveEffectiveEditState(
+            liveText = "twitter.com",
+            liveStart = 1,
+            liveEnd = 1,
+            windowId = 42,
+            viewIdResourceName = viewId,
+            session = session,
+            nowMs = 1180L,
+            isBrowserInput = isBrowser
+        )
+        assertEquals(Triple("t", 1, 1), stateBeforeY)
+        val step2 = TextEditHelper.insertAtSelection(stateBeforeY.first, stateBeforeY.second, stateBeforeY.third, "y")
+        assertEquals("ty", step2.newText)
+        assertEquals(2, step2.cursorStart)
+
+        // 3) Browser updates to "type.com" and moves accessibility selection to end (8, 8) or (-1, -1)
+        session = TextEditHelper.EditSessionState(42, viewId, "t", "ty", 2, 1180L)
+        val stateBeforeP = TextEditHelper.resolveEffectiveEditState(
+            liveText = "type.com",
+            liveStart = 8,
+            liveEnd = 8,
+            windowId = 42,
+            viewIdResourceName = viewId,
+            session = session,
+            nowMs = 1350L,
+            isBrowserInput = isBrowser
+        )
+        assertEquals(Triple("ty", 2, 2), stateBeforeP)
+        val step3 = TextEditHelper.insertAtSelection(stateBeforeP.first, stateBeforeP.second, stateBeforeP.third, "p")
+        assertEquals("typ", step3.newText)
+
+        // 4) Stale cache within 450ms still returns committed "typ" and appends 'e' -> "type"
+        session = TextEditHelper.EditSessionState(42, viewId, "ty", "typ", 3, 1350L)
+        val stateBeforeE = TextEditHelper.resolveEffectiveEditState(
+            liveText = "ty",
+            liveStart = 2,
+            liveEnd = 2,
+            windowId = 42,
+            viewIdResourceName = viewId,
+            session = session,
+            nowMs = 1520L,
+            isBrowserInput = isBrowser
+        )
+        assertEquals(Triple("typ", 3, 3), stateBeforeE)
+        val step4 = TextEditHelper.insertAtSelection(stateBeforeE.first, stateBeforeE.second, stateBeforeE.third, "e")
+        assertEquals("type", step4.newText)
+        assertEquals(4, step4.cursorStart)
+        assertEquals(4, step4.cursorEnd)
+    }
+
+    @Test
+    fun backspaceAndPostSetSelectionAvoidClobberingBrowserAutocomplete() {
+        val session = TextEditHelper.EditSessionState(
+            windowId = 9,
+            viewIdResourceName = "com.sec.android.app.sbrowser:id/location_bar_edit_text",
+            preText = "",
+            committedText = "t",
+            caretPos = 1,
+            updatedAtMs = 5000L
+        )
+
+        // Backspace on "twitter.com" with unselected span at (1, 1) deletes 't' cleanly -> ""
+        val resolved = TextEditHelper.resolveEffectiveEditState(
+            liveText = "twitter.com",
+            liveStart = 1,
+            liveEnd = 1,
+            windowId = 9,
+            viewIdResourceName = session.viewIdResourceName,
+            session = session,
+            nowMs = 5200L,
+            isBrowserInput = true
+        )
+        val bs = TextEditHelper.backspaceAtSelection(resolved.first, resolved.second, resolved.third)
+        assertTrue(bs.changed)
+        assertEquals("", bs.newText)
+        assertEquals(0, bs.cursorStart)
+
+        // Skip post-ACTION_SET_SELECTION if browser immediately autocompleted or caret is already set
+        assertTrue(
+            TextEditHelper.shouldSkipPostSetSelection(
+                refreshedText = "twitter.com",
+                intendedText = "t",
+                intendedSelStart = 1,
+                intendedSelEnd = 1,
+                refreshedSelStart = 1,
+                refreshedSelEnd = 11
+            )
+        )
+        assertTrue(
+            TextEditHelper.shouldSkipPostSetSelection(
+                refreshedText = "hello",
+                intendedText = "hello",
+                intendedSelStart = 5,
+                intendedSelEnd = 5,
+                refreshedSelStart = 5,
+                refreshedSelEnd = 5
+            )
+        )
+        assertFalse(
+            TextEditHelper.shouldSkipPostSetSelection(
+                refreshedText = "hello",
+                intendedText = "hello",
+                intendedSelStart = 2,
+                intendedSelEnd = 2,
+                refreshedSelStart = 5,
+                refreshedSelEnd = 5
+            )
+        )
+    }
 }

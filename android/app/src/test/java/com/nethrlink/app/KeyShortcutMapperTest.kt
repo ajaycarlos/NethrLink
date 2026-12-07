@@ -85,9 +85,30 @@ class KeyShortcutMapperTest {
             KeyShortcutMapper.resolveAccessibilityAction(key(0, cp = 0x7F))
         )
         assertEquals(
+            AccessibilityAction.INSERT_TEXT,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.SPACE, cp = 0))
+        )
+        assertEquals(
             AccessibilityAction.NONE,
             KeyShortcutMapper.resolveAccessibilityAction(key(0, cp = 0x85))
         )
+    }
+
+    @Test
+    fun mapsAsciiCharactersToAndroidKeyStrokesForAdbBridge() {
+        val lower = KeyShortcutMapper.charToAndroidKeyStroke('t'.code)
+        assertEquals(Pair(KeyEvent.KEYCODE_T, 0), lower)
+
+        val upper = KeyShortcutMapper.charToAndroidKeyStroke('T'.code)
+        assertEquals(KeyEvent.KEYCODE_T, upper?.first)
+        assertTrue(((upper?.second ?: 0) and KeyEvent.META_SHIFT_ON) != 0)
+
+        val slash = KeyShortcutMapper.charToAndroidKeyStroke('/'.code)
+        assertEquals(Pair(KeyEvent.KEYCODE_SLASH, 0), slash)
+
+        val at = KeyShortcutMapper.charToAndroidKeyStroke('@'.code)
+        assertEquals(KeyEvent.KEYCODE_2, at?.first)
+        assertTrue(((at?.second ?: 0) and KeyEvent.META_SHIFT_ON) != 0)
     }
 
     @Test

@@ -229,6 +229,7 @@ object KeyShortcutMapper {
             HidKey.DOWN -> if (!alt && !superKey) return AccessibilityAction.NAV_DOWN
             HidKey.HOME -> if (!alt && !superKey) return AccessibilityAction.NAV_HOME
             HidKey.END -> if (!alt && !superKey) return AccessibilityAction.NAV_END
+            HidKey.SPACE -> if (!ctrl && !alt && !superKey) return AccessibilityAction.INSERT_TEXT
         }
 
         if (!ctrl && !alt && !superKey && isPrintableCodePoint(ev.unicodeCp)) {
@@ -236,6 +237,55 @@ object KeyShortcutMapper {
         }
 
         return AccessibilityAction.NONE
+    }
+
+    /**
+     * Maps a printable ASCII code point into an Android (keyCode, metaState) pair so
+     * [AdbInputBridge] can inject real key events for unicode/text payloads when active.
+     */
+    fun charToAndroidKeyStroke(cp: Int): Pair<Int, Int>? {
+        val shiftMeta = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        return when (cp) {
+            in 'a'.code..'z'.code -> Pair(KeyEvent.KEYCODE_A + (cp - 'a'.code), 0)
+            in 'A'.code..'Z'.code -> Pair(KeyEvent.KEYCODE_A + (cp - 'A'.code), shiftMeta)
+            in '0'.code..'9'.code -> Pair(KeyEvent.KEYCODE_0 + (cp - '0'.code), 0)
+            ' '.code -> Pair(KeyEvent.KEYCODE_SPACE, 0)
+            '\n'.code -> Pair(KeyEvent.KEYCODE_ENTER, 0)
+            '\t'.code -> Pair(KeyEvent.KEYCODE_TAB, 0)
+            '-'.code -> Pair(KeyEvent.KEYCODE_MINUS, 0)
+            '_'.code -> Pair(KeyEvent.KEYCODE_MINUS, shiftMeta)
+            '='.code -> Pair(KeyEvent.KEYCODE_EQUALS, 0)
+            '+'.code -> Pair(KeyEvent.KEYCODE_EQUALS, shiftMeta)
+            '['.code -> Pair(KeyEvent.KEYCODE_LEFT_BRACKET, 0)
+            '{'.code -> Pair(KeyEvent.KEYCODE_LEFT_BRACKET, shiftMeta)
+            ']'.code -> Pair(KeyEvent.KEYCODE_RIGHT_BRACKET, 0)
+            '}'.code -> Pair(KeyEvent.KEYCODE_RIGHT_BRACKET, shiftMeta)
+            '\\'.code -> Pair(KeyEvent.KEYCODE_BACKSLASH, 0)
+            '|'.code -> Pair(KeyEvent.KEYCODE_BACKSLASH, shiftMeta)
+            ';'.code -> Pair(KeyEvent.KEYCODE_SEMICOLON, 0)
+            ':'.code -> Pair(KeyEvent.KEYCODE_SEMICOLON, shiftMeta)
+            '\''.code -> Pair(KeyEvent.KEYCODE_APOSTROPHE, 0)
+            '"'.code -> Pair(KeyEvent.KEYCODE_APOSTROPHE, shiftMeta)
+            '`'.code -> Pair(KeyEvent.KEYCODE_GRAVE, 0)
+            '~'.code -> Pair(KeyEvent.KEYCODE_GRAVE, shiftMeta)
+            ','.code -> Pair(KeyEvent.KEYCODE_COMMA, 0)
+            '<'.code -> Pair(KeyEvent.KEYCODE_COMMA, shiftMeta)
+            '.'.code -> Pair(KeyEvent.KEYCODE_PERIOD, 0)
+            '>'.code -> Pair(KeyEvent.KEYCODE_PERIOD, shiftMeta)
+            '/'.code -> Pair(KeyEvent.KEYCODE_SLASH, 0)
+            '?'.code -> Pair(KeyEvent.KEYCODE_SLASH, shiftMeta)
+            '!'.code -> Pair(KeyEvent.KEYCODE_1, shiftMeta)
+            '@'.code -> Pair(KeyEvent.KEYCODE_2, shiftMeta)
+            '#'.code -> Pair(KeyEvent.KEYCODE_3, shiftMeta)
+            '$'.code -> Pair(KeyEvent.KEYCODE_4, shiftMeta)
+            '%'.code -> Pair(KeyEvent.KEYCODE_5, shiftMeta)
+            '^'.code -> Pair(KeyEvent.KEYCODE_6, shiftMeta)
+            '&'.code -> Pair(KeyEvent.KEYCODE_7, shiftMeta)
+            '*'.code -> Pair(KeyEvent.KEYCODE_8, shiftMeta)
+            '('.code -> Pair(KeyEvent.KEYCODE_9, shiftMeta)
+            ')'.code -> Pair(KeyEvent.KEYCODE_0, shiftMeta)
+            else -> null
+        }
     }
 
     fun isPrintableCodePoint(cp: Int): Boolean {

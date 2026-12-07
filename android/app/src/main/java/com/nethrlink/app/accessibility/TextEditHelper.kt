@@ -24,6 +24,139 @@ object TextEditHelper {
         val selEnd: Int
     )
 
+    data class EditSessionState(
+        val windowId: Int,
+        val viewIdResourceName: String?,
+        val preText: String,
+        val committedText: String,
+        val caretPos: Int,
+        val updatedAtMs: Long
+    )
+
+    private val browserPackageHints = listOf(
+        "chrome",
+        "chromium",
+        "sbrowser",
+        "firefox",
+        "fenix",
+        "brave",
+        "opera",
+        "emmx",
+        "edge",
+        "duckduckgo",
+        "vivaldi",
+        "kiwi",
+        "ucbrowser",
+        "yandex",
+        "browser"
+    )
+
+    private val browserViewIdHints = listOf(
+        "url_bar",
+        "omnibox",
+        "location_bar",
+        "address_bar",
+        "search_box_text",
+        "search_src_text",
+        "edit_url_view"
+    )
+
+    fun isBrowserLikeInput(packageName: String?, viewIdResourceName: String?): Boolean {
+        val pkg = packageName?.lowercase().orEmpty()
+        if (pkg.isNotEmpty() && browserPackageHints.any { pkg.contains(it) }) {
+            return true
+        }
+        val vid = viewIdResourceName?.lowercase().orEmpty()
+        return vid.isNotEmpty() && browserViewIdHints.any { vid.contains(it) }
+    }
+
+    /**
+     * Resolves the true editable text and selection range before applying a key edit.
+     * Guards against two browser-specific AccessibilityNodeInfo failure modes:
+     * 1) Stale node snapshots immediately after an edit (`liveText == session.preText`).
+     * 2) Inline URL autocomplete suffixes appended after the user's caret without
+     *    selection coverage (e.g., Chromium `SpannableAutocompleteEditTextModel` reporting
+     *    `"twitter.com"` with selection `(1, 1)`, `(-1, -1)`, or `(11, 11)` right after `"t"`).
+     */
+    fun resolveEffectiveEditState(
+        liveText: String,
+        liveStart: Int,
+        liveEnd: Int,
+        windowId: Int,
+        viewIdResourceName: String?,
+        session: EditSessionState?,
+        nowMs: Long,
+        isBrowserInput: Boolean,
+        staleCacheWindowMs: Long = 450L,
+        autocompleteWindowMs: Long = 3500L
+    ): Triple<String, Int, Int> {
+        if (session == null || session.windowId != windowId) {
+            return Triple(liveText, liveStart, liveEnd)
+        }
+        if (session.viewIdResourceName != null &&
+            viewIdResourceName != null &&
+            session.viewIdResourceName != viewIdResourceName
+        ) {
+            return Triple(liveText, liveStart, liveEnd)
+        }
+
+        val elapsedMs = nowMs - session.updatedAtMs
+        if (elapsedMs in 0..staleCacheWindowMs && liveText == session.preText) {
+            return Triple(session.committedText, session.caretPos, session.caretPos)
+        }
+
+        if (liveText == session.committedText) {
+            return if (liveStart < 0 || liveEnd < 0) {
+                Triple(liveText, session.caretPos, session.caretPos)
+            } else {
+                Triple(liveText, liveStart, liveEnd)
+            }
+        }
+
+        if (elapsedMs in 0..autocompleteWindowMs &&
+            session.committedText.isNotEmpty() &&
+            session.caretPos == session.committedText.length &&
+            liveText.length > session.committedText.length &&
+            liveText.startsWith(session.committedText)
+        ) {
+            if (liveStart < 0 || liveEnd < 0) {
+                return Triple(session.committedText, session.caretPos, session.caretPos)
+            }
+            val (s, e) = normalizeSelection(liveText.length, liveStart, liveEnd)
+            val isExplicitAutocompleteTail = (s == session.caretPos && e == liveText.length)
+            val isUnselectedAutocompleteSpan = (s == session.caretPos && e == session.caretPos)
+            val isBrowserEndMovedSelection = isBrowserInput && (s == liveText.length && e == liveText.length)
+            if (isExplicitAutocompleteTail || isUnselectedAutocompleteSpan || isBrowserEndMovedSelection) {
+                return Triple(session.committedText, session.caretPos, session.caretPos)
+            }
+        }
+
+        return Triple(liveText, liveStart, liveEnd)
+    }
+
+    /**
+     * Avoids firing a redundant `ACTION_SET_SELECTION` after `ACTION_SET_TEXT` when:
+     * - the target field (e.g. a browser Omnibox) already mutated/autocompleted the text
+     *   during `ACTION_SET_TEXT`, because forcing `ACTION_SET_SELECTION` would collapse
+     *   its inline autocomplete selection and corrupt the next keystroke, or
+     * - the refreshed selection already matches `(intendedSelStart, intendedSelEnd)`.
+     */
+    fun shouldSkipPostSetSelection(
+        refreshedText: String?,
+        intendedText: String,
+        intendedSelStart: Int,
+        intendedSelEnd: Int,
+        refreshedSelStart: Int,
+        refreshedSelEnd: Int
+    ): Boolean {
+        if (refreshedText != null && refreshedText != intendedText) {
+            return true
+        }
+        return refreshedText == intendedText &&
+            refreshedSelStart == intendedSelStart &&
+            refreshedSelEnd == intendedSelEnd
+    }
+
     class UndoHistory(private val maxEntries: Int = 32) {
         private val stack = ArrayDeque<UndoSnapshot>()
 

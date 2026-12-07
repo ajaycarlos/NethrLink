@@ -41,18 +41,10 @@ class NethrAccessibilityService : AccessibilityService() {
     private var lastY = 0f
     private var altTabCycleActive = false
 
-    private var lastEditWindowId = -1
-    private var lastEditPreText: String? = null
-    private var lastEditPostText: String? = null
-    private var lastEditSelPos = 0
-    private var lastEditAtMs = 0L
+    private var editSession: TextEditHelper.EditSessionState? = null
 
     private fun clearOptimisticEditState() {
-        lastEditWindowId = -1
-        lastEditPreText = null
-        lastEditPostText = null
-        lastEditSelPos = 0
-        lastEditAtMs = 0L
+        editSession = null
     }
 
     override fun onServiceConnected() {
@@ -76,7 +68,19 @@ class NethrAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val ev = event ?: return
+        when (ev.eventType) {
+            AccessibilityEvent.TYPE_VIEW_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
+                val active = editSession ?: return
+                if (ev.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || ev.windowId != active.windowId) {
+                    clearOptimisticEditState()
+                }
+            }
+        }
+    }
     override fun onInterrupt() = Unit
 
     private fun clampScreenX(pxX: Float): Float {
@@ -109,6 +113,7 @@ class NethrAccessibilityService : AccessibilityService() {
 
         if (button == 1) {
             if (pressed) {
+                clearOptimisticEditState()
                 dragActive = true
                 dragStartX = sx
                 dragStartY = sy
@@ -186,6 +191,19 @@ class NethrAccessibilityService : AccessibilityService() {
             }
         }
         if (filtered.isEmpty()) return
+
+        val epoch = inputEpoch.get()
+        if (AdbInputBridge.dispatchText(filtered) {
+                mainHandler.post {
+                    if (epoch == inputEpoch.get()) {
+                        insertTextAtCaret(filtered)
+                    }
+                }
+            }
+        ) {
+            return
+        }
+
         insertTextAtCaret(filtered)
     }
 
@@ -258,11 +276,14 @@ class NethrAccessibilityService : AccessibilityService() {
                 navigateCaretVertical(forward = true, extendSelection = shift)
             }
             KeyShortcutMapper.AccessibilityAction.INSERT_TEXT -> {
-                if (KeyShortcutMapper.isPrintableCodePoint(ev.unicodeCp)) {
-                    runCatching {
-                        val ch = String(Character.toChars(ev.unicodeCp))
-                        insertTextAtCaret(ch)
-                    }
+                val ch = when {
+                    KeyShortcutMapper.isPrintableCodePoint(ev.unicodeCp) ->
+                        runCatching { String(Character.toChars(ev.unicodeCp)) }.getOrNull()
+                    ev.keyCode == KeyShortcutMapper.HidKey.SPACE -> " "
+                    else -> null
+                }
+                if (!ch.isNullOrEmpty()) {
+                    insertTextAtCaret(ch)
                 }
             }
         }
@@ -331,37 +352,83 @@ class NethrAccessibilityService : AccessibilityService() {
         val liveStart = node.textSelectionStart
         val liveEnd = node.textSelectionEnd
         val now = SystemClock.elapsedRealtime()
-        if (now - lastEditAtMs <= 120L &&
-            node.windowId == lastEditWindowId &&
-            lastEditPreText != null &&
-            lastEditPostText != null &&
-            liveText == lastEditPreText &&
-            liveStart == liveEnd
+        val isBrowser = TextEditHelper.isBrowserLikeInput(
+            packageName = node.packageName?.toString(),
+            viewIdResourceName = node.viewIdResourceName
+        )
+        val resolved = TextEditHelper.resolveEffectiveEditState(
+            liveText = liveText,
+            liveStart = liveStart,
+            liveEnd = liveEnd,
+            windowId = node.windowId,
+            viewIdResourceName = node.viewIdResourceName,
+            session = editSession,
+            nowMs = now,
+            isBrowserInput = isBrowser
+        )
+        val curSession = editSession
+        if (curSession != null &&
+            curSession.windowId == node.windowId &&
+            resolved.first == liveText &&
+            resolved.second == liveStart &&
+            resolved.third == liveEnd &&
+            liveText != curSession.committedText &&
+            liveText != curSession.preText
         ) {
-            return Triple(lastEditPostText!!, lastEditSelPos, lastEditSelPos)
+            clearOptimisticEditState()
         }
-        clearOptimisticEditState()
-        return Triple(liveText, liveStart, liveEnd)
+        return resolved
     }
 
     private fun applySetTextAndSelection(
         node: AccessibilityNodeInfo,
+        currentText: String,
         newText: String,
         selStart: Int,
         selEnd: Int
     ): Boolean {
-        val textArgs = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+        if (currentText != newText) {
+            val textArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
+            }
+            if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, textArgs)) {
+                return false
+            }
         }
-        if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, textArgs)) {
-            return false
+        val refreshed = runCatching { node.refresh() }.getOrDefault(false)
+        val refreshedText = if (refreshed) getEditableText(node) else null
+        val skipSel = TextEditHelper.shouldSkipPostSetSelection(
+            refreshedText = refreshedText,
+            intendedText = newText,
+            intendedSelStart = selStart,
+            intendedSelEnd = selEnd,
+            refreshedSelStart = node.textSelectionStart,
+            refreshedSelEnd = node.textSelectionEnd
+        )
+        if (!skipSel) {
+            val selArgs = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, selStart)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, selEnd)
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
         }
-        val selArgs = Bundle().apply {
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, selStart)
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, selEnd)
-        }
-        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
         return true
+    }
+
+    private fun recordEditSession(
+        node: AccessibilityNodeInfo,
+        preText: String,
+        committedText: String,
+        caretPos: Int
+    ) {
+        editSession = TextEditHelper.EditSessionState(
+            windowId = node.windowId,
+            viewIdResourceName = node.viewIdResourceName,
+            preText = preText,
+            committedText = committedText,
+            caretPos = caretPos,
+            updatedAtMs = SystemClock.elapsedRealtime()
+        )
     }
 
     private fun insertTextAtCaret(text: String) {
@@ -379,12 +446,8 @@ class NethrAccessibilityService : AccessibilityService() {
             )
         )
 
-        if (applySetTextAndSelection(node, edit.newText, edit.cursorStart, edit.cursorEnd)) {
-            lastEditWindowId = node.windowId
-            lastEditPreText = existing
-            lastEditPostText = edit.newText
-            lastEditSelPos = edit.cursorEnd
-            lastEditAtMs = SystemClock.elapsedRealtime()
+        if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
+            recordEditSession(node, existing, edit.newText, edit.cursorEnd)
         } else {
             clearOptimisticEditState()
         }
@@ -404,12 +467,8 @@ class NethrAccessibilityService : AccessibilityService() {
                 selEnd = rawEnd
             )
         )
-        if (applySetTextAndSelection(node, edit.newText, edit.cursorStart, edit.cursorEnd)) {
-            lastEditWindowId = node.windowId
-            lastEditPreText = existing
-            lastEditPostText = edit.newText
-            lastEditSelPos = edit.cursorEnd
-            lastEditAtMs = SystemClock.elapsedRealtime()
+        if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
+            recordEditSession(node, existing, edit.newText, edit.cursorEnd)
         } else {
             clearOptimisticEditState()
         }
@@ -429,12 +488,8 @@ class NethrAccessibilityService : AccessibilityService() {
                 selEnd = rawEnd
             )
         )
-        if (applySetTextAndSelection(node, edit.newText, edit.cursorStart, edit.cursorEnd)) {
-            lastEditWindowId = node.windowId
-            lastEditPreText = existing
-            lastEditPostText = edit.newText
-            lastEditSelPos = edit.cursorEnd
-            lastEditAtMs = SystemClock.elapsedRealtime()
+        if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
+            recordEditSession(node, existing, edit.newText, edit.cursorEnd)
         } else {
             clearOptimisticEditState()
         }
@@ -442,6 +497,7 @@ class NethrAccessibilityService : AccessibilityService() {
 
     private fun selectAllFocusedNode() {
         val node = findFocusedInput() ?: return
+        clearOptimisticEditState()
         val len = getEditableText(node).length
         val args = Bundle().apply {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
@@ -504,7 +560,7 @@ class NethrAccessibilityService : AccessibilityService() {
         clearOptimisticEditState()
         val snap = undoHistory.popForWindow(node.windowId) ?: return
         val (s, e) = TextEditHelper.normalizeSelection(snap.previousText.length, snap.selStart, snap.selEnd)
-        applySetTextAndSelection(node, snap.previousText, s, e)
+        applySetTextAndSelection(node, getEditableText(node), snap.previousText, s, e)
     }
 
     private fun scheduleClipboardSyncToDesktop(fallbackSelected: String = "") {
@@ -526,15 +582,19 @@ class NethrAccessibilityService : AccessibilityService() {
 
     private fun performEnterOnFocusedNode() {
         val node = findFocusedInput() ?: return
+        clearOptimisticEditState()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
                 return
             }
         }
-        insertTextAtCaret("\n")
+        if (node.isMultiLine) {
+            insertTextAtCaret("\n")
+        }
     }
 
     private fun handleTabFocusedNode(reverse: Boolean) {
+        clearOptimisticEditState()
         val node = findFocusedInput()
         if (node != null && node.isMultiLine && !reverse) {
             insertTextAtCaret("\t")
@@ -572,6 +632,7 @@ class NethrAccessibilityService : AccessibilityService() {
         ctrl: Boolean
     ) {
         val node = findFocusedInput() ?: return
+        clearOptimisticEditState()
         val text = getEditableText(node)
         val (newStart, newEnd) = TextEditHelper.computeCaretNavigation(
             text = text,
@@ -590,6 +651,7 @@ class NethrAccessibilityService : AccessibilityService() {
 
     private fun navigateCaretVertical(forward: Boolean, extendSelection: Boolean) {
         val node = findFocusedInput() ?: return
+        clearOptimisticEditState()
         val args = Bundle().apply {
             putInt(
                 AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT,

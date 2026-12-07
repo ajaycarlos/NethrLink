@@ -73,25 +73,93 @@ object AdbInputBridge {
      * returns false immediately when no bridge daemon is active so Accessibility handles it inline.
      */
     fun dispatchKeyEvent(ev: NethrProto.KeyEventPayload, onFallback: () -> Unit): Boolean {
-        if (ev.keyCode <= 0) return false
         if (!isBridgeActiveCached()) return false
-        val androidKeyCode = KeyShortcutMapper.toAndroidKeyCode(ev.keyCode)
-        if (androidKeyCode == 0) return false
-        val metaState = KeyShortcutMapper.toAndroidMetaState(ev.modifiers)
-        val action = if (ev.pressed) "DOWN" else "UP"
-        val cmd = "KEY $action $androidKeyCode $metaState"
+
+        val cmds = mutableListOf<String>()
+        val mappedKey = if (ev.keyCode > 0) KeyShortcutMapper.toAndroidKeyCode(ev.keyCode) else 0
+        if (mappedKey != 0) {
+            val metaState = KeyShortcutMapper.toAndroidMetaState(ev.modifiers)
+            val action = if (ev.pressed) "DOWN" else "UP"
+            cmds.add("KEY $action $mappedKey $metaState")
+        } else if (ev.pressed && KeyShortcutMapper.isPrintableCodePoint(ev.unicodeCp)) {
+            val stroke = KeyShortcutMapper.charToAndroidKeyStroke(ev.unicodeCp)
+            if (stroke != null) {
+                cmds.add("KEY DOWN ${stroke.first} ${stroke.second}")
+                cmds.add("KEY UP ${stroke.first} ${stroke.second}")
+            } else {
+                val ch = String(Character.toChars(ev.unicodeCp))
+                cmds.add("TEXT ${encodeBridgeText(ch)}")
+            }
+        } else {
+            return false
+        }
+
         val epoch = sessionEpoch.get()
         executor.execute {
             if (epoch != sessionEpoch.get()) return@execute
-            if (!sendLineSync(cmd)) {
-                bridgeActive.set(false)
-                if (epoch == sessionEpoch.get()) {
-                    onFallback()
+            for (cmd in cmds) {
+                if (!sendLineSync(cmd)) {
+                    bridgeActive.set(false)
+                    if (epoch == sessionEpoch.get()) {
+                        onFallback()
+                    }
+                    return@execute
                 }
             }
         }
         return true
     }
+
+    /**
+     * Dispatches text characters over the ADB shell bridge when active, using native keystrokes
+     * for mappable ASCII characters (avoiding IME/autocomplete replacement glitches) and `TEXT`
+     * commands for other printable sequences.
+     */
+    fun dispatchText(text: String, onFallback: () -> Unit): Boolean {
+        if (text.isEmpty() || !isBridgeActiveCached()) return false
+        val cmds = buildList {
+            val pendingUnmapped = StringBuilder()
+            fun flushUnmapped() {
+                if (pendingUnmapped.isNotEmpty()) {
+                    add("TEXT ${encodeBridgeText(pendingUnmapped.toString())}")
+                    pendingUnmapped.clear()
+                }
+            }
+            for (cp in text.codePoints().toArray()) {
+                val stroke = KeyShortcutMapper.charToAndroidKeyStroke(cp)
+                if (stroke != null) {
+                    flushUnmapped()
+                    add("KEY DOWN ${stroke.first} ${stroke.second}")
+                    add("KEY UP ${stroke.first} ${stroke.second}")
+                } else if (KeyShortcutMapper.isPrintableCodePoint(cp)) {
+                    pendingUnmapped.appendCodePoint(cp)
+                }
+            }
+            flushUnmapped()
+        }
+        if (cmds.isEmpty()) return false
+
+        val epoch = sessionEpoch.get()
+        executor.execute {
+            if (epoch != sessionEpoch.get()) return@execute
+            for (cmd in cmds) {
+                if (!sendLineSync(cmd)) {
+                    bridgeActive.set(false)
+                    if (epoch == sessionEpoch.get()) {
+                        onFallback()
+                    }
+                    return@execute
+                }
+            }
+        }
+        return true
+    }
+
+    private fun encodeBridgeText(text: String): String =
+        text.replace("\\", "\\\\")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
 
     private fun probeSync(): Boolean {
         if (persistentSocket?.let { !it.isClosed && it.isConnected } == true) {
