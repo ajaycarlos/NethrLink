@@ -1,0 +1,187 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "nethrlink/state_machine.hpp"
+
+using namespace nethrlink;
+
+TEST_CASE("InputStateMachine switches mouse and keyboard atomically and releases held inputs", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "phone-1", .name = "Phone", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 1080, .height_px = 2160, .dpi_scale = 2.0
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1910.0, 500.0);
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+
+    // Hold Shift while moving across boundary into Android
+    sm.on_key_event(KeyCode::LeftShift, true);
+    auto actions = sm.on_pointer_delta(20.0, 0.0);
+
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE(sm.active_screen_id() == "phone-1");
+    REQUIRE(actions.size() >= 2);
+    REQUIRE(actions.front().type == InputAction::Type::KeyEvent);
+    REQUIRE(actions.front().pressed == false);
+    REQUIRE(actions.front().key == KeyCode::LeftShift);
+
+    bool saw_switch = false;
+    bool saw_move = false;
+    for (const auto& a : actions) {
+        if (a.type == InputAction::Type::SwitchTarget && a.target_device_id == "phone-1") saw_switch = true;
+        if (a.type == InputAction::Type::PointerMove && a.target_device_id == "phone-1") saw_move = true;
+    }
+    REQUIRE(saw_switch);
+    REQUIRE(saw_move);
+
+    // While on Android, keys and mouse buttons target phone-1 together
+    auto key_actions = sm.on_key_event(KeyCode::A, true, 'a');
+    REQUIRE(key_actions.size() == 1);
+    REQUIRE(key_actions[0].target_device_id == "phone-1");
+
+    auto btn_actions = sm.on_mouse_button(MouseButton::Left, true);
+    REQUIRE(btn_actions.size() == 1);
+    REQUIRE(btn_actions[0].target_device_id == "phone-1");
+
+    // Moving back across left edge returns both mouse and keyboard to PC & emits ReleaseAll
+    auto back_actions = sm.on_pointer_delta(-25.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    REQUIRE(sm.active_screen_id() == "pc-0");
+    bool saw_release_all = false;
+    for (const auto& a : back_actions) {
+        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "phone-1") {
+            saw_release_all = true;
+        }
+    }
+    REQUIRE(saw_release_all);
+}
+
+TEST_CASE("InputStateMachine panic hotkey Ctrl+Alt+Shift+Esc reclaims PC input", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .name = "PC", .is_pc = true, .width_px = 1920, .height_px = 1080});
+    ws.upsert_screen(ScreenNode{.id = "phone-1", .name = "Phone", .is_pc = false, .x = 1920.0, .width_px = 1080, .height_px = 2160, .dpi_scale = 2.0});
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 300.0);
+    sm.on_pointer_delta(15.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    sm.on_key_event(KeyCode::LeftCtrl, true);
+    sm.on_key_event(KeyCode::LeftAlt, true);
+    sm.on_key_event(KeyCode::LeftShift, true);
+    auto panic = sm.on_key_event(KeyCode::Escape, true);
+
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    REQUIRE(sm.active_screen_id() == "pc-0");
+    bool saw_panic = false;
+    for (const auto& a : panic) {
+        if (a.type == InputAction::Type::PanicReclaim) saw_panic = true;
+    }
+    REQUIRE(saw_panic);
+}
+
+TEST_CASE("InputStateMachine respects live Active Portal Edges toggles and local abs edge push", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "eDP-1", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080,
+        .active_edges = Edge::Left | Edge::Top | Edge::Bottom // Right disabled initially
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "samsung SM-X115", .is_pc = false,
+        .transport = TransportType::UsbAdb,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5,
+        .active_edges = Edge::All
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 300.0);
+
+    // Push past Right edge while Right is disabled -> stays LocalPc
+    auto blocked = sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    REQUIRE(blocked.empty());
+
+    // Toggle Right edge ON live -> push past Right edge transitions atomically to RemoteAndroid
+    ws.find_screen("pc-0")->active_edges = ws.find_screen("pc-0")->active_edges | Edge::Right;
+    auto enter = sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE(sm.active_screen_id() == "adb:R8YXC0HH24J");
+
+    bool saw_switch = false;
+    for (const auto& a : enter) {
+        if (a.type == InputAction::Type::SwitchTarget &&
+            a.target_device_id == "adb:R8YXC0HH24J" &&
+            a.crossed_edge == Edge::Right) {
+            saw_switch = true;
+        }
+    }
+    REQUIRE(saw_switch);
+
+    // Move back left across boundary -> returns to LocalPc and emits ReleaseAll even with no held inputs
+    auto leave = sm.on_pointer_delta(-20.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    REQUIRE(sm.active_screen_id() == "pc-0");
+    bool saw_release_on_leave = false;
+    bool saw_return_switch = false;
+    for (const auto& a : leave) {
+        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "adb:R8YXC0HH24J") {
+            saw_release_on_leave = true;
+        }
+        if (a.type == InputAction::Type::SwitchTarget && a.target_device_id.empty()) {
+            saw_return_switch = true;
+        }
+    }
+    REQUIRE(saw_release_on_leave);
+    REQUIRE(saw_return_switch);
+}
+
+TEST_CASE("InputStateMachine tracks remote pointer movement and emits ReleaseAll on panic reclaim", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 400.0);
+    auto enter = sm.on_local_pointer_abs("pc-0", 1925.0, 400.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    auto m1 = sm.on_pointer_delta(120.0, 80.0);
+    REQUIRE(m1.size() == 1);
+    REQUIRE(m1[0].type == InputAction::Type::PointerMove);
+    uint16_t x1 = m1[0].norm_x;
+    uint16_t y1 = m1[0].norm_y;
+    REQUIRE(x1 > 0);
+
+    auto m2 = sm.on_pointer_delta(120.0, 80.0);
+    REQUIRE(m2.size() == 1);
+    REQUIRE(m2[0].type == InputAction::Type::PointerMove);
+    REQUIRE(m2[0].norm_x > x1);
+    REQUIRE(m2[0].norm_y > y1);
+
+    auto panic = sm.trigger_panic_reclaim("pc-0");
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    bool saw_release = false;
+    bool saw_panic = false;
+    for (const auto& a : panic) {
+        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "adb:R8YXC0HH24J") {
+            saw_release = true;
+        }
+        if (a.type == InputAction::Type::PanicReclaim) {
+            saw_panic = true;
+        }
+    }
+    REQUIRE(saw_release);
+    REQUIRE(saw_panic);
+}

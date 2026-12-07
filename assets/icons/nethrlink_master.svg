@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="obsidianFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#272738"/>
+      <stop offset="50%" stop-color="#1E1E2A"/>
+      <stop offset="100%" stop-color="#111119"/>
+    </linearGradient>
+    <radialGradient id="portalGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#F1A7FF"/>
+      <stop offset="38%" stop-color="#C850FF"/>
+      <stop offset="78%" stop-color="#8B2FC9"/>
+      <stop offset="100%" stop-color="#3B0F5C"/>
+    </radialGradient>
+    <linearGradient id="voxelWaveA" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.48"/>
+      <stop offset="100%" stop-color="#C850FF" stop-opacity="0.10"/>
+    </linearGradient>
+    <filter id="outerGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="12" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="cursorShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000000" flood-opacity="0.75"/>
+    </filter>
+    <clipPath id="portalInnerClip">
+      <rect x="136" y="100" width="240" height="312" rx="34"/>
+    </clipPath>
+  </defs>
+
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="#0A0A0C"/>
+
+  <!-- Subtle outer portal aura -->
+  <rect x="96" y="64" width="320" height="384" rx="54" fill="none" stroke="#C850FF" stroke-opacity="0.28" stroke-width="14"/>
+
+  <!-- Obsidian rectangular portal frame -->
+  <rect x="104" y="72" width="304" height="368" rx="48" fill="url(#obsidianFrame)" stroke="#35354C" stroke-width="6"/>
+  <!-- Corner obsidian block notches -->
+  <rect x="116" y="84" width="44" height="44" rx="10" fill="#171722" stroke="#2D2D40" stroke-width="3"/>
+  <rect x="352" y="84" width="44" height="44" rx="10" fill="#171722" stroke="#2D2D40" stroke-width="3"/>
+  <rect x="116" y="384" width="44" height="44" rx="10" fill="#171722" stroke="#2D2D40" stroke-width="3"/>
+  <rect x="352" y="384" width="44" height="44" rx="10" fill="#171722" stroke="#2D2D40" stroke-width="3"/>
+
+  <!-- Portal energy field -->
+  <rect x="136" y="100" width="240" height="312" rx="34" fill="url(#portalGlow)" filter="url(#outerGlow)"/>
+
+  <!-- Swirling geometric portal voxels & waves -->
+  <g clip-path="url(#portalInnerClip)">
+    <path d="M 120 200 Q 210 140 270 210 T 390 190 L 390 270 Q 290 295 240 240 T 120 275 Z" fill="url(#voxelWaveA)"/>
+    <path d="M 125 300 Q 220 250 280 315 T 395 295 L 395 370 Q 285 385 230 335 T 125 360 Z" fill="#FFFFFF" fill-opacity="0.18"/>
+    <ellipse cx="256" cy="256" rx="78" ry="118" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="6" stroke-dasharray="22 14"/>
+    <ellipse cx="256" cy="256" rx="46" ry="72" fill="none" stroke="#FFE6FF" stroke-opacity="0.45" stroke-width="5"/>
+    <!-- Geometric portal voxels -->
+    <rect x="164" y="132" width="26" height="26" rx="5" fill="#FFFFFF" fill-opacity="0.30"/>
+    <rect x="308" y="148" width="22" height="22" rx="5" fill="#FFE8FF" fill-opacity="0.34"/>
+    <rect x="184" y="330" width="24" height="24" rx="5" fill="#FFFFFF" fill-opacity="0.26"/>
+    <rect x="286" y="346" width="28" height="28" rx="6" fill="#E39EFF" fill-opacity="0.32"/>
+    <rect x="236" y="236" width="40" height="40" rx="9" fill="#FFFFFF" fill-opacity="0.22" transform="rotate(45 256 256)"/>
+  </g>
+
+  <!-- Inner frame bevel -->
+  <rect x="136" y="100" width="240" height="312" rx="34" fill="none" stroke="#C850FF" stroke-opacity="0.65" stroke-width="4"/>
+
+  
+  <!-- Cursor arrow crossing the portal threshold -->
+  <g filter="url(#cursorShadow)">
+    <path d="M 332 232 L 424 276 L 382 292 L 408 344 L 386 354 L 360 302 L 328 332 Z"
+          fill="#FFFFFF" stroke="#0A0A0C" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M 294 256 L 340 256" stroke="#2EE6A6" stroke-width="10" stroke-linecap="round" opacity="0.9"/>
+    <path d="M 278 276 L 326 276" stroke="#C850FF" stroke-width="8" stroke-linecap="round" opacity="0.8"/>
+  </g>
+  
+</svg>

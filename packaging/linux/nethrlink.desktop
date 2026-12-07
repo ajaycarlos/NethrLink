@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NethrLink
+GenericName=Cross-Device Cursor & Keyboard Portal
+Comment=Seamlessly share mouse and keyboard across PC and Android devices
+Exec=nethrlink
+Icon=nethrlink
+Terminal=false
+Categories=Utility;Network;
+StartupNotify=true
+Keywords=mouse;keyboard;android;kvm;portal;

@@ -1,0 +1,277 @@
+package com.nethrlink.app.proto
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
+
+object NethrProto {
+    const val MAGIC: Int = 0x4E4C
+    const val VERSION: Int = 1
+    const val HEADER_SIZE: Int = 20
+    const val MAX_PAYLOAD_SIZE: Int = 16384
+
+    const val FLAG_ENCRYPTED: Int = 1 shl 0
+    const val FLAG_ACK_REQ: Int = 1 shl 1
+    const val FLAG_UDP_FRAME: Int = 1 shl 2
+
+    object MsgType {
+        const val HELLO = 0x01
+        const val HELLO_ACK = 0x02
+        const val PAIR_CHALLENGE = 0x03
+        const val PAIR_RESPONSE = 0x04
+        const val PAIR_OK = 0x05
+        const val PAIR_FAIL = 0x06
+        const val DISPLAY_METRICS = 0x07
+        const val POINTER_MOVE = 0x10
+        const val POINTER_BUTTON = 0x11
+        const val POINTER_SCROLL = 0x12
+        const val KEY_EVENT = 0x13
+        const val TEXT_UTF8 = 0x14
+        const val CLIPBOARD_SYNC = 0x15
+        const val RELEASE_ALL = 0x16
+        const val HEARTBEAT = 0x20
+        const val HEARTBEAT_ACK = 0x21
+        const val DISCONNECT = 0x30
+    }
+
+    data class Header(
+        val magic: Int,
+        val version: Int,
+        val flags: Int,
+        val msgType: Int,
+        val reserved: Int,
+        val payloadLen: Int,
+        val seq: Long,
+        val timestampUs: Long
+    )
+
+    data class Packet(val header: Header, val payload: ByteArray)
+
+    data class HelloPayload(
+        val udpPort: Int,
+        val capabilities: Int,
+        val deviceId: String,
+        val deviceName: String
+    )
+
+    data class DisplayMetricsPayload(
+        val widthPx: Int,
+        val heightPx: Int,
+        val densityDpi: Int,
+        val orientation: Int,
+        val batteryPct: Int,
+        val active: Int
+    )
+
+    data class PointerMovePayload(
+        val normX: Int,
+        val normY: Int,
+        val dxPx: Int,
+        val dyPx: Int,
+        val visible: Int
+    )
+
+    data class PointerButtonPayload(
+        val button: Int,
+        val pressed: Boolean,
+        val normX: Int,
+        val normY: Int
+    )
+
+    data class PointerScrollPayload(
+        val deltaX: Int,
+        val deltaY: Int,
+        val normX: Int,
+        val normY: Int
+    )
+
+    data class KeyEventPayload(
+        val keyCode: Int,
+        val pressed: Boolean,
+        val modifiers: Int,
+        val unicodeCp: Int
+    )
+
+    fun encodePacket(
+        msgType: Int,
+        seq: Long,
+        timestampUs: Long,
+        payload: ByteArray = ByteArray(0),
+        flags: Int = 0
+    ): ByteArray {
+        val buf = ByteBuffer.allocate(HEADER_SIZE + payload.size).order(ByteOrder.BIG_ENDIAN)
+        buf.putShort(MAGIC.toShort())
+        buf.put(VERSION.toByte())
+        buf.put(flags.toByte())
+        buf.put(msgType.toByte())
+        buf.put(0.toByte())
+        buf.putShort(payload.size.toShort())
+        buf.putInt(seq.toInt())
+        buf.putLong(timestampUs)
+        buf.put(payload)
+        return buf.array()
+    }
+
+    fun tryDecode(data: ByteArray, offset: Int, length: Int): Pair<Packet?, Int> {
+        if (length < HEADER_SIZE) return Pair(null, 0)
+        val buf = ByteBuffer.wrap(data, offset, length).order(ByteOrder.BIG_ENDIAN)
+        val magic = buf.short.toInt() and 0xFFFF
+        val version = buf.get().toInt() and 0xFF
+        val flags = buf.get().toInt() and 0xFF
+        val msgType = buf.get().toInt() and 0xFF
+        val reserved = buf.get().toInt() and 0xFF
+        val payloadLen = buf.short.toInt() and 0xFFFF
+        val seq = buf.int.toLong() and 0xFFFFFFFFL
+        val ts = buf.long
+
+        if (magic != MAGIC || version != VERSION || payloadLen > MAX_PAYLOAD_SIZE) {
+            return Pair(null, -1)
+        }
+        if (length < HEADER_SIZE + payloadLen) {
+            return Pair(null, 0)
+        }
+        val payload = ByteArray(payloadLen)
+        buf.get(payload)
+        return Pair(
+            Packet(Header(magic, version, flags, msgType, reserved, payloadLen, seq, ts), payload),
+            HEADER_SIZE + payloadLen
+        )
+    }
+
+    fun serializeHello(p: HelloPayload): ByteArray {
+        val idBytes = p.deviceId.toByteArray(StandardCharsets.UTF_8)
+        val nameBytes = p.deviceName.toByteArray(StandardCharsets.UTF_8)
+        val buf = ByteBuffer.allocate(2 + 4 + 2 + idBytes.size + 2 + nameBytes.size).order(ByteOrder.BIG_ENDIAN)
+        buf.putShort(p.udpPort.toShort())
+        buf.putInt(p.capabilities)
+        buf.putShort(idBytes.size.toShort())
+        buf.put(idBytes)
+        buf.putShort(nameBytes.size.toShort())
+        buf.put(nameBytes)
+        return buf.array()
+    }
+
+    fun deserializeHello(payload: ByteArray): HelloPayload? {
+        if (payload.size < 10) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val udpPort = buf.short.toInt() and 0xFFFF
+        val caps = buf.int
+        val idLen = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < idLen + 2) return null
+        val idBytes = ByteArray(idLen)
+        buf.get(idBytes)
+        val nameLen = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < nameLen) return null
+        val nameBytes = ByteArray(nameLen)
+        buf.get(nameBytes)
+        return HelloPayload(
+            udpPort,
+            caps,
+            String(idBytes, StandardCharsets.UTF_8),
+            String(nameBytes, StandardCharsets.UTF_8)
+        )
+    }
+
+    fun serializeDisplayMetrics(m: DisplayMetricsPayload): ByteArray {
+        val buf = ByteBuffer.allocate(10).order(ByteOrder.BIG_ENDIAN)
+        buf.putShort(m.widthPx.toShort())
+        buf.putShort(m.heightPx.toShort())
+        buf.putShort(m.densityDpi.toShort())
+        buf.putShort(m.orientation.toShort())
+        buf.put(m.batteryPct.toByte())
+        buf.put(m.active.toByte())
+        return buf.array()
+    }
+
+    fun deserializePairChallenge(payload: ByteArray): ByteArray? {
+        if (payload.size < 2) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val len = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < len) return null
+        val nonce = ByteArray(len)
+        buf.get(nonce)
+        return nonce
+    }
+
+    fun serializePairResponse(deviceId: String, hmacProof: ByteArray): ByteArray {
+        val idBytes = deviceId.toByteArray(StandardCharsets.UTF_8)
+        val buf = ByteBuffer.allocate(2 + idBytes.size + 2 + hmacProof.size).order(ByteOrder.BIG_ENDIAN)
+        buf.putShort(idBytes.size.toShort())
+        buf.put(idBytes)
+        buf.putShort(hmacProof.size.toShort())
+        buf.put(hmacProof)
+        return buf.array()
+    }
+
+    fun deserializePointerMove(payload: ByteArray): PointerMovePayload? {
+        if (payload.size < 9) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        return PointerMovePayload(
+            normX = buf.short.toInt() and 0xFFFF,
+            normY = buf.short.toInt() and 0xFFFF,
+            dxPx = buf.short.toInt(),
+            dyPx = buf.short.toInt(),
+            visible = buf.get().toInt() and 0xFF
+        )
+    }
+
+    fun deserializePointerButton(payload: ByteArray): PointerButtonPayload? {
+        if (payload.size < 6) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        return PointerButtonPayload(
+            button = buf.get().toInt() and 0xFF,
+            pressed = buf.get().toInt() != 0,
+            normX = buf.short.toInt() and 0xFFFF,
+            normY = buf.short.toInt() and 0xFFFF
+        )
+    }
+
+    fun deserializePointerScroll(payload: ByteArray): PointerScrollPayload? {
+        if (payload.size < 8) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        return PointerScrollPayload(
+            deltaX = buf.short.toInt(),
+            deltaY = buf.short.toInt(),
+            normX = buf.short.toInt() and 0xFFFF,
+            normY = buf.short.toInt() and 0xFFFF
+        )
+    }
+
+    fun deserializeKeyEvent(payload: ByteArray): KeyEventPayload? {
+        if (payload.size < 8) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        return KeyEventPayload(
+            keyCode = buf.short.toInt() and 0xFFFF,
+            pressed = buf.get().toInt() != 0,
+            modifiers = buf.get().toInt() and 0xFF,
+            unicodeCp = buf.int
+        )
+    }
+
+    fun serializeText(text: String): ByteArray {
+        val bytes = text.toByteArray(StandardCharsets.UTF_8)
+        val buf = ByteBuffer.allocate(2 + bytes.size).order(ByteOrder.BIG_ENDIAN)
+        buf.putShort(bytes.size.toShort())
+        buf.put(bytes)
+        return buf.array()
+    }
+
+    fun deserializeText(payload: ByteArray): String? {
+        if (payload.size < 2) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val len = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < len) return null
+        val bytes = ByteArray(len)
+        buf.get(bytes)
+        return String(bytes, StandardCharsets.UTF_8)
+    }
+
+    fun serializeHeartbeat(sendTimestampUs: Long): ByteArray {
+        return ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(sendTimestampUs).array()
+    }
+
+    fun deserializeHeartbeat(payload: ByteArray): Long? {
+        if (payload.size < 8) return null
+        return ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN).long
+    }
+}

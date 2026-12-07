@@ -1,0 +1,411 @@
+#include "platform/input_hook.hpp"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
+
+namespace nethrlink::desktop {
+
+namespace {
+
+// Dynamic Win8.1/Win10 DPI function pointers so Win7 (64-bit) loads cleanly without missing imports.
+using FnSetProcessDpiAwarenessContext = BOOL(WINAPI*)(HANDLE);
+using FnSetProcessDpiAwareness = HRESULT(WINAPI*)(int);
+using FnGetDpiForMonitor = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+
+struct DynamicDpiApi {
+    FnSetProcessDpiAwarenessContext set_context = nullptr;
+    FnSetProcessDpiAwareness set_awareness = nullptr;
+    FnGetDpiForMonitor get_monitor_dpi = nullptr;
+
+    DynamicDpiApi() {
+        HMODULE u32 = GetModuleHandleA("user32.dll");
+        if (u32) {
+            set_context = reinterpret_cast<FnSetProcessDpiAwarenessContext>(
+                GetProcAddress(u32, "SetProcessDpiAwarenessContext")
+            );
+        }
+        HMODULE shcore = LoadLibraryA("shcore.dll");
+        if (shcore) {
+            set_awareness = reinterpret_cast<FnSetProcessDpiAwareness>(
+                GetProcAddress(shcore, "SetProcessDpiAwareness")
+            );
+            get_monitor_dpi = reinterpret_cast<FnGetDpiForMonitor>(
+                GetProcAddress(shcore, "GetDpiForMonitor")
+            );
+        }
+    }
+
+    void enable_best_dpi_awareness() const {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4
+        if (set_context && set_context(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-4)))) {
+            return;
+        }
+        // PROCESS_PER_MONITOR_DPI_AWARE = 2
+        if (set_awareness && SUCCEEDED(set_awareness(2))) {
+            return;
+        }
+        SetProcessDPIAware(); // Windows Vista/7 fallback
+    }
+
+    double query_monitor_scale(HMONITOR mon) const {
+        if (get_monitor_dpi) {
+            UINT dx = 96, dy = 96;
+            // MDT_EFFECTIVE_DPI = 0
+            if (SUCCEEDED(get_monitor_dpi(mon, 0, &dx, &dy)) && dx > 0) {
+                return static_cast<double>(dx) / 96.0;
+            }
+        }
+        HDC hdc = GetDC(nullptr);
+        double scale = 1.0;
+        if (hdc) {
+            int dpi = GetDeviceCaps(hdc, LOGPIXELSX);
+            if (dpi > 0) scale = static_cast<double>(dpi) / 96.0;
+            ReleaseDC(nullptr, hdc);
+        }
+        return scale;
+    }
+};
+
+KeyCode vk_to_keycode(DWORD vk) {
+    if (vk >= 'A' && vk <= 'Z') {
+        return static_cast<KeyCode>(static_cast<uint16_t>(KeyCode::A) + (vk - 'A'));
+    }
+    if (vk >= '1' && vk <= '9') {
+        return static_cast<KeyCode>(static_cast<uint16_t>(KeyCode::Num1) + (vk - '1'));
+    }
+    if (vk == '0') return KeyCode::Num0;
+    if (vk >= VK_F1 && vk <= VK_F12) {
+        return static_cast<KeyCode>(static_cast<uint16_t>(KeyCode::F1) + (vk - VK_F1));
+    }
+
+    switch (vk) {
+        case VK_RETURN:     return KeyCode::Enter;
+        case VK_ESCAPE:     return KeyCode::Escape;
+        case VK_BACK:       return KeyCode::Backspace;
+        case VK_TAB:        return KeyCode::Tab;
+        case VK_SPACE:      return KeyCode::Space;
+        case VK_OEM_MINUS:  return KeyCode::Minus;
+        case VK_OEM_PLUS:   return KeyCode::Equal;
+        case VK_OEM_4:      return KeyCode::LeftBracket;
+        case VK_OEM_6:      return KeyCode::RightBracket;
+        case VK_OEM_5:      return KeyCode::Backslash;
+        case VK_OEM_1:      return KeyCode::Semicolon;
+        case VK_OEM_7:      return KeyCode::Apostrophe;
+        case VK_OEM_3:      return KeyCode::Grave;
+        case VK_OEM_COMMA:  return KeyCode::Comma;
+        case VK_OEM_PERIOD: return KeyCode::Period;
+        case VK_OEM_2:      return KeyCode::Slash;
+        case VK_CAPITAL:    return KeyCode::CapsLock;
+        case VK_HOME:       return KeyCode::Home;
+        case VK_END:        return KeyCode::End;
+        case VK_PRIOR:      return KeyCode::PageUp;
+        case VK_NEXT:       return KeyCode::PageDown;
+        case VK_INSERT:     return KeyCode::Insert;
+        case VK_DELETE:     return KeyCode::Delete;
+        case VK_RIGHT:      return KeyCode::Right;
+        case VK_LEFT:       return KeyCode::Left;
+        case VK_DOWN:       return KeyCode::Down;
+        case VK_UP:         return KeyCode::Up;
+        case VK_LCONTROL:
+        case VK_CONTROL:    return KeyCode::LeftCtrl;
+        case VK_RCONTROL:   return KeyCode::RightCtrl;
+        case VK_LSHIFT:
+        case VK_SHIFT:      return KeyCode::LeftShift;
+        case VK_RSHIFT:     return KeyCode::RightShift;
+        case VK_LMENU:
+        case VK_MENU:       return KeyCode::LeftAlt;
+        case VK_RMENU:      return KeyCode::RightAlt;
+        case VK_LWIN:       return KeyCode::LeftSuper;
+        case VK_RWIN:       return KeyCode::RightSuper;
+        default:            return KeyCode::Unknown;
+    }
+}
+
+class Win32InputHook* g_instance = nullptr;
+
+class Win32InputHook final : public IInputHook {
+public:
+    bool initialize(const HookCallbacks& callbacks) override {
+        callbacks_ = callbacks;
+        dpi_api_.enable_best_dpi_awareness();
+        monitors_ = enumerate_monitors();
+        g_instance = this;
+
+        mouse_hook_ = SetWindowsHookExW(WH_MOUSE_LL, &Win32InputHook::mouse_proc, nullptr, 0);
+        kbd_hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, &Win32InputHook::kbd_proc, nullptr, 0);
+        return mouse_hook_ != nullptr && kbd_hook_ != nullptr;
+    }
+
+    void shutdown() override {
+        set_remote_capture(false);
+        if (mouse_hook_) {
+            UnhookWindowsHookEx(mouse_hook_);
+            mouse_hook_ = nullptr;
+        }
+        if (kbd_hook_) {
+            UnhookWindowsHookEx(kbd_hook_);
+            kbd_hook_ = nullptr;
+        }
+        if (g_instance == this) {
+            g_instance = nullptr;
+        }
+    }
+
+    std::vector<ScreenNode> enumerate_monitors() override {
+        struct EnumCtx {
+            std::vector<ScreenNode> list;
+            const DynamicDpiApi* dpi;
+        } ctx{{}, &dpi_api_};
+
+        auto enum_fn = +[](HMONITOR hMon, HDC, LPRECT, LPARAM lParam) WINAPI -> BOOL {
+            auto* c = reinterpret_cast<EnumCtx*>(lParam);
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(hMon, &mi)) {
+                ScreenNode node;
+                int idx = static_cast<int>(c->list.size());
+                node.id = "pc-" + std::to_string(idx);
+                char name_buf[64]{};
+                WideCharToMultiByte(CP_UTF8, 0, mi.szDevice, -1, name_buf, sizeof(name_buf), nullptr, nullptr);
+                node.name = name_buf[0] ? std::string(name_buf) : ("Monitor " + std::to_string(idx + 1));
+                node.is_pc = true;
+                node.transport = TransportType::Local;
+                node.dpi_scale = c->dpi->query_monitor_scale(hMon);
+                node.width_px = mi.rcMonitor.right - mi.rcMonitor.left;
+                node.height_px = mi.rcMonitor.bottom - mi.rcMonitor.top;
+                node.x = static_cast<double>(mi.rcMonitor.left) / node.dpi_scale;
+                node.y = static_cast<double>(mi.rcMonitor.top) / node.dpi_scale;
+                node.connected = true;
+                c->list.push_back(std::move(node));
+            }
+            return TRUE;
+        };
+        EnumDisplayMonitors(nullptr, nullptr, enum_fn, reinterpret_cast<LPARAM>(&ctx));
+
+        if (ctx.list.empty()) {
+            ctx.list.push_back(ScreenNode{
+                .id = "pc-0",
+                .name = "Primary Display",
+                .is_pc = true,
+                .width_px = GetSystemMetrics(SM_CXSCREEN),
+                .height_px = GetSystemMetrics(SM_CYSCREEN),
+                .dpi_scale = 1.0,
+                .connected = true,
+            });
+        }
+        monitors_ = ctx.list;
+        return ctx.list;
+    }
+
+    void poll_events() override {
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    void set_remote_capture(bool capture) override {
+        if (remote_capture_ == capture) return;
+        remote_capture_ = capture;
+        if (capture) {
+            anchor_x_ = GetSystemMetrics(SM_CXSCREEN) / 2;
+            anchor_y_ = GetSystemMetrics(SM_CYSCREEN) / 2;
+            SetCursorPos(anchor_x_, anchor_y_);
+            ShowCursor(FALSE);
+        } else {
+            ShowCursor(TRUE);
+        }
+    }
+
+    void warp_cursor_global(double gx, double gy) override {
+        SetCursorPos(static_cast<int>(std::llround(gx)), static_cast<int>(std::llround(gy)));
+    }
+
+    void warp_cursor_on_screen(const std::string& screen_id, double local_x, double local_y) override {
+        const ScreenNode* target = nullptr;
+        for (const auto& m : monitors_) {
+            if (m.id == screen_id) {
+                target = &m;
+                break;
+            }
+        }
+        if (!target && !monitors_.empty()) target = &monitors_.front();
+        if (!target) {
+            warp_cursor_global(local_x, local_y);
+            return;
+        }
+        double gx = (target->x + std::clamp(local_x, 0.0, std::max(0.0, target->logical_width() - 1.0))) * target->dpi_scale;
+        double gy = (target->y + std::clamp(local_y, 0.0, std::max(0.0, target->logical_height() - 1.0))) * target->dpi_scale;
+        warp_cursor_global(gx, gy);
+    }
+
+    std::string get_clipboard_text() override {
+        if (!OpenClipboard(nullptr)) return {};
+        std::string out;
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        if (h) {
+            const wchar_t* wstr = static_cast<const wchar_t*>(GlobalLock(h));
+            if (wstr) {
+                int len = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
+                if (len > 1) {
+                    out.resize(static_cast<size_t>(len - 1));
+                    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, out.data(), len, nullptr, nullptr);
+                }
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+        return out;
+    }
+
+    void set_clipboard_text(const std::string& text) override {
+        if (!OpenClipboard(nullptr)) return;
+        EmptyClipboard();
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, nullptr, 0);
+        if (wlen > 0) {
+            HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, static_cast<size_t>(wlen) * sizeof(wchar_t));
+            if (h) {
+                wchar_t* dst = static_cast<wchar_t*>(GlobalLock(h));
+                if (dst) {
+                    MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, dst, wlen);
+                    GlobalUnlock(h);
+                    SetClipboardData(CF_UNICODETEXT, h);
+                } else {
+                    GlobalFree(h);
+                }
+            }
+        }
+        CloseClipboard();
+    }
+
+    std::string backend_name() const override {
+        return "Win32 Low-Level Hooks (Win7/10/11)";
+    }
+
+private:
+    const ScreenNode* find_monitor_at(double px, double py) const {
+        for (const auto& m : monitors_) {
+            double mx0 = m.x * m.dpi_scale;
+            double my0 = m.y * m.dpi_scale;
+            double mx1 = mx0 + m.width_px;
+            double my1 = my0 + m.height_px;
+            if (px >= mx0 && px < mx1 && py >= my0 && py < my1) {
+                return &m;
+            }
+        }
+        return monitors_.empty() ? nullptr : &monitors_.front();
+    }
+
+    static LRESULT CALLBACK mouse_proc(int code, WPARAM wparam, LPARAM lparam) {
+        if (code == HC_ACTION && g_instance) {
+            auto* info = reinterpret_cast<MSLLHOOKSTRUCT*>(lparam);
+            if ((info->flags & LLMHF_INJECTED) == 0) {
+                if (!g_instance->remote_capture_) {
+                    if (wparam == WM_MOUSEMOVE) {
+                        if (const auto* mon = g_instance->find_monitor_at(info->pt.x, info->pt.y)) {
+                            if (g_instance->callbacks_.on_local_pointer_abs) {
+                                double lx = (info->pt.x / mon->dpi_scale) - mon->x;
+                                double ly = (info->pt.y / mon->dpi_scale) - mon->y;
+                                g_instance->callbacks_.on_local_pointer_abs(mon->id, lx, ly);
+                            }
+                        }
+                    }
+                } else {
+                    switch (wparam) {
+                        case WM_MOUSEMOVE: {
+                            double dx = static_cast<double>(info->pt.x - g_instance->anchor_x_);
+                            double dy = static_cast<double>(info->pt.y - g_instance->anchor_y_);
+                            if ((dx != 0.0 || dy != 0.0) && g_instance->callbacks_.on_remote_pointer_delta) {
+                                g_instance->callbacks_.on_remote_pointer_delta(dx, dy);
+                                SetCursorPos(g_instance->anchor_x_, g_instance->anchor_y_);
+                            }
+                            return 1;
+                        }
+                        case WM_LBUTTONDOWN:
+                        case WM_LBUTTONUP:
+                            if (g_instance->callbacks_.on_mouse_button)
+                                g_instance->callbacks_.on_mouse_button(MouseButton::Left, wparam == WM_LBUTTONDOWN);
+                            return 1;
+                        case WM_RBUTTONDOWN:
+                        case WM_RBUTTONUP:
+                            if (g_instance->callbacks_.on_mouse_button)
+                                g_instance->callbacks_.on_mouse_button(MouseButton::Right, wparam == WM_RBUTTONDOWN);
+                            return 1;
+                        case WM_MBUTTONDOWN:
+                        case WM_MBUTTONUP:
+                            if (g_instance->callbacks_.on_mouse_button)
+                                g_instance->callbacks_.on_mouse_button(MouseButton::Middle, wparam == WM_MBUTTONDOWN);
+                            return 1;
+                        case WM_MOUSEWHEEL: {
+                            short wheel = static_cast<short>(HIWORD(info->mouseData));
+                            if (g_instance->callbacks_.on_scroll)
+                                g_instance->callbacks_.on_scroll(0.0, static_cast<double>(wheel) / 120.0);
+                            return 1;
+                        }
+                        case WM_MOUSEHWHEEL: {
+                            short wheel = static_cast<short>(HIWORD(info->mouseData));
+                            if (g_instance->callbacks_.on_scroll)
+                                g_instance->callbacks_.on_scroll(static_cast<double>(wheel) / 120.0, 0.0);
+                            return 1;
+                        }
+                        default:
+                            break;
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(nullptr, code, wparam, lparam);
+    }
+
+    static LRESULT CALLBACK kbd_proc(int code, WPARAM wparam, LPARAM lparam) {
+        if (code == HC_ACTION && g_instance) {
+            auto* info = reinterpret_cast<KBDLLHOOKSTRUCT*>(lparam);
+            bool down = (wparam == WM_KEYDOWN || wparam == WM_SYSKEYDOWN);
+            if (down && info->vkCode == VK_ESCAPE) {
+                bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                if (ctrl && alt && shift) {
+                    if (g_instance->callbacks_.on_panic_hotkey) {
+                        g_instance->callbacks_.on_panic_hotkey();
+                    }
+                    return 1;
+                }
+            }
+
+            if (g_instance->remote_capture_) {
+                KeyCode kc = vk_to_keycode(info->vkCode);
+                if (kc != KeyCode::Unknown && g_instance->callbacks_.on_key_event) {
+                    g_instance->callbacks_.on_key_event(kc, down, 0);
+                }
+                return 1;
+            }
+        }
+        return CallNextHookEx(nullptr, code, wparam, lparam);
+    }
+
+    DynamicDpiApi dpi_api_;
+    HookCallbacks callbacks_;
+    HHOOK mouse_hook_ = nullptr;
+    HHOOK kbd_hook_ = nullptr;
+    bool remote_capture_ = false;
+    int anchor_x_ = 500;
+    int anchor_y_ = 500;
+    std::vector<ScreenNode> monitors_;
+};
+
+} // namespace
+
+std::unique_ptr<IInputHook> create_platform_input_hook() {
+    return std::make_unique<Win32InputHook>();
+}
+
+} // namespace nethrlink::desktop

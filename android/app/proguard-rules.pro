@@ -1,0 +1,3 @@
+-keep class com.nethrlink.app.** { *; }
+-dontwarn com.google.zxing.**
+-dontwarn com.journeyapps.barcodescanner.**

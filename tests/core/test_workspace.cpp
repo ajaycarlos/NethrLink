@@ -1,0 +1,135 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
+
+#include "nethrlink/workspace.hpp"
+
+using namespace nethrlink;
+
+TEST_CASE("WorkspaceEngine handles DPI scaling and orientation", "[workspace]") {
+    ScreenNode phone;
+    phone.id = "pixel8";
+    phone.name = "Pixel 8";
+    phone.is_pc = false;
+    phone.width_px = 1080;
+    phone.height_px = 2400;
+    phone.dpi_scale = 2.0;
+    phone.orientation = Orientation::Deg0;
+
+    REQUIRE(phone.logical_width() == Catch::Approx(540.0));
+    REQUIRE(phone.logical_height() == Catch::Approx(1200.0));
+
+    phone.orientation = Orientation::Deg90;
+    REQUIRE(phone.oriented_width_px() == 2400);
+    REQUIRE(phone.oriented_height_px() == 1080);
+    REQUIRE(phone.logical_width() == Catch::Approx(1200.0));
+    REQUIRE(phone.logical_height() == Catch::Approx(540.0));
+}
+
+TEST_CASE("WorkspaceEngine crosses edges across multi-monitor PC and chained Android devices", "[workspace]") {
+    WorkspaceEngine ws;
+
+    ScreenNode pc_main{
+        .id = "pc-0", .name = "Primary", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .dpi_scale = 1.0
+    };
+    ScreenNode phone_a{
+        .id = "usb-pixel", .name = "Pixel 8", .is_pc = false, .transport = TransportType::UsbAdb,
+        .x = 1920.0, .y = 0.0, .width_px = 1080, .height_px = 2160, .dpi_scale = 2.0
+    };
+    ScreenNode tablet_b{
+        .id = "wifi-tab", .name = "Galaxy Tab", .is_pc = false, .transport = TransportType::Wifi,
+        .x = 2460.0, .y = 0.0, .width_px = 2560, .height_px = 1600, .dpi_scale = 2.0
+    };
+
+    ws.upsert_screen(pc_main);
+    ws.upsert_screen(phone_a);
+    ws.upsert_screen(tablet_b);
+
+    // Cross PC right edge into Pixel 8
+    auto tr1 = ws.evaluate_crossing("pc-0", 1925.0, 540.0);
+    REQUIRE(tr1.has_value());
+    REQUIRE(tr1->target_id == "usb-pixel");
+    REQUIRE(tr1->crossed_edge == Edge::Right);
+    REQUIRE(tr1->target_logical_x == Catch::Approx(5.0));
+    REQUIRE(tr1->target_logical_y == Catch::Approx(540.0));
+
+    // Chain across Pixel 8 right edge (width 540) into Galaxy Tab
+    auto tr2 = ws.evaluate_crossing("usb-pixel", 544.0, 400.0);
+    REQUIRE(tr2.has_value());
+    REQUIRE(tr2->target_id == "wifi-tab");
+    REQUIRE(tr2->target_logical_x == Catch::Approx(4.0));
+    REQUIRE(tr2->target_logical_y == Catch::Approx(400.0));
+
+    // Return back from Pixel 8 left edge into PC
+    auto tr_back = ws.evaluate_crossing("usb-pixel", -3.0, 300.0);
+    REQUIRE(tr_back.has_value());
+    REQUIRE(tr_back->target_id == "pc-0");
+    REQUIRE(tr_back->crossed_edge == Edge::Left);
+    REQUIRE(tr_back->target_logical_x == Catch::Approx(1917.0));
+}
+
+TEST_CASE("WorkspaceEngine respects disabled portal edges and edge snapping", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080,
+        .active_edges = Edge::Left | Edge::Top | Edge::Bottom // Right disabled
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "android-1", .name = "Phone", .is_pc = false,
+        .x = 1935.0, .y = 10.0, .width_px = 1080, .height_px = 2160, .dpi_scale = 2.0
+    });
+
+    REQUIRE(ws.snap_to_nearest_edge("android-1", 40.0));
+    const auto* snapped = ws.find_screen("android-1");
+    REQUIRE(snapped != nullptr);
+    REQUIRE(snapped->x == Catch::Approx(1920.0));
+    REQUIRE(snapped->y == Catch::Approx(0.0));
+
+    // Right edge of PC is disabled -> no crossing allowed
+    auto blocked = ws.evaluate_crossing("pc-0", 1925.0, 200.0);
+    REQUIRE_FALSE(blocked.has_value());
+
+    // Roundtrip layout serialization
+    std::string serialized = ws.serialize_layout();
+    WorkspaceEngine ws2;
+    REQUIRE(ws2.deserialize_layout(serialized));
+    REQUIRE(ws2.screens().size() == 2);
+    REQUIRE(ws2.find_screen("android-1")->x == Catch::Approx(1920.0));
+}
+
+TEST_CASE("WorkspaceEngine live edge toggle sync across multi-screen layout", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC-0", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080,
+        .active_edges = Edge::Left | Edge::Top | Edge::Bottom // Right initially off
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:SM-X115", .name = "samsung SM-X115", .is_pc = false,
+        .transport = TransportType::UsbAdb,
+        .x = 1920.0, .y = 0.0, .width_px = 1340, .height_px = 800, .dpi_scale = 1.33,
+        .active_edges = Edge::All
+    });
+
+    REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1924.0, 400.0).has_value());
+
+    // Toggle Right edge ON live on pc-0
+    auto* pc = ws.find_screen("pc-0");
+    REQUIRE(pc != nullptr);
+    pc->active_edges = pc->active_edges | Edge::Right;
+
+    auto tr = ws.evaluate_crossing("pc-0", 1924.0, 400.0);
+    REQUIRE(tr.has_value());
+    REQUIRE(tr->target_id == "adb:SM-X115");
+    REQUIRE(tr->crossed_edge == Edge::Right);
+
+    // Toggle Left edge OFF live on Android -> crossing from pc-0 Right is blocked
+    auto* tab = ws.find_screen("adb:SM-X115");
+    REQUIRE(tab != nullptr);
+    tab->active_edges = static_cast<Edge>(
+        static_cast<uint8_t>(tab->active_edges) & ~static_cast<uint8_t>(Edge::Left)
+    );
+    REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1924.0, 400.0).has_value());
+    REQUIRE(ws.explain_crossing_block("pc-0", 1924.0, 400.0).find("opp_edge_disabled") != std::string::npos);
+}

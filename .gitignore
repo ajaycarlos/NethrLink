@@ -1,0 +1,82 @@
+# Build directories
+build/
+build-*/
+cmake-build-*/
+out/
+dist/
+_deps/
+
+# C/C++ & MinGW cross-compile artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dll
+*.dylib
+*.exe
+*.exp
+*.pdb
+*.ilk
+*.res
+*.rc.o
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+CTestTestfile.cmake
+Testing/
+Makefile
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+android/.idea/
+android/*.iml
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+
+# Packaging outputs
+*.deb
+*.AppImage
+*.tar.gz
+*.zip
+*.msix
+*.msixbundle
+*.appx
+packaging/linux/deb/pkg/
+packaging/linux/appimage/AppDir/
+packaging/linux/tarball/staging/
+packaging/windows/staging/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# IDE & OS temporary files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+
+# Tooling cache
+.tools/

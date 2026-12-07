@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">NethrLink</string>
+    <string name="accessibility_service_label">NethrLink Input Portal</string>
+    <string name="accessibility_service_description">Allows NethrLink to translate cursor movement, clicks, scrolling, and keyboard typing from your connected PC into touch and navigation gestures on Android.</string>
+</resources>

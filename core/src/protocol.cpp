@@ -1,0 +1,356 @@
+#include "nethrlink/protocol.hpp"
+
+#include <cstring>
+
+namespace nethrlink::proto {
+
+namespace {
+
+void write_u8(std::vector<uint8_t>& buf, uint8_t v) {
+    buf.push_back(v);
+}
+
+void write_u16(std::vector<uint8_t>& buf, uint16_t v) {
+    buf.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+    buf.push_back(static_cast<uint8_t>(v & 0xff));
+}
+
+void write_i16(std::vector<uint8_t>& buf, int16_t v) {
+    write_u16(buf, static_cast<uint16_t>(v));
+}
+
+void write_u32(std::vector<uint8_t>& buf, uint32_t v) {
+    buf.push_back(static_cast<uint8_t>((v >> 24) & 0xff));
+    buf.push_back(static_cast<uint8_t>((v >> 16) & 0xff));
+    buf.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+    buf.push_back(static_cast<uint8_t>(v & 0xff));
+}
+
+void write_u64(std::vector<uint8_t>& buf, uint64_t v) {
+    for (int i = 7; i >= 0; --i) {
+        buf.push_back(static_cast<uint8_t>((v >> (i * 8)) & 0xff));
+    }
+}
+
+void write_str16(std::vector<uint8_t>& buf, const std::string& s) {
+    uint16_t len = static_cast<uint16_t>(std::min<size_t>(s.size(), 4096));
+    write_u16(buf, len);
+    buf.insert(buf.end(), s.begin(), s.begin() + len);
+}
+
+struct Reader {
+    std::span<const uint8_t> data;
+    size_t pos = 0;
+
+    bool has(size_t n) const noexcept { return pos + n <= data.size(); }
+
+    bool read_u8(uint8_t& out) noexcept {
+        if (!has(1)) return false;
+        out = data[pos++];
+        return true;
+    }
+
+    bool read_u16(uint16_t& out) noexcept {
+        if (!has(2)) return false;
+        out = static_cast<uint16_t>((data[pos] << 8) | data[pos + 1]);
+        pos += 2;
+        return true;
+    }
+
+    bool read_i16(int16_t& out) noexcept {
+        uint16_t u = 0;
+        if (!read_u16(u)) return false;
+        out = static_cast<int16_t>(u);
+        return true;
+    }
+
+    bool read_u32(uint32_t& out) noexcept {
+        if (!has(4)) return false;
+        out = (static_cast<uint32_t>(data[pos]) << 24) |
+              (static_cast<uint32_t>(data[pos + 1]) << 16) |
+              (static_cast<uint32_t>(data[pos + 2]) << 8) |
+              static_cast<uint32_t>(data[pos + 3]);
+        pos += 4;
+        return true;
+    }
+
+    bool read_u64(uint64_t& out) noexcept {
+        if (!has(8)) return false;
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) {
+            v = (v << 8) | data[pos + i];
+        }
+        pos += 8;
+        out = v;
+        return true;
+    }
+
+    bool read_str16(std::string& out) {
+        uint16_t len = 0;
+        if (!read_u16(len) || !has(len)) return false;
+        out.assign(reinterpret_cast<const char*>(data.data() + pos), len);
+        pos += len;
+        return true;
+    }
+};
+
+} // namespace
+
+std::vector<uint8_t> encode_packet(
+    MsgType type,
+    uint32_t seq,
+    uint64_t timestamp_us,
+    std::span<const uint8_t> payload,
+    uint8_t flags
+) {
+    std::vector<uint8_t> out;
+    out.reserve(kHeaderSize + payload.size());
+    write_u16(out, kMagic);
+    write_u8(out, kProtocolVersion);
+    write_u8(out, flags);
+    write_u8(out, static_cast<uint8_t>(type));
+    write_u8(out, 0);
+    write_u16(out, static_cast<uint16_t>(payload.size()));
+    write_u32(out, seq);
+    write_u64(out, timestamp_us);
+    out.insert(out.end(), payload.begin(), payload.end());
+    return out;
+}
+
+std::optional<size_t> try_decode_packet(std::span<const uint8_t> data, Packet& out_packet) {
+    if (data.size() < kHeaderSize) {
+        return 0;
+    }
+
+    Reader r{data};
+    uint16_t magic = 0;
+    uint8_t ver = 0;
+    uint8_t flags = 0;
+    uint8_t type_raw = 0;
+    uint8_t reserved = 0;
+    uint16_t payload_len = 0;
+    uint32_t seq = 0;
+    uint64_t ts = 0;
+
+    r.read_u16(magic);
+    r.read_u8(ver);
+    r.read_u8(flags);
+    r.read_u8(type_raw);
+    r.read_u8(reserved);
+    r.read_u16(payload_len);
+    r.read_u32(seq);
+    r.read_u64(ts);
+
+    if (magic != kMagic || ver != kProtocolVersion || payload_len > kMaxPayloadSize) {
+        return std::nullopt;
+    }
+    if (data.size() < kHeaderSize + payload_len) {
+        return 0;
+    }
+
+    out_packet.header = Header{
+        .magic = magic,
+        .version = ver,
+        .flags = flags,
+        .msg_type = static_cast<MsgType>(type_raw),
+        .reserved = reserved,
+        .payload_len = payload_len,
+        .seq = seq,
+        .timestamp_us = ts,
+    };
+    out_packet.payload.assign(
+        data.begin() + kHeaderSize,
+        data.begin() + kHeaderSize + payload_len
+    );
+    return kHeaderSize + payload_len;
+}
+
+std::vector<uint8_t> serialize(const HelloPayload& p) {
+    std::vector<uint8_t> out;
+    write_u16(out, p.udp_port);
+    write_u32(out, p.capabilities);
+    write_str16(out, p.device_id);
+    write_str16(out, p.device_name);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, HelloPayload& out) {
+    Reader r{data};
+    return r.read_u16(out.udp_port) &&
+           r.read_u32(out.capabilities) &&
+           r.read_str16(out.device_id) &&
+           r.read_str16(out.device_name);
+}
+
+std::vector<uint8_t> serialize(const DisplayMetricsPayload& p) {
+    std::vector<uint8_t> out;
+    write_u16(out, p.width_px);
+    write_u16(out, p.height_px);
+    write_u16(out, p.density_dpi);
+    write_u16(out, p.orientation);
+    write_u8(out, p.battery_pct);
+    write_u8(out, p.active);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, DisplayMetricsPayload& out) {
+    Reader r{data};
+    return r.read_u16(out.width_px) &&
+           r.read_u16(out.height_px) &&
+           r.read_u16(out.density_dpi) &&
+           r.read_u16(out.orientation) &&
+           r.read_u8(out.battery_pct) &&
+           r.read_u8(out.active);
+}
+
+std::vector<uint8_t> serialize(const PairChallengePayload& p) {
+    std::vector<uint8_t> out;
+    uint16_t len = static_cast<uint16_t>(p.nonce.size());
+    write_u16(out, len);
+    out.insert(out.end(), p.nonce.begin(), p.nonce.end());
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, PairChallengePayload& out) {
+    Reader r{data};
+    uint16_t len = 0;
+    if (!r.read_u16(len) || !r.has(len)) return false;
+    out.nonce.assign(data.begin() + r.pos, data.begin() + r.pos + len);
+    return true;
+}
+
+std::vector<uint8_t> serialize(const PairResponsePayload& p) {
+    std::vector<uint8_t> out;
+    write_str16(out, p.device_id);
+    uint16_t len = static_cast<uint16_t>(p.hmac_proof.size());
+    write_u16(out, len);
+    out.insert(out.end(), p.hmac_proof.begin(), p.hmac_proof.end());
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, PairResponsePayload& out) {
+    Reader r{data};
+    uint16_t len = 0;
+    if (!r.read_str16(out.device_id) || !r.read_u16(len) || !r.has(len)) return false;
+    out.hmac_proof.assign(data.begin() + r.pos, data.begin() + r.pos + len);
+    return true;
+}
+
+std::vector<uint8_t> serialize(const PointerMovePayload& p) {
+    std::vector<uint8_t> out;
+    write_u16(out, p.norm_x);
+    write_u16(out, p.norm_y);
+    write_i16(out, p.dx_px);
+    write_i16(out, p.dy_px);
+    write_u8(out, p.visible);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, PointerMovePayload& out) {
+    Reader r{data};
+    return r.read_u16(out.norm_x) &&
+           r.read_u16(out.norm_y) &&
+           r.read_i16(out.dx_px) &&
+           r.read_i16(out.dy_px) &&
+           r.read_u8(out.visible);
+}
+
+std::vector<uint8_t> serialize(const PointerButtonPayload& p) {
+    std::vector<uint8_t> out;
+    write_u8(out, static_cast<uint8_t>(p.button));
+    write_u8(out, p.pressed);
+    write_u16(out, p.norm_x);
+    write_u16(out, p.norm_y);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, PointerButtonPayload& out) {
+    Reader r{data};
+    uint8_t b = 0;
+    if (!r.read_u8(b) || !r.read_u8(out.pressed) || !r.read_u16(out.norm_x) || !r.read_u16(out.norm_y)) {
+        return false;
+    }
+    out.button = static_cast<MouseButton>(b);
+    return true;
+}
+
+std::vector<uint8_t> serialize(const PointerScrollPayload& p) {
+    std::vector<uint8_t> out;
+    write_i16(out, p.delta_x);
+    write_i16(out, p.delta_y);
+    write_u16(out, p.norm_x);
+    write_u16(out, p.norm_y);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, PointerScrollPayload& out) {
+    Reader r{data};
+    return r.read_i16(out.delta_x) &&
+           r.read_i16(out.delta_y) &&
+           r.read_u16(out.norm_x) &&
+           r.read_u16(out.norm_y);
+}
+
+std::vector<uint8_t> serialize(const KeyEventPayload& p) {
+    std::vector<uint8_t> out;
+    write_u16(out, p.key_code);
+    write_u8(out, p.pressed);
+    write_u8(out, p.modifiers);
+    write_u32(out, p.unicode_cp);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, KeyEventPayload& out) {
+    Reader r{data};
+    return r.read_u16(out.key_code) &&
+           r.read_u8(out.pressed) &&
+           r.read_u8(out.modifiers) &&
+           r.read_u32(out.unicode_cp);
+}
+
+std::vector<uint8_t> serialize(const TextPayload& p) {
+    std::vector<uint8_t> out;
+    write_str16(out, p.text);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, TextPayload& out) {
+    Reader r{data};
+    return r.read_str16(out.text);
+}
+
+std::vector<uint8_t> serialize(const HeartbeatPayload& p) {
+    std::vector<uint8_t> out;
+    write_u64(out, p.send_timestamp_us);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, HeartbeatPayload& out) {
+    Reader r{data};
+    return r.read_u64(out.send_timestamp_us);
+}
+
+void FrameDecoder::push_bytes(std::span<const uint8_t> bytes) {
+    buffer_.insert(buffer_.end(), bytes.begin(), bytes.end());
+}
+
+bool FrameDecoder::next_packet(Packet& out_packet, bool& protocol_error) {
+    protocol_error = false;
+    auto res = try_decode_packet(buffer_, out_packet);
+    if (!res.has_value()) {
+        protocol_error = true;
+        buffer_.clear();
+        return false;
+    }
+    if (*res == 0) {
+        return false;
+    }
+    buffer_.erase(buffer_.begin(), buffer_.begin() + static_cast<ptrdiff_t>(*res));
+    return true;
+}
+
+void FrameDecoder::clear() {
+    buffer_.clear();
+}
+
+} // namespace nethrlink::proto

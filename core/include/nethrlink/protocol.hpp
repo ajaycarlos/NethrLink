@@ -1,0 +1,186 @@
+#pragma once
+
+#include "nethrlink/types.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace nethrlink::proto {
+
+constexpr uint16_t kMagic = 0x4E4C; // "NL"
+constexpr uint8_t kProtocolVersion = 1;
+constexpr size_t kHeaderSize = 20;
+constexpr uint16_t kMaxPayloadSize = 16384;
+
+enum class Flags : uint8_t {
+    None      = 0,
+    Encrypted = 1 << 0,
+    AckReq    = 1 << 1,
+    UdpFrame  = 1 << 2,
+};
+
+constexpr Flags operator|(Flags a, Flags b) noexcept {
+    return static_cast<Flags>(static_cast<uint8_t>(a) | static_cast<uint8_t>(b));
+}
+
+constexpr bool has_flag(uint8_t mask, Flags f) noexcept {
+    return (mask & static_cast<uint8_t>(f)) != 0;
+}
+
+enum class MsgType : uint8_t {
+    Hello          = 0x01,
+    HelloAck       = 0x02,
+    PairChallenge  = 0x03,
+    PairResponse   = 0x04,
+    PairOk         = 0x05,
+    PairFail       = 0x06,
+    DisplayMetrics = 0x07,
+    PointerMove    = 0x10,
+    PointerButton  = 0x11,
+    PointerScroll  = 0x12,
+    KeyEvent       = 0x13,
+    TextUtf8       = 0x14,
+    ClipboardSync  = 0x15,
+    ReleaseAll     = 0x16,
+    Heartbeat      = 0x20,
+    HeartbeatAck   = 0x21,
+    Disconnect     = 0x30,
+};
+
+struct Header {
+    uint16_t magic = kMagic;
+    uint8_t version = kProtocolVersion;
+    uint8_t flags = 0;
+    MsgType msg_type = MsgType::Heartbeat;
+    uint8_t reserved = 0;
+    uint16_t payload_len = 0;
+    uint32_t seq = 0;
+    uint64_t timestamp_us = 0;
+};
+
+struct Packet {
+    Header header;
+    std::vector<uint8_t> payload;
+};
+
+struct HelloPayload {
+    uint16_t udp_port = 0;
+    uint32_t capabilities = 0; // bit 0: pointer, bit 1: keyboard, bit 2: clipboard, bit 3: adb_input
+    std::string device_id;
+    std::string device_name;
+};
+
+struct DisplayMetricsPayload {
+    uint16_t width_px = 1080;
+    uint16_t height_px = 2400;
+    uint16_t density_dpi = 420;
+    uint16_t orientation = 0; // 0, 90, 180, 270
+    uint8_t battery_pct = 100;
+    uint8_t active = 1;
+};
+
+struct PairChallengePayload {
+    std::vector<uint8_t> nonce; // 16 or 32 bytes
+};
+
+struct PairResponsePayload {
+    std::string device_id;
+    std::vector<uint8_t> hmac_proof; // 32 bytes
+};
+
+struct PointerMovePayload {
+    // Normalized [0..65535] coordinates across oriented Android display
+    uint16_t norm_x = 0;
+    uint16_t norm_y = 0;
+    int16_t dx_px = 0;
+    int16_t dy_px = 0;
+    uint8_t visible = 1;
+};
+
+struct PointerButtonPayload {
+    MouseButton button = MouseButton::Left;
+    uint8_t pressed = 1; // 1 = down, 0 = up
+    uint16_t norm_x = 0;
+    uint16_t norm_y = 0;
+};
+
+struct PointerScrollPayload {
+    int16_t delta_x = 0; // Normalized scroll units (120 = 1 notch)
+    int16_t delta_y = 0;
+    uint16_t norm_x = 0;
+    uint16_t norm_y = 0;
+};
+
+struct KeyEventPayload {
+    uint16_t key_code = 0; // KeyCode
+    uint8_t pressed = 1;   // 1 = down, 0 = up
+    uint8_t modifiers = 0; // Modifiers bitmask
+    uint32_t unicode_cp = 0;
+};
+
+struct TextPayload {
+    std::string text;
+};
+
+struct HeartbeatPayload {
+    uint64_t send_timestamp_us = 0;
+};
+
+// Encode header + payload into big-endian wire bytes.
+std::vector<uint8_t> encode_packet(
+    MsgType type,
+    uint32_t seq,
+    uint64_t timestamp_us,
+    std::span<const uint8_t> payload = {},
+    uint8_t flags = 0
+);
+
+// Decode a single complete packet from buffer. Returns bytes consumed on success, 0 if incomplete, or std::nullopt on malformed header.
+std::optional<size_t> try_decode_packet(std::span<const uint8_t> data, Packet& out_packet);
+
+// Payload serializers / deserializers
+std::vector<uint8_t> serialize(const HelloPayload& p);
+bool deserialize(std::span<const uint8_t> data, HelloPayload& out);
+
+std::vector<uint8_t> serialize(const DisplayMetricsPayload& p);
+bool deserialize(std::span<const uint8_t> data, DisplayMetricsPayload& out);
+
+std::vector<uint8_t> serialize(const PairChallengePayload& p);
+bool deserialize(std::span<const uint8_t> data, PairChallengePayload& out);
+
+std::vector<uint8_t> serialize(const PairResponsePayload& p);
+bool deserialize(std::span<const uint8_t> data, PairResponsePayload& out);
+
+std::vector<uint8_t> serialize(const PointerMovePayload& p);
+bool deserialize(std::span<const uint8_t> data, PointerMovePayload& out);
+
+std::vector<uint8_t> serialize(const PointerButtonPayload& p);
+bool deserialize(std::span<const uint8_t> data, PointerButtonPayload& out);
+
+std::vector<uint8_t> serialize(const PointerScrollPayload& p);
+bool deserialize(std::span<const uint8_t> data, PointerScrollPayload& out);
+
+std::vector<uint8_t> serialize(const KeyEventPayload& p);
+bool deserialize(std::span<const uint8_t> data, KeyEventPayload& out);
+
+std::vector<uint8_t> serialize(const TextPayload& p);
+bool deserialize(std::span<const uint8_t> data, TextPayload& out);
+
+std::vector<uint8_t> serialize(const HeartbeatPayload& p);
+bool deserialize(std::span<const uint8_t> data, HeartbeatPayload& out);
+
+// Streaming TCP frame accumulator
+class FrameDecoder {
+public:
+    void push_bytes(std::span<const uint8_t> bytes);
+    bool next_packet(Packet& out_packet, bool& protocol_error);
+    void clear();
+
+private:
+    std::vector<uint8_t> buffer_;
+};
+
+} // namespace nethrlink::proto

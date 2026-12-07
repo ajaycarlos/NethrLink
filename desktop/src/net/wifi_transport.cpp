@@ -1,0 +1,811 @@
+#include "net/wifi_transport.hpp"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using socklen_t_nl = int;
+#define CLOSE_SOCKET(s) closesocket(static_cast<SOCKET>(s))
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using socklen_t_nl = socklen_t;
+#define CLOSE_SOCKET(s) ::close(static_cast<int>(s))
+#endif
+
+namespace nethrlink::desktop {
+
+namespace {
+
+uint64_t now_us() {
+    using namespace std::chrono;
+    return static_cast<uint64_t>(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
+void init_sockets_once() {
+#ifdef _WIN32
+    static bool done = []() {
+        WSADATA wsa{};
+        WSAStartup(MAKEWORD(2, 2), &wsa);
+        return true;
+    }();
+    (void)done;
+#endif
+}
+
+bool send_all_tcp(intptr_t sock, std::span<const uint8_t> data) {
+    size_t sent = 0;
+    while (sent < data.size()) {
+#ifdef _WIN32
+        int n = ::send(static_cast<SOCKET>(sock), reinterpret_cast<const char*>(data.data() + sent),
+                       static_cast<int>(data.size() - sent), 0);
+#else
+        ssize_t n = ::send(static_cast<int>(sock), data.data() + sent, data.size() - sent, MSG_NOSIGNAL);
+#endif
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+std::string get_hostname_str() {
+    char buf[128]{};
+    if (gethostname(buf, sizeof(buf) - 1) == 0 && buf[0] != '\0') {
+        return std::string(buf);
+    }
+    return "NethrLink-PC";
+}
+
+} // namespace
+
+NetTransportServer::~NetTransportServer() {
+    stop();
+}
+
+std::string NetTransportServer::detect_local_lan_ip() {
+    init_sockets_once();
+    intptr_t s = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (s < 0) return "127.0.0.1";
+
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(53);
+    inet_pton(AF_INET, "8.8.8.8", &dst.sin_addr);
+
+    std::string ip = "127.0.0.1";
+    if (::connect(static_cast<int>(s), reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == 0) {
+        sockaddr_in local{};
+        socklen_t_nl len = sizeof(local);
+        if (getsockname(static_cast<int>(s), reinterpret_cast<sockaddr*>(&local), &len) == 0) {
+            char str[INET_ADDRSTRLEN]{};
+            if (inet_ntop(AF_INET, &local.sin_addr, str, sizeof(str))) {
+                ip = str;
+            }
+        }
+    }
+    CLOSE_SOCKET(s);
+    return ip;
+}
+
+bool NetTransportServer::start(const PairingState& pairing, const NetCallbacks& callbacks) {
+    if (running_.exchange(true)) return true;
+    init_sockets_once();
+    pairing_ = pairing;
+    callbacks_ = callbacks;
+
+    // TCP control listener (fall back to ephemeral port if 55123 is occupied, and never block USB ADB!)
+    tcp_listen_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_STREAM, 0));
+    if (tcp_listen_sock_ >= 0) {
+        int opt = 1;
+        setsockopt(static_cast<int>(tcp_listen_sock_), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
+
+        sockaddr_in tcp_addr{};
+        tcp_addr.sin_family = AF_INET;
+        tcp_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        tcp_addr.sin_port = htons(pairing_.tcp_port);
+        if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&tcp_addr), sizeof(tcp_addr)) != 0) {
+            std::fprintf(stderr, "[NethrLink][Net] TCP port %u busy (%s); trying ephemeral Wi-Fi port\n",
+                         pairing_.tcp_port, std::strerror(errno));
+            tcp_addr.sin_port = htons(0);
+            if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&tcp_addr), sizeof(tcp_addr)) != 0) {
+                CLOSE_SOCKET(tcp_listen_sock_);
+                tcp_listen_sock_ = -1;
+            }
+        }
+        if (tcp_listen_sock_ >= 0) {
+            sockaddr_in bound{};
+            socklen_t_nl blen = sizeof(bound);
+            if (::getsockname(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&bound), &blen) == 0) {
+                bound_tcp_port_ = ntohs(bound.sin_port);
+            }
+            if (::listen(static_cast<int>(tcp_listen_sock_), 16) != 0) {
+                CLOSE_SOCKET(tcp_listen_sock_);
+                tcp_listen_sock_ = -1;
+            }
+        }
+    }
+
+    // UDP low-latency input socket
+    udp_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (udp_sock_ >= 0) {
+        sockaddr_in udp_addr{};
+        udp_addr.sin_family = AF_INET;
+        udp_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        udp_addr.sin_port = htons(pairing_.udp_port);
+        if (::bind(static_cast<int>(udp_sock_), reinterpret_cast<sockaddr*>(&udp_addr), sizeof(udp_addr)) != 0) {
+            udp_addr.sin_port = htons(0);
+            if (::bind(static_cast<int>(udp_sock_), reinterpret_cast<sockaddr*>(&udp_addr), sizeof(udp_addr)) != 0) {
+                CLOSE_SOCKET(udp_sock_);
+                udp_sock_ = -1;
+            }
+        }
+        if (udp_sock_ >= 0) {
+            sockaddr_in ubound{};
+            socklen_t_nl ulen = sizeof(ubound);
+            if (::getsockname(static_cast<int>(udp_sock_), reinterpret_cast<sockaddr*>(&ubound), &ulen) == 0) {
+                bound_udp_port_ = ntohs(ubound.sin_port);
+            }
+        }
+    }
+
+    // UDP LAN discovery broadcast socket
+    disc_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, 0));
+    if (disc_sock_ >= 0) {
+        int bcast = 1;
+        setsockopt(static_cast<int>(disc_sock_), SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&bcast), sizeof(bcast));
+    }
+
+    if (tcp_listen_sock_ >= 0) accept_thread_ = std::thread(&NetTransportServer::accept_loop, this);
+    if (udp_sock_ >= 0) udp_thread_ = std::thread(&NetTransportServer::udp_loop, this);
+    if (disc_sock_ >= 0) disc_thread_ = std::thread(&NetTransportServer::discovery_loop, this);
+    hb_thread_ = std::thread(&NetTransportServer::heartbeat_loop, this);
+    return true;
+}
+
+void NetTransportServer::stop() {
+    if (!running_.exchange(false)) return;
+    disconnect_all();
+
+    if (tcp_listen_sock_ >= 0) { CLOSE_SOCKET(tcp_listen_sock_); tcp_listen_sock_ = -1; }
+    if (udp_sock_ >= 0) { CLOSE_SOCKET(udp_sock_); udp_sock_ = -1; }
+    if (disc_sock_ >= 0) { CLOSE_SOCKET(disc_sock_); disc_sock_ = -1; }
+
+    if (accept_thread_.joinable()) accept_thread_.join();
+    if (udp_thread_.joinable()) udp_thread_.join();
+    if (disc_thread_.joinable()) disc_thread_.join();
+    if (hb_thread_.joinable()) hb_thread_.join();
+}
+
+void NetTransportServer::update_pairing(const PairingState& pairing) {
+    std::lock_guard<std::mutex> lk(pairing_mtx_);
+    pairing_ = pairing;
+}
+
+bool NetTransportServer::connect_adb_forwarded(const std::string& serial, const std::string& name, uint16_t local_port) {
+    init_sockets_once();
+    intptr_t sock = static_cast<intptr_t>(::socket(AF_INET, SOCK_STREAM, 0));
+    if (sock < 0) return false;
+
+    int nodelay = 1;
+    setsockopt(static_cast<int>(sock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(local_port);
+    inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+
+#ifndef _WIN32
+    int flags = ::fcntl(static_cast<int>(sock), F_GETFL, 0);
+    if (flags >= 0) ::fcntl(static_cast<int>(sock), F_SETFL, flags | O_NONBLOCK);
+    int rc = ::connect(static_cast<int>(sock), reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    if (rc != 0) {
+        if (errno != EINPROGRESS) {
+            CLOSE_SOCKET(sock);
+            return false;
+        }
+        struct pollfd pfd{static_cast<int>(sock), POLLOUT, 0};
+        int pr = ::poll(&pfd, 1, 3000);
+        int so_err = 0;
+        socklen_t slen = sizeof(so_err);
+        if (pr <= 0 || ::getsockopt(static_cast<int>(sock), SOL_SOCKET, SO_ERROR, &so_err, &slen) != 0 || so_err != 0) {
+            CLOSE_SOCKET(sock);
+            return false;
+        }
+    }
+    if (flags >= 0) ::fcntl(static_cast<int>(sock), F_SETFL, flags);
+#else
+    if (::connect(static_cast<int>(sock), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        CLOSE_SOCKET(sock);
+        return false;
+    }
+#endif
+
+    auto session = std::make_shared<PeerSession>();
+    session->device_id = "adb:" + serial;
+    session->device_name = name;
+    session->transport = TransportType::UsbAdb;
+    session->tcp_sock = sock;
+    session->authenticated = true; // ADB RSA trust already verified by USB debugging
+
+    std::shared_ptr<PeerSession> old_session;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(session->device_id);
+        if (it != sessions_.end()) {
+            old_session = it->second;
+            sessions_.erase(it);
+        }
+    }
+    if (old_session && old_session->tcp_sock >= 0) {
+        CLOSE_SOCKET(old_session->tcp_sock);
+        old_session->tcp_sock = -1;
+    }
+
+    std::thread(&NetTransportServer::handle_tcp_client, this, session).detach();
+    return true;
+}
+
+void NetTransportServer::disconnect_device(const std::string& device_id) {
+    std::shared_ptr<PeerSession> sess;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(device_id);
+        if (it == sessions_.end()) return;
+        sess = it->second;
+    }
+    send_tcp_packet(sess, proto::MsgType::Disconnect, {});
+    close_session(device_id);
+}
+
+void NetTransportServer::disconnect_all() {
+    std::vector<std::shared_ptr<PeerSession>> all;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        for (auto& [_, s] : sessions_) all.push_back(s);
+    }
+    for (auto& s : all) {
+        send_tcp_packet(s, proto::MsgType::Disconnect, {});
+        if (s->tcp_sock >= 0) {
+            CLOSE_SOCKET(s->tcp_sock);
+            s->tcp_sock = -1;
+        }
+    }
+    std::lock_guard<std::mutex> lk(sessions_mtx_);
+    sessions_.clear();
+}
+
+void NetTransportServer::send_input_action(const InputAction& action) {
+    if (action.target_device_id.empty()) return;
+
+    std::shared_ptr<PeerSession> sess;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(action.target_device_id);
+        if (it == sessions_.end() || !it->second->authenticated) return;
+        sess = it->second;
+    }
+
+    switch (action.type) {
+        case InputAction::Type::PointerMove: {
+            proto::PointerMovePayload p{
+                .norm_x = action.norm_x,
+                .norm_y = action.norm_y,
+                .dx_px = action.dx,
+                .dy_px = action.dy,
+                .visible = 1,
+            };
+            auto bytes = proto::serialize(p);
+            if (!send_udp_packet(sess, proto::MsgType::PointerMove, bytes)) {
+                send_tcp_packet(sess, proto::MsgType::PointerMove, bytes);
+            }
+            break;
+        }
+        case InputAction::Type::PointerButton: {
+            proto::PointerButtonPayload p{
+                .button = action.button,
+                .pressed = static_cast<uint8_t>(action.pressed ? 1 : 0),
+                .norm_x = action.norm_x,
+                .norm_y = action.norm_y,
+            };
+            send_tcp_packet(sess, proto::MsgType::PointerButton, proto::serialize(p));
+            break;
+        }
+        case InputAction::Type::PointerScroll: {
+            proto::PointerScrollPayload p{
+                .delta_x = action.dx,
+                .delta_y = action.dy,
+                .norm_x = action.norm_x,
+                .norm_y = action.norm_y,
+            };
+            auto bytes = proto::serialize(p);
+            if (!send_udp_packet(sess, proto::MsgType::PointerScroll, bytes)) {
+                send_tcp_packet(sess, proto::MsgType::PointerScroll, bytes);
+            }
+            break;
+        }
+        case InputAction::Type::KeyEvent: {
+            proto::KeyEventPayload p{
+                .key_code = static_cast<uint16_t>(action.key),
+                .pressed = static_cast<uint8_t>(action.pressed ? 1 : 0),
+                .modifiers = static_cast<uint8_t>(action.modifiers),
+                .unicode_cp = action.unicode_cp,
+            };
+            send_tcp_packet(sess, proto::MsgType::KeyEvent, proto::serialize(p));
+            break;
+        }
+        case InputAction::Type::ReleaseAll: {
+            send_tcp_packet(sess, proto::MsgType::ReleaseAll, {});
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void NetTransportServer::send_clipboard(const std::string& device_id, const std::string& text) {
+    std::shared_ptr<PeerSession> sess;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(device_id);
+        if (it == sessions_.end() || !it->second->authenticated) return;
+        sess = it->second;
+    }
+    proto::TextPayload tp{.text = text};
+    send_tcp_packet(sess, proto::MsgType::ClipboardSync, proto::serialize(tp));
+}
+
+bool NetTransportServer::send_tcp_packet(
+    const std::shared_ptr<PeerSession>& session,
+    proto::MsgType type,
+    std::span<const uint8_t> payload
+) {
+    std::lock_guard<std::mutex> lk(session->send_mtx);
+    if (session->tcp_sock < 0) return false;
+    uint32_t seq = session->tx_seq++;
+    uint64_t ts = now_us();
+
+    std::vector<uint8_t> final_payload(payload.begin(), payload.end());
+    uint8_t flags = 0;
+    if (session->encryption_active) {
+        crypto::Nonce96 nonce{};
+        nonce[0] = static_cast<uint8_t>((seq >> 24) & 0xff);
+        nonce[1] = static_cast<uint8_t>((seq >> 16) & 0xff);
+        nonce[2] = static_cast<uint8_t>((seq >> 8) & 0xff);
+        nonce[3] = static_cast<uint8_t>(seq & 0xff);
+        std::array<uint8_t, 2> aad{static_cast<uint8_t>(type), proto::kProtocolVersion};
+        final_payload = crypto::aead_encrypt(session->session_key, nonce, aad, payload);
+        flags |= static_cast<uint8_t>(proto::Flags::Encrypted);
+    }
+
+    auto wire = proto::encode_packet(type, seq, ts, final_payload, flags);
+    return send_all_tcp(session->tcp_sock, wire);
+}
+
+bool NetTransportServer::send_udp_packet(
+    const std::shared_ptr<PeerSession>& session,
+    proto::MsgType type,
+    std::span<const uint8_t> payload
+) {
+    if (udp_sock_ < 0 || session->udp_port == 0 || session->udp_ip_net == 0) return false;
+    uint32_t seq = session->tx_seq++;
+    uint64_t ts = now_us();
+    uint8_t flags = static_cast<uint8_t>(proto::Flags::UdpFrame);
+
+    std::vector<uint8_t> final_payload(payload.begin(), payload.end());
+    if (session->encryption_active) {
+        crypto::Nonce96 nonce{};
+        nonce[0] = 0x55;
+        nonce[1] = static_cast<uint8_t>((seq >> 16) & 0xff);
+        nonce[2] = static_cast<uint8_t>((seq >> 8) & 0xff);
+        nonce[3] = static_cast<uint8_t>(seq & 0xff);
+        std::array<uint8_t, 2> aad{static_cast<uint8_t>(type), proto::kProtocolVersion};
+        final_payload = crypto::aead_encrypt(session->session_key, nonce, aad, payload);
+        flags |= static_cast<uint8_t>(proto::Flags::Encrypted);
+    }
+
+    auto wire = proto::encode_packet(type, seq, ts, final_payload, flags);
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_addr.s_addr = session->udp_ip_net;
+    dst.sin_port = htons(session->udp_port);
+
+    int sent = ::sendto(
+        static_cast<int>(udp_sock_),
+        reinterpret_cast<const char*>(wire.data()),
+        static_cast<int>(wire.size()),
+        0,
+        reinterpret_cast<sockaddr*>(&dst),
+        sizeof(dst)
+    );
+    return sent == static_cast<int>(wire.size());
+}
+
+void NetTransportServer::accept_loop() {
+    while (running_.load()) {
+        sockaddr_in client_addr{};
+        socklen_t_nl len = sizeof(client_addr);
+        intptr_t csock = static_cast<intptr_t>(
+            ::accept(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&client_addr), &len)
+        );
+        if (csock < 0) {
+            if (!running_.load()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            continue;
+        }
+
+        int nodelay = 1;
+        setsockopt(static_cast<int>(csock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+
+        auto session = std::make_shared<PeerSession>();
+        session->transport = TransportType::Wifi;
+        session->tcp_sock = csock;
+        session->udp_ip_net = client_addr.sin_addr.s_addr;
+        std::thread(&NetTransportServer::handle_tcp_client, this, session).detach();
+    }
+}
+
+void NetTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session) {
+    // Send server Hello + PairChallenge if Wi-Fi
+    proto::HelloPayload srv_hello{
+        .udp_port = bound_udp_port_,
+        .capabilities = 0x0F,
+        .device_id = "nethrlink-desktop",
+        .device_name = get_hostname_str(),
+    };
+    if (!send_tcp_packet(session, proto::MsgType::Hello, proto::serialize(srv_hello))) {
+        std::string dev_id = session->device_id;
+        close_session_if_match(session);
+        if (!dev_id.empty() && callbacks_.on_connect_failed) {
+            callbacks_.on_connect_failed(dev_id, "Failed to send Hello (link closed)");
+        }
+        return;
+    }
+
+    if (!session->authenticated) {
+        crypto::random_bytes(session->challenge_nonce);
+        proto::PairChallengePayload ch{
+            .nonce = std::vector<uint8_t>(session->challenge_nonce.begin(), session->challenge_nonce.end())
+        };
+        send_tcp_packet(session, proto::MsgType::PairChallenge, proto::serialize(ch));
+    }
+
+    std::string fail_reason = "Connection closed before handshake";
+    std::vector<uint8_t> rx_buf(4096);
+    while (running_.load() && session->tcp_sock >= 0) {
+#ifndef _WIN32
+        if (!session->handshake_completed) {
+            struct pollfd pfd{static_cast<int>(session->tcp_sock), POLLIN, 0};
+            int pr = ::poll(&pfd, 1, 4000);
+            if (pr == 0) {
+                fail_reason = "Handshake timed out — open NethrLink on Android";
+                break;
+            }
+            if (pr < 0) {
+                if (errno == EINTR) continue;
+                fail_reason = std::string("Socket poll error: ") + std::strerror(errno);
+                break;
+            }
+        }
+#endif
+        int n = ::recv(
+            static_cast<int>(session->tcp_sock),
+            reinterpret_cast<char*>(rx_buf.data()),
+            static_cast<int>(rx_buf.size()),
+            0
+        );
+        if (n == 0) {
+            fail_reason = "Android closed connection — ensure NethrLink app is open";
+            break;
+        }
+        if (n < 0) {
+            fail_reason = std::string("TCP recv error: ") + std::strerror(errno);
+            break;
+        }
+
+        session->decoder.push_bytes(std::span<const uint8_t>(rx_buf.data(), static_cast<size_t>(n)));
+        proto::Packet pkt;
+        bool err = false;
+        while (session->decoder.next_packet(pkt, err)) {
+            process_packet(session, pkt);
+        }
+        if (err) {
+            fail_reason = "Protocol framing error during handshake";
+            break;
+        }
+    }
+
+    const bool did_handshake = session->handshake_completed;
+    const std::string dev_id = session->device_id;
+    close_session_if_match(session);
+    if (!did_handshake && !dev_id.empty() && callbacks_.on_connect_failed) {
+        callbacks_.on_connect_failed(dev_id, fail_reason);
+    }
+}
+
+void NetTransportServer::process_packet(const std::shared_ptr<PeerSession>& session, const proto::Packet& pkt) {
+    std::vector<uint8_t> plain_payload = pkt.payload;
+    if (proto::has_flag(pkt.header.flags, proto::Flags::Encrypted) && session->encryption_active) {
+        crypto::Nonce96 nonce{};
+        nonce[0] = static_cast<uint8_t>((pkt.header.seq >> 24) & 0xff);
+        nonce[1] = static_cast<uint8_t>((pkt.header.seq >> 16) & 0xff);
+        nonce[2] = static_cast<uint8_t>((pkt.header.seq >> 8) & 0xff);
+        nonce[3] = static_cast<uint8_t>(pkt.header.seq & 0xff);
+        std::array<uint8_t, 2> aad{static_cast<uint8_t>(pkt.header.msg_type), pkt.header.version};
+        if (!crypto::aead_decrypt(session->session_key, nonce, aad, pkt.payload, plain_payload)) {
+            return;
+        }
+    }
+
+    switch (pkt.header.msg_type) {
+        case proto::MsgType::Hello:
+        case proto::MsgType::HelloAck: {
+            proto::HelloPayload hp;
+            if (proto::deserialize(plain_payload, hp)) {
+                if (session->device_id.empty()) {
+                    session->device_id = hp.device_id.empty() ? "wifi-device" : hp.device_id;
+                }
+                if (!hp.device_name.empty()) session->device_name = hp.device_name;
+                session->udp_port = hp.udp_port;
+                if (session->authenticated) {
+                    session->handshake_completed = true;
+                    std::shared_ptr<PeerSession> replaced;
+                    {
+                        std::lock_guard<std::mutex> lk(sessions_mtx_);
+                        auto it = sessions_.find(session->device_id);
+                        if (it != sessions_.end() && it->second != session) {
+                            replaced = it->second;
+                        }
+                        sessions_[session->device_id] = session;
+                    }
+                    if (replaced && replaced->tcp_sock >= 0) {
+                        CLOSE_SOCKET(replaced->tcp_sock);
+                        replaced->tcp_sock = -1;
+                    }
+                    if (callbacks_.on_device_connected) {
+                        ManagedDevice dev;
+                        dev.id = session->device_id;
+                        dev.name = session->device_name;
+                        dev.transport = session->transport;
+                        dev.connected = true;
+                        dev.status_message = "USB Connected";
+                        callbacks_.on_device_connected(dev);
+                    }
+                }
+            }
+            break;
+        }
+        case proto::MsgType::PairResponse: {
+            proto::PairResponsePayload pr;
+            if (proto::deserialize(plain_payload, pr)) {
+                std::string pin;
+                {
+                    std::lock_guard<std::mutex> lk(pairing_mtx_);
+                    pin = pairing_.pin;
+                }
+                auto expected = crypto::compute_pairing_proof(pin, session->challenge_nonce, pr.device_id);
+                if (crypto::constant_time_equal(expected, pr.hmac_proof)) {
+                    session->authenticated = true;
+                    if (!pr.device_id.empty()) session->device_id = pr.device_id;
+                    const std::string info = "nethrlink-session-v1";
+                    session->session_key = crypto::hkdf_sha256(
+                        session->challenge_nonce,
+                        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(pin.data()), pin.size()),
+                        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(info.data()), info.size())
+                    );
+                    send_tcp_packet(session, proto::MsgType::PairOk, {});
+                    session->encryption_active = true;
+                    session->handshake_completed = true;
+                    std::shared_ptr<PeerSession> replaced;
+                    {
+                        std::lock_guard<std::mutex> lk(sessions_mtx_);
+                        auto it = sessions_.find(session->device_id);
+                        if (it != sessions_.end() && it->second != session) {
+                            replaced = it->second;
+                        }
+                        sessions_[session->device_id] = session;
+                    }
+                    if (replaced && replaced->tcp_sock >= 0) {
+                        CLOSE_SOCKET(replaced->tcp_sock);
+                        replaced->tcp_sock = -1;
+                    }
+                    if (callbacks_.on_device_connected) {
+                        ManagedDevice dev;
+                        dev.id = session->device_id;
+                        dev.name = session->device_name.empty() ? session->device_id : session->device_name;
+                        dev.transport = session->transport;
+                        dev.connected = true;
+                        dev.status_message = "Wi-Fi Encrypted";
+                        callbacks_.on_device_connected(dev);
+                    }
+                } else {
+                    send_tcp_packet(session, proto::MsgType::PairFail, {});
+                }
+            }
+            break;
+        }
+        case proto::MsgType::DisplayMetrics: {
+            proto::DisplayMetricsPayload dm;
+            if (session->authenticated && proto::deserialize(plain_payload, dm)) {
+                if (callbacks_.on_metrics_updated) {
+                    callbacks_.on_metrics_updated(session->device_id, dm);
+                }
+            }
+            break;
+        }
+        case proto::MsgType::Heartbeat: {
+            proto::HeartbeatPayload hb;
+            if (proto::deserialize(plain_payload, hb)) {
+                send_tcp_packet(session, proto::MsgType::HeartbeatAck, proto::serialize(hb));
+            }
+            break;
+        }
+        case proto::MsgType::HeartbeatAck: {
+            proto::HeartbeatPayload hb;
+            if (proto::deserialize(plain_payload, hb) && hb.send_timestamp_us > 0) {
+                uint64_t rtt_us = now_us() - hb.send_timestamp_us;
+                double rtt_ms = static_cast<double>(rtt_us) / 1000.0;
+                if (callbacks_.on_latency_updated) {
+                    callbacks_.on_latency_updated(session->device_id, rtt_ms);
+                }
+            }
+            break;
+        }
+        case proto::MsgType::ClipboardSync: {
+            proto::TextPayload tp;
+            if (session->authenticated && proto::deserialize(plain_payload, tp)) {
+                if (callbacks_.on_remote_clipboard) {
+                    callbacks_.on_remote_clipboard(session->device_id, tp.text);
+                }
+            }
+            break;
+        }
+        case proto::MsgType::Disconnect: {
+            close_session_if_match(session);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+void NetTransportServer::close_session(const std::string& device_id) {
+    if (device_id.empty()) return;
+    std::shared_ptr<PeerSession> removed;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(device_id);
+        if (it == sessions_.end()) return;
+        removed = it->second;
+        sessions_.erase(it);
+    }
+    if (removed->tcp_sock >= 0) {
+        CLOSE_SOCKET(removed->tcp_sock);
+        removed->tcp_sock = -1;
+    }
+    if (callbacks_.on_device_disconnected) {
+        callbacks_.on_device_disconnected(device_id);
+    }
+}
+
+void NetTransportServer::close_session_if_match(const std::shared_ptr<PeerSession>& session) {
+    if (!session) return;
+    bool was_active = false;
+    if (!session->device_id.empty()) {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(session->device_id);
+        if (it != sessions_.end() && it->second == session) {
+            sessions_.erase(it);
+            was_active = true;
+        }
+    }
+    if (session->tcp_sock >= 0) {
+        CLOSE_SOCKET(session->tcp_sock);
+        session->tcp_sock = -1;
+    }
+    if (was_active && callbacks_.on_device_disconnected) {
+        callbacks_.on_device_disconnected(session->device_id);
+    }
+}
+
+void NetTransportServer::udp_loop() {
+    std::vector<uint8_t> buf(2048);
+    while (running_.load() && udp_sock_ >= 0) {
+        sockaddr_in src{};
+        socklen_t_nl srclen = sizeof(src);
+        int n = ::recvfrom(
+            static_cast<int>(udp_sock_),
+            reinterpret_cast<char*>(buf.data()),
+            static_cast<int>(buf.size()),
+            0,
+            reinterpret_cast<sockaddr*>(&src),
+            &srclen
+        );
+        if (n <= 0) {
+            if (!running_.load()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        proto::Packet pkt;
+        auto consumed = proto::try_decode_packet(std::span<const uint8_t>(buf.data(), static_cast<size_t>(n)), pkt);
+        if (consumed.has_value() && *consumed > 0 && pkt.header.msg_type == proto::MsgType::HeartbeatAck) {
+            proto::HeartbeatPayload hb;
+            if (proto::deserialize(pkt.payload, hb) && hb.send_timestamp_us > 0) {
+                double rtt_ms = static_cast<double>(now_us() - hb.send_timestamp_us) / 1000.0;
+                std::lock_guard<std::mutex> lk(sessions_mtx_);
+                for (const auto& [id, s] : sessions_) {
+                    if (s->udp_ip_net == src.sin_addr.s_addr && callbacks_.on_latency_updated) {
+                        callbacks_.on_latency_updated(id, rtt_ms);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void NetTransportServer::discovery_loop() {
+    sockaddr_in bcast_addr{};
+    bcast_addr.sin_family = AF_INET;
+    bcast_addr.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    bcast_addr.sin_port = htons(55125);
+
+    const std::string host = get_hostname_str();
+    while (running_.load() && disc_sock_ >= 0) {
+        std::string ip;
+        uint16_t tcp_p = 55123, udp_p = 55124;
+        {
+            std::lock_guard<std::mutex> lk(pairing_mtx_);
+            ip = pairing_.local_ip;
+            tcp_p = pairing_.tcp_port;
+            udp_p = pairing_.udp_port;
+        }
+        std::string beacon = "NETHRLINK_DISCOVER|1|" + host + "|" + ip + "|" +
+                             std::to_string(tcp_p) + "|" + std::to_string(udp_p);
+        ::sendto(
+            static_cast<int>(disc_sock_),
+            beacon.data(),
+            static_cast<int>(beacon.size()),
+            0,
+            reinterpret_cast<sockaddr*>(&bcast_addr),
+            sizeof(bcast_addr)
+        );
+        for (int i = 0; i < 20 && running_.load(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+}
+
+void NetTransportServer::heartbeat_loop() {
+    while (running_.load()) {
+        std::vector<std::shared_ptr<PeerSession>> snapshot;
+        {
+            std::lock_guard<std::mutex> lk(sessions_mtx_);
+            for (const auto& [_, s] : sessions_) {
+                if (s->authenticated) snapshot.push_back(s);
+            }
+        }
+        proto::HeartbeatPayload hb{.send_timestamp_us = now_us()};
+        auto bytes = proto::serialize(hb);
+        for (const auto& s : snapshot) {
+            send_tcp_packet(s, proto::MsgType::Heartbeat, bytes);
+        }
+        for (int i = 0; i < 15 && running_.load(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+}
+
+} // namespace nethrlink::desktop

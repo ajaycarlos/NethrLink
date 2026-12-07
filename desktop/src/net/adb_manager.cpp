@@ -1,0 +1,290 @@
+#include "net/adb_manager.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <sstream>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <poll.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace nethrlink::desktop {
+
+namespace {
+
+std::string run_command_capture(const std::string& cmd, int& exit_code) {
+    exit_code = -1;
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE read_pipe = nullptr, write_pipe = nullptr;
+    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) return {};
+    SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = write_pipe;
+    si.hStdError = write_pipe;
+
+    PROCESS_INFORMATION pi{};
+    std::string mutable_cmd = "cmd.exe /c " + cmd;
+    BOOL ok = CreateProcessA(
+        nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE,
+        CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi
+    );
+    CloseHandle(write_pipe);
+    if (!ok) {
+        CloseHandle(read_pipe);
+        return {};
+    }
+
+    std::string out;
+    char buf[512];
+    DWORD bytes_read = 0;
+    while (ReadFile(read_pipe, buf, sizeof(buf), &bytes_read, nullptr) && bytes_read > 0) {
+        out.append(buf, bytes_read);
+    }
+    WaitForSingleObject(pi.hProcess, 4000);
+    DWORD code = 0;
+    if (GetExitCodeProcess(pi.hProcess, &code)) {
+        exit_code = static_cast<int>(code);
+    }
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    CloseHandle(read_pipe);
+    return out;
+#else
+    int pipefd[2]{-1, -1};
+    if (::pipe(pipefd) != 0) return {};
+
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pipefd[0]);
+        ::close(pipefd[1]);
+        return {};
+    }
+    if (pid == 0) {
+        ::close(pipefd[0]);
+        ::dup2(pipefd[1], STDOUT_FILENO);
+        ::dup2(pipefd[1], STDERR_FILENO);
+        ::close(pipefd[1]);
+        ::execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+
+    ::close(pipefd[1]);
+    std::string out;
+    char buf[512];
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4000);
+    bool timed_out = false;
+    while (true) {
+        auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            timed_out = true;
+            break;
+        }
+        int rem_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+        struct pollfd pfd{pipefd[0], POLLIN, 0};
+        int pr = ::poll(&pfd, 1, std::max(1, rem_ms));
+        if (pr > 0) {
+            ssize_t n = ::read(pipefd[0], buf, sizeof(buf));
+            if (n > 0) {
+                out.append(buf, static_cast<size_t>(n));
+            } else {
+                break;
+            }
+        } else if (pr == 0) {
+            timed_out = true;
+            break;
+        } else if (errno != EINTR) {
+            break;
+        }
+    }
+    ::close(pipefd[0]);
+
+    if (timed_out) {
+        ::kill(pid, SIGKILL);
+        int st = 0;
+        ::waitpid(pid, &st, 0);
+        exit_code = -2;
+        return out + "\n[timeout after 4000ms]";
+    }
+
+    int status = 0;
+    if (::waitpid(pid, &status, 0) > 0) {
+        exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    }
+    return out;
+#endif
+}
+
+std::string quote_path(const std::string& p) {
+    return "\"" + p + "\"";
+}
+
+} // namespace
+
+AdbManager::~AdbManager() {
+    stop();
+}
+
+std::string AdbManager::find_adb_binary() {
+#ifdef _WIN32
+    const char* exe_name = "adb.exe";
+    char exe_buf[MAX_PATH]{};
+    if (GetModuleFileNameA(nullptr, exe_buf, MAX_PATH) > 0) {
+        fs::path beside = fs::path(exe_buf).parent_path() / exe_name;
+        if (fs::exists(beside)) return beside.string();
+    }
+    const char* local_app = std::getenv("LOCALAPPDATA");
+    if (local_app) {
+        fs::path sdk_adb = fs::path(local_app) / "Android" / "Sdk" / "platform-tools" / exe_name;
+        if (fs::exists(sdk_adb)) return sdk_adb.string();
+    }
+    return "adb.exe";
+#else
+    if (const char* home = std::getenv("HOME")) {
+        fs::path sdk_adb = fs::path(home) / "Android" / "Sdk" / "platform-tools" / "adb";
+        if (fs::exists(sdk_adb)) return sdk_adb.string();
+    }
+    for (const char* p : {"/usr/bin/adb", "/usr/local/bin/adb"}) {
+        if (fs::exists(p)) return p;
+    }
+    return "adb";
+#endif
+}
+
+void AdbManager::start(std::function<void(std::vector<ManagedDevice>)> on_devices_changed) {
+    if (running_.exchange(true)) return;
+    callback_ = std::move(on_devices_changed);
+    adb_path_ = find_adb_binary();
+    worker_ = std::thread(&AdbManager::worker_loop, this);
+}
+
+void AdbManager::stop() {
+    if (!running_.exchange(false)) return;
+    if (worker_.joinable()) {
+        worker_.join();
+    }
+}
+
+void AdbManager::trigger_scan_now() {
+    scan_requested_.store(true);
+}
+
+bool AdbManager::forward_device(const std::string& serial, uint16_t local_port, uint16_t remote_port) {
+    int code = -1;
+    std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
+                      " forward tcp:" + std::to_string(local_port) +
+                      " tcp:" + std::to_string(remote_port);
+    std::string out = run_command_capture(cmd, code);
+    if (code != 0) {
+        std::fprintf(stderr, "[NethrLink][ADB] forward failed (code=%d): %s\n", code, out.c_str());
+    }
+    return code == 0;
+}
+
+bool AdbManager::remove_forward(const std::string& serial, uint16_t local_port) {
+    int code = -1;
+    std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
+                      " forward --remove tcp:" + std::to_string(local_port);
+    run_command_capture(cmd, code);
+    return code == 0;
+}
+
+std::vector<ManagedDevice> AdbManager::query_devices() {
+    int code = -1;
+    std::string output = run_command_capture(quote_path(adb_path_) + " devices -l", code);
+    if (code != 0) {
+        adb_available_.store(false);
+        return {};
+    }
+    adb_available_.store(true);
+
+    std::vector<ManagedDevice> devices;
+    std::istringstream iss(output);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (line.empty() || line.rfind("List of devices", 0) == 0 || line.rfind("* daemon", 0) == 0) {
+            continue;
+        }
+        std::istringstream ls(line);
+        std::string serial, state;
+        if (!(ls >> serial >> state)) continue;
+
+        ManagedDevice dev;
+        dev.id = "adb:" + serial;
+        dev.address = serial;
+        dev.transport = TransportType::UsbAdb;
+
+        std::string token;
+        std::string model_name;
+        while (ls >> token) {
+            if (token.rfind("model:", 0) == 0) {
+                model_name = token.substr(6);
+                for (char& c : model_name) {
+                    if (c == '_') c = ' ';
+                }
+            }
+        }
+        dev.name = model_name.empty() ? ("Android (" + serial + ")") : model_name;
+
+        if (state == "device") {
+            dev.adb_status = AdbDeviceStatus::Ready;
+            dev.status_message = "USB Ready";
+        } else if (state == "unauthorized") {
+            dev.adb_status = AdbDeviceStatus::Unauthorized;
+            dev.status_message = "Tap 'Allow USB debugging' on Android";
+        } else if (state == "no" || line.find("no permissions") != std::string::npos) {
+            dev.adb_status = AdbDeviceStatus::NoPermissions;
+            dev.status_message = "USB permissions required (check udev rules)";
+        } else {
+            dev.adb_status = AdbDeviceStatus::Offline;
+            dev.status_message = "Device offline";
+        }
+        devices.push_back(std::move(dev));
+    }
+    return devices;
+}
+
+void AdbManager::worker_loop() {
+    std::string last_sig;
+    while (running_.load()) {
+        auto list = query_devices();
+        std::string sig = adb_available_.load() ? "1:" : "0:";
+        for (const auto& d : list) {
+            sig += d.id + "#" + std::to_string(static_cast<int>(d.adb_status)) + ";";
+        }
+        if (sig != last_sig || scan_requested_.exchange(false)) {
+            last_sig = sig;
+            if (callback_) {
+                callback_(std::move(list));
+            }
+        }
+
+        for (int i = 0; i < 20 && running_.load(); ++i) {
+            if (scan_requested_.load()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+}
+
+} // namespace nethrlink::desktop

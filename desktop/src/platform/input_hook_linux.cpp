@@ -1,0 +1,750 @@
+#include "platform/input_hook.hpp"
+
+#include <SDL.h>
+
+// Prevent X11's `typedef unsigned char KeyCode;` and `None` macro from colliding with nethrlink types.
+#define KeyCode X11_KeyCode
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <X11/XKBlib.h>
+#include <X11/keysym.h>
+#include <X11/extensions/XInput2.h>
+#include <X11/extensions/Xfixes.h>
+#include <X11/extensions/Xrandr.h>
+#undef KeyCode
+#undef None
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <limits>
+#include <linux/input.h>
+#include <unistd.h>
+#include <vector>
+
+namespace nethrlink::desktop {
+
+namespace {
+
+nethrlink::KeyCode xkeysym_to_keycode(KeySym ks) {
+    if (ks >= XK_a && ks <= XK_z) {
+        return static_cast<nethrlink::KeyCode>(static_cast<uint16_t>(nethrlink::KeyCode::A) + (ks - XK_a));
+    }
+    if (ks >= XK_A && ks <= XK_Z) {
+        return static_cast<nethrlink::KeyCode>(static_cast<uint16_t>(nethrlink::KeyCode::A) + (ks - XK_A));
+    }
+    if (ks >= XK_1 && ks <= XK_9) {
+        return static_cast<nethrlink::KeyCode>(static_cast<uint16_t>(nethrlink::KeyCode::Num1) + (ks - XK_1));
+    }
+    if (ks == XK_0) return nethrlink::KeyCode::Num0;
+    if (ks >= XK_F1 && ks <= XK_F12) {
+        return static_cast<nethrlink::KeyCode>(static_cast<uint16_t>(nethrlink::KeyCode::F1) + (ks - XK_F1));
+    }
+
+    switch (ks) {
+        case XK_Return:
+        case XK_KP_Enter:   return nethrlink::KeyCode::Enter;
+        case XK_Escape:     return nethrlink::KeyCode::Escape;
+        case XK_BackSpace:  return nethrlink::KeyCode::Backspace;
+        case XK_Tab:        return nethrlink::KeyCode::Tab;
+        case XK_space:      return nethrlink::KeyCode::Space;
+        case XK_minus:      return nethrlink::KeyCode::Minus;
+        case XK_equal:      return nethrlink::KeyCode::Equal;
+        case XK_bracketleft:  return nethrlink::KeyCode::LeftBracket;
+        case XK_bracketright: return nethrlink::KeyCode::RightBracket;
+        case XK_backslash:  return nethrlink::KeyCode::Backslash;
+        case XK_semicolon:  return nethrlink::KeyCode::Semicolon;
+        case XK_apostrophe: return nethrlink::KeyCode::Apostrophe;
+        case XK_grave:      return nethrlink::KeyCode::Grave;
+        case XK_comma:      return nethrlink::KeyCode::Comma;
+        case XK_period:     return nethrlink::KeyCode::Period;
+        case XK_slash:      return nethrlink::KeyCode::Slash;
+        case XK_Caps_Lock:  return nethrlink::KeyCode::CapsLock;
+        case XK_Home:       return nethrlink::KeyCode::Home;
+        case XK_End:        return nethrlink::KeyCode::End;
+        case XK_Page_Up:    return nethrlink::KeyCode::PageUp;
+        case XK_Page_Down:  return nethrlink::KeyCode::PageDown;
+        case XK_Insert:     return nethrlink::KeyCode::Insert;
+        case XK_Delete:     return nethrlink::KeyCode::Delete;
+        case XK_Right:      return nethrlink::KeyCode::Right;
+        case XK_Left:       return nethrlink::KeyCode::Left;
+        case XK_Down:       return nethrlink::KeyCode::Down;
+        case XK_Up:         return nethrlink::KeyCode::Up;
+        case XK_Control_L:  return nethrlink::KeyCode::LeftCtrl;
+        case XK_Control_R:  return nethrlink::KeyCode::RightCtrl;
+        case XK_Shift_L:    return nethrlink::KeyCode::LeftShift;
+        case XK_Shift_R:    return nethrlink::KeyCode::RightShift;
+        case XK_Alt_L:      return nethrlink::KeyCode::LeftAlt;
+        case XK_Alt_R:      return nethrlink::KeyCode::RightAlt;
+        case XK_Super_L:    return nethrlink::KeyCode::LeftSuper;
+        case XK_Super_R:    return nethrlink::KeyCode::RightSuper;
+        default:            return nethrlink::KeyCode::Unknown;
+    }
+}
+
+uint32_t keysym_to_unicode(KeySym ks) {
+    if (ks >= 0x20 && ks <= 0x7E) {
+        return static_cast<uint32_t>(ks);
+    }
+    if (ks >= 0xA0 && ks <= 0xFF) {
+        return static_cast<uint32_t>(ks);
+    }
+    if ((ks & 0xFF000000u) == 0x01000000u) {
+        return static_cast<uint32_t>(ks & 0x00FFFFFFu);
+    }
+    return 0;
+}
+
+class LinuxInputHook final : public IInputHook {
+public:
+    bool initialize(const HookCallbacks& callbacks) override {
+        callbacks_ = callbacks;
+        const char* wayland = std::getenv("WAYLAND_DISPLAY");
+        is_wayland_ = (wayland != nullptr && wayland[0] != '\0');
+
+        dpy_ = XOpenDisplay(nullptr);
+        if (!dpy_) {
+            if (verbose_) {
+                std::fprintf(stderr, "[NethrLink][Hook] XOpenDisplay failed, falling back to evdev\n");
+            }
+            return open_evdev_fallback();
+        }
+        root_ = DefaultRootWindow(dpy_);
+
+        XkbSetDetectableAutoRepeat(dpy_, True, nullptr);
+
+        int xfixes_ev = 0, xfixes_err = 0;
+        xfixes_ready_ = (XFixesQueryExtension(dpy_, &xfixes_ev, &xfixes_err) != False);
+
+        // Create a 1x1 transparent cursor used during XGrabPointer so X11 hides
+        // the cursor without relying solely on XFixes hide-refcounts.
+        Pixmap blank_pm = XCreatePixmap(dpy_, root_, 1, 1, 1);
+        if (blank_pm != 0L) {
+            XColor dummy{};
+            blank_cursor_ = XCreatePixmapCursor(dpy_, blank_pm, blank_pm, &dummy, &dummy, 0, 0);
+            XFreePixmap(dpy_, blank_pm);
+        }
+
+        int ev = 0, err = 0;
+        if (XQueryExtension(dpy_, "XInputExtension", &xi_opcode_, &ev, &err)) {
+            int major = 2, minor = 0;
+            if (XIQueryVersion(dpy_, &major, &minor) == Success) {
+                XIEventMask mask{};
+                unsigned char mask_bytes[(XI_LASTEVENT + 7) / 8]{};
+                XISetMask(mask_bytes, XI_RawMotion);
+                mask.deviceid = XIAllMasterDevices;
+                mask.mask_len = sizeof(mask_bytes);
+                mask.mask = mask_bytes;
+                XISelectEvents(dpy_, root_, &mask, 1);
+                xi2_ready_ = true;
+            }
+        }
+
+        monitors_ = enumerate_monitors();
+        // Initialize last_q_x_/y_ to current pointer so first poll doesn't treat startup as motion
+        Window root_ret = 0L, child_ret = 0L;
+        int rx = 0, ry = 0, wx = 0, wy = 0;
+        unsigned int qmask = 0;
+        if (XQueryPointer(dpy_, root_, &root_ret, &child_ret, &rx, &ry, &wx, &wy, &qmask)) {
+            last_q_x_ = rx;
+            last_q_y_ = ry;
+        }
+        XSync(dpy_, False);
+
+        if (verbose_) {
+            std::fprintf(stderr,
+                "[NethrLink][Hook] Init backend=%s xi2=%s xfixes=%s monitors=%zu ptr=(%d,%d)\n",
+                backend_name().c_str(),
+                xi2_ready_ ? "yes" : "no",
+                xfixes_ready_ ? "yes" : "no",
+                monitors_.size(),
+                last_q_x_, last_q_y_);
+            for (const auto& m : monitors_) {
+                std::fprintf(stderr,
+                    "[NethrLink][Hook] Monitor %s (%s): x=%.0f y=%.0f %dx%d scale=%.2f\n",
+                    m.id.c_str(), m.name.c_str(), m.x, m.y, m.width_px, m.height_px, m.dpi_scale);
+            }
+        }
+        return true;
+    }
+
+    void shutdown() override {
+        set_remote_capture(false);
+        for (int fd : evdev_fds_) {
+            if (fd >= 0) ::close(fd);
+        }
+        evdev_fds_.clear();
+        if (dpy_) {
+            if (blank_cursor_ != 0L) {
+                XFreeCursor(dpy_, blank_cursor_);
+                blank_cursor_ = 0L;
+            }
+            XCloseDisplay(dpy_);
+            dpy_ = nullptr;
+        }
+    }
+
+    std::vector<ScreenNode> enumerate_monitors() override {
+        std::vector<ScreenNode> out;
+        if (!dpy_) {
+            out.push_back(ScreenNode{
+                .id = "pc-0",
+                .name = "Primary Display",
+                .is_pc = true,
+                .transport = TransportType::Local,
+                .x = 0.0,
+                .y = 0.0,
+                .width_px = 1920,
+                .height_px = 1080,
+                .dpi_scale = 1.0,
+                .connected = true,
+            });
+            monitors_ = out;
+            return out;
+        }
+
+        XRRScreenResources* res = XRRGetScreenResourcesCurrent(dpy_, root_);
+        if (res) {
+            int idx = 0;
+            for (int i = 0; i < res->noutput; ++i) {
+                XRROutputInfo* info = XRRGetOutputInfo(dpy_, res, res->outputs[i]);
+                if (!info) continue;
+                if (info->connection == RR_Connected && info->crtc != 0L) {
+                    XRRCrtcInfo* crtc = XRRGetCrtcInfo(dpy_, res, info->crtc);
+                    if (crtc && crtc->width > 0 && crtc->height > 0) {
+                        ScreenNode node;
+                        node.id = "pc-" + std::to_string(idx++);
+                        node.name = info->name ? std::string(info->name) : ("Display " + std::to_string(idx));
+                        node.is_pc = true;
+                        node.transport = TransportType::Local;
+                        node.x = static_cast<double>(crtc->x);
+                        node.y = static_cast<double>(crtc->y);
+                        node.width_px = static_cast<int>(crtc->width);
+                        node.height_px = static_cast<int>(crtc->height);
+                        node.dpi_scale = 1.0;
+                        node.connected = true;
+                        out.push_back(std::move(node));
+                    }
+                    if (crtc) XRRFreeCrtcInfo(crtc);
+                }
+                XRRFreeOutputInfo(info);
+            }
+            XRRFreeScreenResources(res);
+        }
+
+        if (out.empty()) {
+            int scr = DefaultScreen(dpy_);
+            out.push_back(ScreenNode{
+                .id = "pc-0",
+                .name = "Primary Display",
+                .is_pc = true,
+                .transport = TransportType::Local,
+                .x = 0.0,
+                .y = 0.0,
+                .width_px = DisplayWidth(dpy_, scr),
+                .height_px = DisplayHeight(dpy_, scr),
+                .dpi_scale = 1.0,
+                .connected = true,
+            });
+        }
+        monitors_ = out;
+        return out;
+    }
+
+    void poll_events() override {
+        if (!dpy_) {
+            poll_evdev_fallback();
+            return;
+        }
+
+        // If remote capture is active and a grab attempt failed momentarily, retry grabbing.
+        if (remote_capture_) {
+            if (!pointer_grabbed_) {
+                Cursor grab_cursor = (blank_cursor_ != 0L) ? blank_cursor_ : 0L;
+                int pg = XGrabPointer(
+                    dpy_, root_, False,
+                    ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                    GrabModeAsync, GrabModeAsync, root_, grab_cursor, CurrentTime
+                );
+                if (pg == GrabSuccess) {
+                    pointer_grabbed_ = true;
+                    warp_remote_to_center();
+                }
+            }
+            if (!keyboard_grabbed_) {
+                int kg = XGrabKeyboard(
+                    dpy_, root_, False,
+                    GrabModeAsync, GrabModeAsync, CurrentTime
+                );
+                keyboard_grabbed_ = (kg == GrabSuccess);
+            }
+        }
+
+        // Poll current pointer position when in local PC mode
+        if (!remote_capture_) {
+            Window root_ret = 0L, child_ret = 0L;
+            int rx = 0, ry = 0, wx = 0, wy = 0;
+            unsigned int mask = 0;
+            if (XQueryPointer(dpy_, root_, &root_ret, &child_ret, &rx, &ry, &wx, &wy, &mask)) {
+                if (rx != last_q_x_ || ry != last_q_y_) {
+                    int prev_x = last_q_x_;
+                    int prev_y = last_q_y_;
+                    last_q_x_ = rx;
+                    last_q_y_ = ry;
+                    if (const auto* mon = find_monitor_at(rx, ry)) {
+                        double lx = rx - mon->x;
+                        double ly = ry - mon->y;
+                        if (!xi2_ready_ && !in_warp_cooldown()) {
+                            // Fallback when XI2 RawMotion is unavailable: if moving onto outer boundary, nudge past edge
+                            if (rx >= static_cast<int>(mon->right()) - 1 && prev_x < rx && is_outer_edge(*mon, rx, ry, Edge::Right)) {
+                                lx = mon->logical_width() + 1.0;
+                            } else if (rx <= static_cast<int>(mon->x) && prev_x > rx && is_outer_edge(*mon, rx, ry, Edge::Left)) {
+                                lx = -1.0;
+                            } else if (ry <= static_cast<int>(mon->y) && prev_y > ry && is_outer_edge(*mon, rx, ry, Edge::Top)) {
+                                ly = -1.0;
+                            } else if (ry >= static_cast<int>(mon->bottom()) - 1 && prev_y < ry && is_outer_edge(*mon, rx, ry, Edge::Bottom)) {
+                                ly = mon->logical_height() + 1.0;
+                            }
+                        }
+                        if (callbacks_.on_local_pointer_abs) {
+                            callbacks_.on_local_pointer_abs(mon->id, lx, ly);
+                        }
+                    }
+                }
+            }
+        }
+
+        double accum_dx = 0.0;
+        double accum_dy = 0.0;
+        auto flush_remote_motion = [&]() {
+            if (!remote_capture_ || !callbacks_.on_remote_pointer_delta) {
+                accum_dx = 0.0;
+                accum_dy = 0.0;
+                return;
+            }
+            if (accum_dx != 0.0 || accum_dy != 0.0) {
+                double dx = accum_dx;
+                double dy = accum_dy;
+                accum_dx = 0.0;
+                accum_dy = 0.0;
+                callbacks_.on_remote_pointer_delta(dx, dy);
+            }
+        };
+
+        while (XPending(dpy_) > 0) {
+            XEvent ev{};
+            XNextEvent(dpy_, &ev);
+
+            if (xi2_ready_ && ev.type == GenericEvent && ev.xcookie.extension == xi_opcode_) {
+                if (XGetEventData(dpy_, &ev.xcookie)) {
+                    if (ev.xcookie.evtype == XI_RawMotion) {
+                        auto* raw = static_cast<XIRawEvent*>(ev.xcookie.data);
+                        double dx = 0.0, dy = 0.0;
+                        double* val = raw->valuators.values ? raw->valuators.values : raw->raw_values;
+                        if (val) {
+                            if (XIMaskIsSet(raw->valuators.mask, 0)) dx = *val++;
+                            if (XIMaskIsSet(raw->valuators.mask, 1)) dy = *val++;
+                        }
+                        if (!std::isfinite(dx)) dx = 0.0;
+                        if (!std::isfinite(dy)) dy = 0.0;
+
+                        if (remote_capture_ && !pointer_grabbed_) {
+                            // Xorg suppresses XI_RawMotion during XGrabPointer; only use XI_RawMotion
+                            // in remote mode if pointer_grabbed_ is false.
+                            if ((dx != 0.0 || dy != 0.0) && !in_warp_cooldown()) {
+                                accum_dx += dx;
+                                accum_dy += dy;
+                            }
+                        } else if (!remote_capture_ && (dx != 0.0 || dy != 0.0) && !in_warp_cooldown()) {
+                            // X11 clamps XQueryPointer inside [mon->x, mon->right()-1].
+                            // When already at an outer screen boundary and user pushes outward,
+                            // project the raw delta past the boundary so WorkspaceEngine evaluates crossing.
+                            if (const auto* mon = find_monitor_at(last_q_x_, last_q_y_)) {
+                                double lx = last_q_x_ - mon->x;
+                                double ly = last_q_y_ - mon->y;
+                                bool pushed = false;
+
+                                if (dx > 0.0 && last_q_x_ >= static_cast<int>(mon->right()) - 1 &&
+                                    is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Right)) {
+                                    lx = mon->logical_width() + std::max(1.0, dx);
+                                    pushed = true;
+                                } else if (dx < 0.0 && last_q_x_ <= static_cast<int>(mon->x) &&
+                                           is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Left)) {
+                                    lx = std::min(-1.0, dx);
+                                    pushed = true;
+                                }
+
+                                if (dy > 0.0 && last_q_y_ >= static_cast<int>(mon->bottom()) - 1 &&
+                                    is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Bottom)) {
+                                    ly = mon->logical_height() + std::max(1.0, dy);
+                                    pushed = true;
+                                } else if (dy < 0.0 && last_q_y_ <= static_cast<int>(mon->y) &&
+                                           is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Top)) {
+                                    ly = std::min(-1.0, dy);
+                                    pushed = true;
+                                }
+
+                                if (pushed && callbacks_.on_local_pointer_abs) {
+                                    if (verbose_) {
+                                        std::fprintf(stderr,
+                                            "[NethrLink][Hook] Outer-edge push on %s: ptr=(%d,%d) raw=(%.2f,%.2f) -> local=(%.1f,%.1f)\n",
+                                            mon->id.c_str(), last_q_x_, last_q_y_, dx, dy, lx, ly);
+                                    }
+                                    callbacks_.on_local_pointer_abs(mon->id, lx, ly);
+                                }
+                            }
+                        }
+                    }
+                    XFreeEventData(dpy_, &ev.xcookie);
+                }
+                continue;
+            }
+
+            if (!remote_capture_) continue;
+
+            switch (ev.type) {
+                case ButtonPress:
+                case ButtonRelease: {
+                    flush_remote_motion();
+                    if (!remote_capture_) break;
+                    bool down = (ev.type == ButtonPress);
+                    if (ev.xbutton.button == 4 && down) {
+                        if (callbacks_.on_scroll) callbacks_.on_scroll(0.0, 1.0);
+                    } else if (ev.xbutton.button == 5 && down) {
+                        if (callbacks_.on_scroll) callbacks_.on_scroll(0.0, -1.0);
+                    } else if (ev.xbutton.button == 6 && down) {
+                        if (callbacks_.on_scroll) callbacks_.on_scroll(-1.0, 0.0);
+                    } else if (ev.xbutton.button == 7 && down) {
+                        if (callbacks_.on_scroll) callbacks_.on_scroll(1.0, 0.0);
+                    } else {
+                        MouseButton btn = MouseButton::Left;
+                        if (ev.xbutton.button == 2) btn = MouseButton::Middle;
+                        else if (ev.xbutton.button == 3) btn = MouseButton::Right;
+                        else if (ev.xbutton.button == 8) btn = MouseButton::Back;
+                        else if (ev.xbutton.button == 9) btn = MouseButton::Forward;
+                        if (callbacks_.on_mouse_button) callbacks_.on_mouse_button(btn, down);
+                    }
+                    break;
+                }
+                case KeyPress:
+                case KeyRelease: {
+                    flush_remote_motion();
+                    if (!remote_capture_) break;
+                    bool down = (ev.type == KeyPress);
+                    KeySym base_ks = XLookupKeysym(&ev.xkey, 0);
+                    char str_buf[16]{};
+                    KeySym shifted_ks = NoSymbol;
+                    int str_len = XLookupString(&ev.xkey, str_buf, sizeof(str_buf), &shifted_ks, nullptr);
+
+                    auto kc = xkeysym_to_keycode(base_ks);
+                    if (kc == nethrlink::KeyCode::Unknown && shifted_ks != NoSymbol) {
+                        kc = xkeysym_to_keycode(shifted_ks);
+                    }
+                    uint32_t uc = 0;
+                    if (down) {
+                        if (str_len == 1 && static_cast<unsigned char>(str_buf[0]) >= 0x20) {
+                            uc = static_cast<unsigned char>(str_buf[0]);
+                        } else if (shifted_ks != NoSymbol) {
+                            uc = keysym_to_unicode(shifted_ks);
+                        } else {
+                            uc = keysym_to_unicode(base_ks);
+                        }
+                    }
+
+                    unsigned int st = ev.xkey.state;
+                    if (down && (base_ks == XK_Escape || shifted_ks == XK_Escape) &&
+                        (st & ControlMask) && (st & ShiftMask) && (st & Mod1Mask)) {
+                        if (verbose_) {
+                            std::fprintf(stderr, "[NethrLink][Hook] Panic hotkey Ctrl+Alt+Shift+Esc pressed\n");
+                        }
+                        if (callbacks_.on_panic_hotkey) callbacks_.on_panic_hotkey();
+                        break;
+                    }
+                    if (callbacks_.on_key_event && kc != nethrlink::KeyCode::Unknown) {
+                        callbacks_.on_key_event(kc, down, uc);
+                    }
+                    break;
+                }
+                case MotionNotify: {
+                    if (remote_capture_ && callbacks_.on_remote_pointer_delta) {
+                        if (warp_in_flight_ &&
+                            static_cast<long>(ev.xmotion.serial - remote_warp_serial_) >= 0) {
+                            warp_in_flight_ = false;
+                            remote_last_x_ = center_x_;
+                            remote_last_y_ = center_y_;
+                            if (ev.xmotion.x_root == center_x_ && ev.xmotion.y_root == center_y_) {
+                                break;
+                            }
+                        }
+                        double dx = static_cast<double>(ev.xmotion.x_root - remote_last_x_);
+                        double dy = static_cast<double>(ev.xmotion.y_root - remote_last_y_);
+                        remote_last_x_ = ev.xmotion.x_root;
+                        remote_last_y_ = ev.xmotion.y_root;
+                        if (dx != 0.0 || dy != 0.0) {
+                            accum_dx += dx;
+                            accum_dy += dy;
+                        }
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        flush_remote_motion();
+
+        // Keep the grabbed pointer away from root screen boundaries so relative deltas never clamp.
+        if (remote_capture_ && pointer_grabbed_ && !warp_in_flight_ &&
+            (std::abs(remote_last_x_ - center_x_) > 120 || std::abs(remote_last_y_ - center_y_) > 120)) {
+            remote_warp_serial_ = NextRequest(dpy_);
+            warp_in_flight_ = true;
+            XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, center_x_, center_y_);
+            XFlush(dpy_);
+        }
+    }
+
+    void set_remote_capture(bool capture) override {
+        if (capture) {
+            if (remote_capture_) return;
+            remote_capture_ = true;
+            if (!dpy_) return;
+
+            int scr = DefaultScreen(dpy_);
+            center_x_ = DisplayWidth(dpy_, scr) / 2;
+            center_y_ = DisplayHeight(dpy_, scr) / 2;
+
+            Cursor grab_cursor = (blank_cursor_ != 0L) ? blank_cursor_ : 0L;
+            int pg = XGrabPointer(
+                dpy_, root_, False,
+                ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+                GrabModeAsync, GrabModeAsync, root_, grab_cursor, CurrentTime
+            );
+            pointer_grabbed_ = (pg == GrabSuccess);
+
+            int kg = XGrabKeyboard(
+                dpy_, root_, False,
+                GrabModeAsync, GrabModeAsync, CurrentTime
+            );
+            keyboard_grabbed_ = (kg == GrabSuccess);
+
+            if (xfixes_ready_ && !xfixes_hidden_) {
+                XFixesHideCursor(dpy_, root_);
+                xfixes_hidden_ = true;
+            }
+
+            warp_remote_to_center();
+            if (verbose_) {
+                std::fprintf(stderr,
+                    "[NethrLink][Hook] Remote capture ON: XGrabPointer=%d XGrabKeyboard=%d blank_cursor=%lu center=(%d,%d)\n",
+                    pg, kg, static_cast<unsigned long>(grab_cursor), center_x_, center_y_);
+            }
+        } else {
+            const bool had_state = remote_capture_ || pointer_grabbed_ || keyboard_grabbed_ || xfixes_hidden_;
+            remote_capture_ = false;
+            warp_in_flight_ = false;
+            if (!dpy_ || !had_state) return;
+
+            XUngrabPointer(dpy_, CurrentTime);
+            XUngrabKeyboard(dpy_, CurrentTime);
+            pointer_grabbed_ = false;
+            keyboard_grabbed_ = false;
+
+            if (xfixes_ready_ && xfixes_hidden_) {
+                XFixesShowCursor(dpy_, root_);
+                xfixes_hidden_ = false;
+            }
+
+            XSync(dpy_, False);
+            drain_grabbed_events();
+            if (verbose_) {
+                std::fprintf(stderr, "[NethrLink][Hook] Remote capture OFF (grabs released, cursor shown)\n");
+            }
+        }
+    }
+
+    void warp_cursor_global(double gx, double gy) override {
+        if (!dpy_) return;
+        int ix = static_cast<int>(std::llround(gx));
+        int iy = static_cast<int>(std::llround(gy));
+        set_warp_cooldown(100);
+        XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, ix, iy);
+        last_q_x_ = ix;
+        last_q_y_ = iy;
+        XSync(dpy_, False);
+        drain_motion_events();
+        if (verbose_) {
+            std::fprintf(stderr, "[NethrLink][Hook] Warped cursor global -> (%d,%d)\n", ix, iy);
+        }
+    }
+
+    void warp_cursor_on_screen(const std::string& screen_id, double local_x, double local_y) override {
+        const ScreenNode* target = nullptr;
+        for (const auto& m : monitors_) {
+            if (m.id == screen_id) {
+                target = &m;
+                break;
+            }
+        }
+        if (!target && !monitors_.empty()) {
+            target = &monitors_.front();
+        }
+        if (!target) {
+            warp_cursor_global(local_x, local_y);
+            return;
+        }
+        double gx = (target->x + std::clamp(local_x, 0.0, std::max(0.0, target->logical_width() - 1.0))) * target->dpi_scale;
+        double gy = (target->y + std::clamp(local_y, 0.0, std::max(0.0, target->logical_height() - 1.0))) * target->dpi_scale;
+        warp_cursor_global(gx, gy);
+    }
+
+    void set_verbose(bool verbose) override {
+        verbose_ = verbose;
+    }
+
+    std::string get_clipboard_text() override {
+        char* txt = SDL_GetClipboardText();
+        if (!txt) return {};
+        std::string res(txt);
+        SDL_free(txt);
+        return res;
+    }
+
+    void set_clipboard_text(const std::string& text) override {
+        SDL_SetClipboardText(text.c_str());
+    }
+
+    std::string backend_name() const override {
+        if (!dpy_) return "evdev";
+        return is_wayland_ ? "XWayland + XI2" : "X11 + XFixes/XI2";
+    }
+
+private:
+    bool is_outer_edge(const ScreenNode& cur, int gx, int gy, Edge edge) const {
+        int probe_x = gx;
+        int probe_y = gy;
+        if (edge == Edge::Left) probe_x = static_cast<int>(cur.x) - 1;
+        else if (edge == Edge::Right) probe_x = static_cast<int>(cur.right());
+        else if (edge == Edge::Top) probe_y = static_cast<int>(cur.y) - 1;
+        else if (edge == Edge::Bottom) probe_y = static_cast<int>(cur.bottom());
+
+        for (const auto& m : monitors_) {
+            if (m.id == cur.id) continue;
+            if (probe_x >= m.x && probe_x < m.right() && probe_y >= m.y && probe_y < m.bottom()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void set_warp_cooldown(int ms) {
+        warp_ignore_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+    }
+
+    bool in_warp_cooldown() const {
+        return std::chrono::steady_clock::now() < warp_ignore_until_;
+    }
+
+    void warp_remote_to_center() {
+        if (!dpy_) return;
+        set_warp_cooldown(40);
+        warp_in_flight_ = false;
+        remote_last_x_ = center_x_;
+        remote_last_y_ = center_y_;
+        XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, center_x_, center_y_);
+        XSync(dpy_, False);
+        drain_motion_events();
+    }
+
+    void drain_motion_events() {
+        if (!dpy_) return;
+        XEvent ev{};
+        while (XCheckMaskEvent(dpy_, PointerMotionMask, &ev)) {
+            // discard synthetic warp motion
+        }
+    }
+
+    void drain_grabbed_events() {
+        if (!dpy_) return;
+        XEvent ev{};
+        while (XCheckMaskEvent(dpy_, PointerMotionMask | ButtonPressMask | ButtonReleaseMask | KeyPressMask | KeyReleaseMask, &ev)) {
+            // discard queued events captured prior to ungrabbing
+        }
+    }
+
+    const ScreenNode* find_monitor_at(int gx, int gy) const {
+        for (const auto& m : monitors_) {
+            if (gx >= m.x && gx < m.right() && gy >= m.y && gy < m.bottom()) {
+                return &m;
+            }
+        }
+        return monitors_.empty() ? nullptr : &monitors_.front();
+    }
+
+    bool open_evdev_fallback() {
+        DIR* dir = ::opendir("/dev/input");
+        if (!dir) return true; // Non-fatal headless fallback
+        struct dirent* ent = nullptr;
+        while ((ent = ::readdir(dir)) != nullptr) {
+            if (std::strncmp(ent->d_name, "event", 5) != 0) continue;
+            std::string path = std::string("/dev/input/") + ent->d_name;
+            int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK);
+            if (fd >= 0) {
+                evdev_fds_.push_back(fd);
+            }
+        }
+        ::closedir(dir);
+        monitors_ = enumerate_monitors();
+        return true;
+    }
+
+    void poll_evdev_fallback() {
+        struct input_event ev{};
+        for (int fd : evdev_fds_) {
+            while (::read(fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
+                if (ev.type == EV_REL && remote_capture_ && callbacks_.on_remote_pointer_delta) {
+                    if (ev.code == REL_X) callbacks_.on_remote_pointer_delta(ev.value, 0.0);
+                    else if (ev.code == REL_Y) callbacks_.on_remote_pointer_delta(0.0, ev.value);
+                }
+            }
+        }
+    }
+
+    HookCallbacks callbacks_;
+    Display* dpy_ = nullptr;
+    Window root_ = 0;
+    Cursor blank_cursor_ = 0;
+    int xi_opcode_ = 0;
+    bool xi2_ready_ = false;
+    bool xfixes_ready_ = false;
+    bool xfixes_hidden_ = false;
+    bool pointer_grabbed_ = false;
+    bool keyboard_grabbed_ = false;
+    bool is_wayland_ = false;
+    bool remote_capture_ = false;
+    bool verbose_ = false;
+    bool warp_in_flight_ = false;
+    unsigned long remote_warp_serial_ = 0;
+    std::chrono::steady_clock::time_point warp_ignore_until_{};
+    int last_q_x_ = 0;
+    int last_q_y_ = 0;
+    int remote_last_x_ = 960;
+    int remote_last_y_ = 540;
+    int center_x_ = 960;
+    int center_y_ = 540;
+    std::vector<ScreenNode> monitors_;
+    std::vector<int> evdev_fds_;
+};
+
+} // namespace
+
+std::unique_ptr<IInputHook> create_platform_input_hook() {
+    return std::make_unique<LinuxInputHook>();
+}
+
+} // namespace nethrlink::desktop
