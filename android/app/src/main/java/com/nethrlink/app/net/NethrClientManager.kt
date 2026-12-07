@@ -201,6 +201,23 @@ class NethrClientManager internal constructor(
         }
     }
 
+    fun sendClipboard(text: String) {
+        if (text.isEmpty()) return
+        val sess = currentSession ?: return
+        if (sess.tcpSocket.isClosed) return
+        scope.launch {
+            runCatching {
+                val out = sess.tcpSocket.getOutputStream()
+                sendTcpPacket(
+                    sess,
+                    out,
+                    NethrProto.MsgType.CLIPBOARD_SYNC,
+                    NethrProto.serializeText(text)
+                )
+            }
+        }
+    }
+
     fun disconnect() {
         val old: ClientSession?
         synchronized(sessionLock) {

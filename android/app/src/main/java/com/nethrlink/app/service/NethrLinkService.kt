@@ -20,11 +20,13 @@ import android.view.Display
 import androidx.core.app.NotificationCompat
 import com.nethrlink.app.MainActivity
 import com.nethrlink.app.R
+import com.nethrlink.app.accessibility.AdbInputBridge
 import com.nethrlink.app.accessibility.NethrAccessibilityService
 import com.nethrlink.app.net.InputDispatchListener
 import com.nethrlink.app.net.NethrClientManager
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.proto.NethrProto
+import java.lang.ref.WeakReference
 
 class NethrLinkService : Service(), InputDispatchListener {
 
@@ -32,6 +34,17 @@ class NethrLinkService : Service(), InputDispatchListener {
         const val CHANNEL_ID = "nethrlink_portal_channel"
         const val NOTIF_ID = 1001
         const val ACTION_DISCONNECT = "com.nethrlink.app.ACTION_DISCONNECT"
+
+        @Volatile
+        private var activeRef: WeakReference<NethrLinkService>? = null
+
+        fun syncClipboardToDesktop(text: String) {
+            activeRef?.get()?.let { svc ->
+                if (svc::clientManager.isInitialized) {
+                    svc.clientManager.sendClipboard(text)
+                }
+            }
+        }
     }
 
     inner class LocalBinder : Binder() {
@@ -64,9 +77,11 @@ class NethrLinkService : Service(), InputDispatchListener {
     override fun onCreate() {
         super.onCreate()
         isServiceDestroyed = false
+        activeRef = WeakReference(this)
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         displayManager?.registerDisplayListener(displayListener, mainHandler)
         CursorOverlayController.initialize(applicationContext)
+        AdbInputBridge.refreshAvailabilityAsync(force = true)
         clientManager = NethrClientManager(applicationContext, this)
         clientManager.startListeners()
         createNotificationChannel()
@@ -108,6 +123,7 @@ class NethrLinkService : Service(), InputDispatchListener {
 
     override fun onDestroy() {
         isServiceDestroyed = true
+        if (activeRef?.get() === this) activeRef = null
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         mainHandler.removeCallbacksAndMessages(null)
         if (::clientManager.isInitialized) {
