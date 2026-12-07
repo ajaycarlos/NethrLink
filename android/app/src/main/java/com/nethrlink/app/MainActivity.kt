@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hasOverlay = Settings.canDrawOverlays(this)
         hasAccessibility = NethrAccessibilityService.isRunning()
-        if (hasOverlay) {
+        if (hasOverlay || hasAccessibility) {
             linkService?.attachOverlayIfPermitted()
         }
     }

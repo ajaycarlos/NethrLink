@@ -10,6 +10,7 @@ import android.graphics.Path
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.proto.NethrProto
 import java.lang.ref.WeakReference
 
@@ -33,12 +34,14 @@ class NethrAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
+        CursorOverlayController.onAccessibilityHostChanged()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         if (current() === this) instanceRef = null
         dragActive = false
         dragPath = null
+        CursorOverlayController.onAccessibilityHostChanged()
         return super.onUnbind(intent)
     }
 
@@ -46,6 +49,7 @@ class NethrAccessibilityService : AccessibilityService() {
         if (current() === this) instanceRef = null
         dragActive = false
         dragPath = null
+        CursorOverlayController.onAccessibilityHostChanged()
         super.onDestroy()
     }
 
