@@ -185,3 +185,55 @@ TEST_CASE("InputStateMachine tracks remote pointer movement and emits ReleaseAll
     REQUIRE(saw_release);
     REQUIRE(saw_panic);
 }
+
+TEST_CASE("InputStateMachine tracks Ctrl, Alt, Super modifier chords accurately on press and release", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 300.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    // Ctrl+C chord
+    auto ctrl_down = sm.on_key_event(KeyCode::LeftCtrl, true);
+    REQUIRE(ctrl_down.size() == 1);
+    REQUIRE(has_modifier(ctrl_down[0].modifiers, Modifiers::Ctrl));
+
+    auto c_down = sm.on_key_event(KeyCode::C, true, 0);
+    REQUIRE(c_down.size() == 1);
+    REQUIRE(c_down[0].key == KeyCode::C);
+    REQUIRE(c_down[0].pressed == true);
+    REQUIRE(has_modifier(c_down[0].modifiers, Modifiers::Ctrl));
+
+    auto c_up = sm.on_key_event(KeyCode::C, false, 0);
+    REQUIRE(has_modifier(c_up[0].modifiers, Modifiers::Ctrl));
+    auto ctrl_up = sm.on_key_event(KeyCode::LeftCtrl, false);
+    REQUIRE(ctrl_up[0].modifiers == Modifiers::None);
+
+    // Alt+Tab chord (consecutive Tab while Alt stays held)
+    sm.on_key_event(KeyCode::LeftAlt, true);
+    auto tab1 = sm.on_key_event(KeyCode::Tab, true);
+    REQUIRE(has_modifier(tab1[0].modifiers, Modifiers::Alt));
+    sm.on_key_event(KeyCode::Tab, false);
+    auto tab2 = sm.on_key_event(KeyCode::Tab, true);
+    REQUIRE(has_modifier(tab2[0].modifiers, Modifiers::Alt));
+    sm.on_key_event(KeyCode::Tab, false);
+    auto alt_up = sm.on_key_event(KeyCode::LeftAlt, false);
+    REQUIRE(alt_up[0].modifiers == Modifiers::None);
+
+    // Super+D chord
+    sm.on_key_event(KeyCode::LeftSuper, true);
+    auto d_down = sm.on_key_event(KeyCode::D, true);
+    REQUIRE(has_modifier(d_down[0].modifiers, Modifiers::Super));
+    sm.on_key_event(KeyCode::D, false);
+    auto super_up = sm.on_key_event(KeyCode::LeftSuper, false);
+    REQUIRE(super_up[0].modifiers == Modifiers::None);
+}

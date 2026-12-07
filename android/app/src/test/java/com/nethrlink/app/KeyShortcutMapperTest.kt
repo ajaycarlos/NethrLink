@@ -1,0 +1,103 @@
+package com.nethrlink.app
+
+import android.view.KeyEvent
+import com.nethrlink.app.accessibility.KeyShortcutMapper
+import com.nethrlink.app.accessibility.KeyShortcutMapper.AccessibilityAction
+import com.nethrlink.app.accessibility.KeyShortcutMapper.HidKey
+import com.nethrlink.app.proto.NethrProto
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KeyShortcutMapperTest {
+
+    @Test
+    fun resolvesDesktopShortcutsForAccessibilityFallback() {
+        fun key(code: Int, mods: Int = 0, cp: Int = 0, pressed: Boolean = true) =
+            NethrProto.KeyEventPayload(keyCode = code, pressed = pressed, modifiers = mods, unicodeCp = cp)
+
+        assertEquals(
+            AccessibilityAction.SELECT_ALL,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.A, KeyShortcutMapper.MOD_CTRL, 'a'.code))
+        )
+        assertEquals(
+            AccessibilityAction.COPY,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.C, KeyShortcutMapper.MOD_CTRL, 'c'.code))
+        )
+        assertEquals(
+            AccessibilityAction.CUT,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.X, KeyShortcutMapper.MOD_CTRL, 'x'.code))
+        )
+        assertEquals(
+            AccessibilityAction.PASTE,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.V, KeyShortcutMapper.MOD_CTRL, 'v'.code))
+        )
+        assertEquals(
+            AccessibilityAction.UNDO,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.Z, KeyShortcutMapper.MOD_CTRL, 'z'.code))
+        )
+        assertEquals(
+            AccessibilityAction.RECENTS,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.TAB, KeyShortcutMapper.MOD_ALT))
+        )
+        assertEquals(
+            AccessibilityAction.HOME,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.D, KeyShortcutMapper.MOD_SUPER))
+        )
+        assertEquals(
+            AccessibilityAction.HOME,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.H, KeyShortcutMapper.MOD_SUPER))
+        )
+        assertEquals(
+            AccessibilityAction.NOTIFICATIONS,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.N, KeyShortcutMapper.MOD_SUPER))
+        )
+        assertEquals(
+            AccessibilityAction.BACK,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.ESCAPE))
+        )
+        assertEquals(
+            AccessibilityAction.BACK,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.LEFT, KeyShortcutMapper.MOD_ALT))
+        )
+        assertEquals(
+            AccessibilityAction.ENTER,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.ENTER))
+        )
+        assertEquals(
+            AccessibilityAction.BACKSPACE,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.BACKSPACE))
+        )
+        assertEquals(
+            AccessibilityAction.FORWARD_DELETE,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.DELETE))
+        )
+        assertEquals(
+            AccessibilityAction.INSERT_TEXT,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.A, KeyShortcutMapper.MOD_SHIFT, 'A'.code))
+        )
+        assertEquals(
+            AccessibilityAction.NONE,
+            KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.A, pressed = false, cp = 'a'.code))
+        )
+    }
+
+    @Test
+    fun mapsHidCodesAndModifiersToNativeAndroidKeyEvents() {
+        assertEquals(KeyEvent.KEYCODE_A, KeyShortcutMapper.toAndroidKeyCode(HidKey.A))
+        assertEquals(KeyEvent.KEYCODE_V, KeyShortcutMapper.toAndroidKeyCode(HidKey.V))
+        assertEquals(KeyEvent.KEYCODE_DEL, KeyShortcutMapper.toAndroidKeyCode(HidKey.BACKSPACE))
+        assertEquals(KeyEvent.KEYCODE_FORWARD_DEL, KeyShortcutMapper.toAndroidKeyCode(HidKey.DELETE))
+        assertEquals(KeyEvent.KEYCODE_TAB, KeyShortcutMapper.toAndroidKeyCode(HidKey.TAB))
+        assertEquals(KeyEvent.KEYCODE_ENTER, KeyShortcutMapper.toAndroidKeyCode(HidKey.ENTER))
+        assertEquals(KeyEvent.KEYCODE_DPAD_LEFT, KeyShortcutMapper.toAndroidKeyCode(HidKey.LEFT))
+
+        val meta = KeyShortcutMapper.toAndroidMetaState(
+            KeyShortcutMapper.MOD_CTRL or KeyShortcutMapper.MOD_ALT or KeyShortcutMapper.MOD_SHIFT or KeyShortcutMapper.MOD_SUPER
+        )
+        assertTrue((meta and KeyEvent.META_CTRL_ON) != 0)
+        assertTrue((meta and KeyEvent.META_ALT_ON) != 0)
+        assertTrue((meta and KeyEvent.META_SHIFT_ON) != 0)
+        assertTrue((meta and KeyEvent.META_META_ON) != 0)
+    }
+}
