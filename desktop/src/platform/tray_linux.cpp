@@ -4,6 +4,9 @@
 #include <gtk/gtk.h>
 #include <libayatana-appindicator/app-indicator.h>
 #endif
+#ifdef NETHRLINK_HAS_GIO
+#include <gio/gio.h>
+#endif
 
 namespace nethrlink::desktop {
 
@@ -96,7 +99,10 @@ public:
 #ifdef NETHRLINK_HAS_APPINDICATOR
         if (indicator_) {
             app_indicator_set_status(indicator_, APP_INDICATOR_STATUS_PASSIVE);
-            for (int i = 0; i < 16 && gtk_events_pending(); ++i) {
+            app_indicator_set_menu(indicator_, nullptr);
+            for (int i = 0; i < 32 && g_main_context_iteration(nullptr, FALSE); ++i) {
+            }
+            while (gtk_events_pending()) {
                 gtk_main_iteration_do(FALSE);
             }
             g_object_unref(indicator_);
@@ -109,9 +115,17 @@ public:
             g_object_unref(menu_);
             menu_ = nullptr;
         }
-        for (int i = 0; i < 16 && gtk_events_pending(); ++i) {
+        for (int i = 0; i < 32 && g_main_context_iteration(nullptr, FALSE); ++i) {
+        }
+        while (gtk_events_pending()) {
             gtk_main_iteration_do(FALSE);
         }
+#ifdef NETHRLINK_HAS_GIO
+        if (GDBusConnection* bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr)) {
+            g_dbus_connection_flush_sync(bus, nullptr, nullptr);
+            g_object_unref(bus);
+        }
+#endif
         initialized_ = false;
 #endif
     }

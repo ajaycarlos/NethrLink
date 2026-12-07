@@ -9,6 +9,13 @@ BUILD_DIR="${ROOT_DIR}/build-linux"
 DIST_DIR="${ROOT_DIR}/dist/linux"
 mkdir -p "$DIST_DIR" "${ROOT_DIR}/.tools"
 
+if [ "${1:-}" = "--purge" ]; then
+    "${ROOT_DIR}/scripts/purge_stale_artifacts.sh" --all
+else
+    "${ROOT_DIR}/scripts/purge_stale_artifacts.sh" --staging
+    rm -f "${DIST_DIR}/"*.deb "${DIST_DIR}/"*.AppImage "${DIST_DIR}/"*.tar.gz
+fi
+
 echo "==> [1/5] Generating assets..."
 python3 scripts/generate_assets.py
 

@@ -6,14 +6,23 @@ namespace nethrlink::desktop {
 
 class SingleInstanceGuard {
 public:
+    enum class IpcRequest {
+        None,
+        Show,
+        Quit,
+    };
+
     ~SingleInstanceGuard();
 
     // Returns true if this process is the primary instance.
-    // Returns false if another instance is already running (and notifies it to show its window).
+    // On Linux, cleanly terminates/replaces any prior running instance or stale AppImage
+    // so launching a new build never stacks duplicate tray icons.
     bool acquire_or_notify_existing();
 
-    // Non-blocking poll on primary instance; returns true if a secondary launch requested window show.
-    bool poll_show_request();
+    // Non-blocking poll on primary instance for SHOW/QUIT IPC requests.
+    IpcRequest poll_ipc_request();
+
+    bool poll_show_request() { return poll_ipc_request() == IpcRequest::Show; }
 
     void release();
 

@@ -32,8 +32,8 @@ bool SingleInstanceGuard::acquire_or_notify_existing() {
     return true;
 }
 
-bool SingleInstanceGuard::poll_show_request() {
-    return false;
+SingleInstanceGuard::IpcRequest SingleInstanceGuard::poll_ipc_request() {
+    return IpcRequest::None;
 }
 
 void SingleInstanceGuard::release() {

@@ -819,10 +819,17 @@ int DesktopApp::run() {
     int current_swap_interval = 1;
     while (!quit_requested_.load() && !g_sig_quit_requested) {
         Uint64 frame_start = SDL_GetTicks64();
-        if (single_instance_.poll_show_request()) {
-            window_visible_ = true;
-            SDL_ShowWindow(window);
-            SDL_RaiseWindow(window);
+        switch (single_instance_.poll_ipc_request()) {
+            case SingleInstanceGuard::IpcRequest::Show:
+                window_visible_ = true;
+                SDL_ShowWindow(window);
+                SDL_RaiseWindow(window);
+                break;
+            case SingleInstanceGuard::IpcRequest::Quit:
+                quit_requested_.store(true);
+                break;
+            case SingleInstanceGuard::IpcRequest::None:
+                break;
         }
 
         SDL_Event event;
@@ -992,6 +999,9 @@ int DesktopApp::run() {
         }
     }
 
+    // Remove the tray icon immediately on Quit before slower network/ADB teardown.
+    tray_->shutdown();
+    input_hook_->shutdown();
     save_layout();
     for (const auto& [did, port] : adb_forwarded_ports_) {
         for (const auto& d : devices_) {
@@ -1004,8 +1014,6 @@ int DesktopApp::run() {
     adb_forwarded_ports_.clear();
     adb_.stop();
     net_.stop();
-    tray_->shutdown();
-    input_hook_->shutdown();
     single_instance_.release();
 
     ImGui_ImplOpenGL3_Shutdown();
