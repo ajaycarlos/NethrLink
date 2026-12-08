@@ -52,4 +52,21 @@ class AdbInputBridgeTest {
         assertTrue(cmdsWithNewline.any { it.startsWith("KEY DOWN ${KeyEvent.KEYCODE_TAB}") })
         assertEquals("a\\nb\\tc\\\\", AdbInputBridge.encodeBridgeText("a\nb\tc\\"))
     }
+
+    @Test
+    fun handlesEmptyTextModifierReleaseAndNonPrintableFiltering() {
+        assertTrue(AdbInputBridge.buildTextCommands("").isEmpty())
+        assertTrue(AdbInputBridge.buildTextCommands("\u0007\u007F").isEmpty())
+
+        val shiftEnterUp = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = KeyShortcutMapper.HidKey.ENTER,
+                pressed = false,
+                modifiers = KeyShortcutMapper.MOD_SHIFT,
+                unicodeCp = 0
+            )
+        )
+        assertEquals(1, shiftEnterUp.size)
+        assertTrue(shiftEnterUp[0].startsWith("KEY UP ${KeyEvent.KEYCODE_ENTER} "))
+    }
 }
