@@ -326,4 +326,51 @@ class TextEditHelperTest {
         )
         assertEquals("Message", genuineText)
     }
+
+    @Test
+    fun selectsProperTextInjectionStrategyAcrossStandardAndCustomInputs() {
+        // Standard EditText / Compose field with ACTION_SET_TEXT support
+        assertEquals(
+            TextEditHelper.TextInjectionStrategy.SET_TEXT,
+            TextEditHelper.chooseTextInjectionStrategy(
+                isEditable = true,
+                supportsSetText = true,
+                supportsPaste = true,
+                isFocused = true
+            )
+        )
+
+        // Custom / WebView / Flutter / Compose node that rejects SET_TEXT but supports PASTE
+        assertEquals(
+            TextEditHelper.TextInjectionStrategy.CLIPBOARD_PASTE,
+            TextEditHelper.chooseTextInjectionStrategy(
+                isEditable = false,
+                supportsSetText = false,
+                supportsPaste = true,
+                isFocused = true
+            )
+        )
+
+        // Editable focused node that doesn't advertise explicit actions still tries SET_TEXT (+ paste fallback)
+        assertEquals(
+            TextEditHelper.TextInjectionStrategy.SET_TEXT,
+            TextEditHelper.chooseTextInjectionStrategy(
+                isEditable = true,
+                supportsSetText = false,
+                supportsPaste = false,
+                isFocused = true
+            )
+        )
+
+        // Non-editable unfocused view with no text or paste actions
+        assertEquals(
+            TextEditHelper.TextInjectionStrategy.NONE,
+            TextEditHelper.chooseTextInjectionStrategy(
+                isEditable = false,
+                supportsSetText = false,
+                supportsPaste = false,
+                isFocused = false
+            )
+        )
+    }
 }
