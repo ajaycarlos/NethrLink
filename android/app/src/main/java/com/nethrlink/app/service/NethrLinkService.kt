@@ -46,6 +46,12 @@ class NethrLinkService : Service(), InputDispatchListener {
             if (text.isEmpty()) return
             activeRef?.get()?.syncLocalClipboardIfNew(text)
         }
+
+        fun suppressLocalClipboardSync(durationMs: Long = 900L) {
+            val svc = activeRef?.get() ?: return
+            svc.suppressLocalClipboardUntilMs =
+                maxOf(svc.suppressLocalClipboardUntilMs, SystemClock.elapsedRealtime() + durationMs)
+        }
     }
 
     inner class LocalBinder : Binder() {
@@ -82,10 +88,14 @@ class NethrLinkService : Service(), InputDispatchListener {
     @Volatile
     private var lastSyncedLocalFileUri: String? = null
 
+    @Volatile
+    private var suppressLocalClipboardUntilMs: Long = 0L
+
     private var clipboardDebounceRunnable: Runnable? = null
 
     private val primaryClipListener = ClipboardManager.OnPrimaryClipChangedListener {
         if (isServiceDestroyed) return@OnPrimaryClipChangedListener
+        if (SystemClock.elapsedRealtime() < suppressLocalClipboardUntilMs) return@OnPrimaryClipChangedListener
         clipboardDebounceRunnable?.let { mainHandler.removeCallbacks(it) }
         val r = Runnable {
             if (isServiceDestroyed) return@Runnable
@@ -193,7 +203,9 @@ class NethrLinkService : Service(), InputDispatchListener {
 
     private fun syncLocalClipboardIfNew(text: String) {
         if (isServiceDestroyed || text.isEmpty()) return
-        val elapsed = SystemClock.elapsedRealtime() - lastRemoteClipboardAtMs
+        val now = SystemClock.elapsedRealtime()
+        if (now < suppressLocalClipboardUntilMs) return
+        val elapsed = now - lastRemoteClipboardAtMs
         if (text == lastRemoteClipboardText && elapsed < 2000L) return
         if (text == lastSyncedLocalClipboard) return
         lastSyncedLocalClipboard = text

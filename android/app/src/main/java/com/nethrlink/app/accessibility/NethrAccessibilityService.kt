@@ -2,6 +2,8 @@ package com.nethrlink.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -10,9 +12,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.os.SystemClock
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.proto.NethrProto
 import com.nethrlink.app.service.NethrLinkService
@@ -22,6 +27,8 @@ import java.util.concurrent.atomic.AtomicLong
 class NethrAccessibilityService : AccessibilityService() {
 
     companion object {
+        private const val TAG = "NethrAccessibilitySvc"
+
         @Volatile
         private var instanceRef: WeakReference<NethrAccessibilityService>? = null
 
@@ -310,21 +317,67 @@ class NethrAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun supportsAction(node: AccessibilityNodeInfo, actionId: Int): Boolean =
+        runCatching { node.actionList.any { it.id == actionId } }.getOrDefault(false)
+
+    private fun isTextInputCandidate(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isEnabled) return false
+        return node.isEditable ||
+            supportsAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT) ||
+            (node.isFocusable && supportsAction(node, AccessibilityNodeInfo.ACTION_PASTE))
+    }
+
+    private fun findFocusedDescendantInput(
+        node: AccessibilityNodeInfo,
+        depth: Int = 0,
+        requireFocused: Boolean = true
+    ): AccessibilityNodeInfo? {
+        if (depth > 18) return null
+        if (node.isVisibleToUser && isTextInputCandidate(node) && (!requireFocused || node.isFocused)) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = findFocusedDescendantInput(child, depth + 1, requireFocused)
+            if (found != null) return found
+        }
+        return null
+    }
+
+    private fun resolveInputFromFocus(focus: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (focus == null) return null
+        runCatching { focus.refresh() }
+        if (isTextInputCandidate(focus)) return focus
+        findFocusedDescendantInput(focus, depth = 0, requireFocused = true)?.let { return it }
+        return findFocusedDescendantInput(focus, depth = 0, requireFocused = false)
+    }
+
     private fun findFocusedInput(): AccessibilityNodeInfo? {
-        val primary = runCatching { rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
-            .getOrNull()
-        if (primary != null) {
-            runCatching { primary.refresh() }
-            if (primary.isEditable) return primary
+        val primaryRoot = runCatching { rootInActiveWindow }.getOrNull()
+        val primaryFocus = runCatching { primaryRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        resolveInputFromFocus(primaryFocus)?.let { return it }
+
+        val winList = runCatching { windows }.getOrNull()
+        if (winList != null) {
+            for (w in winList.asReversed()) {
+                if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
+                val wRoot = runCatching { w.root }.getOrNull() ?: continue
+                val focus = runCatching { wRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+                resolveInputFromFocus(focus)?.let { return it }
+            }
+            for (w in winList.asReversed()) {
+                if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+                    w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                ) {
+                    continue
+                }
+                val wRoot = runCatching { w.root }.getOrNull() ?: continue
+                findFocusedDescendantInput(wRoot, depth = 0, requireFocused = true)?.let { return it }
+            }
         }
 
-        val winList = runCatching { windows }.getOrNull() ?: return null
-        for (w in winList.asReversed()) {
-            val focus = runCatching { w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-            if (focus != null) {
-                runCatching { focus.refresh() }
-                if (focus.isEditable) return focus
-            }
+        if (primaryRoot != null) {
+            findFocusedDescendantInput(primaryRoot, depth = 0, requireFocused = true)?.let { return it }
         }
         return null
     }
@@ -440,24 +493,91 @@ class NethrAccessibilityService : AccessibilityService() {
 
     private fun insertTextAtCaret(text: String) {
         if (text.isEmpty()) return
-        val node = findFocusedInput() ?: return
-        val (existing, rawStart, rawEnd) = resolveLiveTextAndSelection(node)
-        val edit = TextEditHelper.insertAtSelection(existing, rawStart, rawEnd, text)
+        val node = findFocusedInput()
+        if (node == null) {
+            Log.w(TAG, "insertTextAtCaret dropped len=${text.length}: no focused input node found")
+            return
+        }
 
-        undoHistory.push(
-            TextEditHelper.UndoSnapshot(
-                windowId = node.windowId,
-                previousText = existing,
-                selStart = rawStart,
-                selEnd = rawEnd
-            )
+        val supportsSetText = supportsAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT)
+        val supportsPaste = supportsAction(node, AccessibilityNodeInfo.ACTION_PASTE)
+        val strategy = TextEditHelper.chooseTextInjectionStrategy(
+            isEditable = node.isEditable,
+            supportsSetText = supportsSetText,
+            supportsPaste = supportsPaste,
+            isFocused = node.isFocused
         )
 
-        if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
-            recordEditSession(node, existing, edit.newText, edit.cursorEnd)
-        } else {
-            clearOptimisticEditState()
+        if (strategy == TextEditHelper.TextInjectionStrategy.SET_TEXT) {
+            val (existing, rawStart, rawEnd) = resolveLiveTextAndSelection(node)
+            val edit = TextEditHelper.insertAtSelection(existing, rawStart, rawEnd, text)
+
+            undoHistory.push(
+                TextEditHelper.UndoSnapshot(
+                    windowId = node.windowId,
+                    previousText = existing,
+                    selStart = rawStart,
+                    selEnd = rawEnd
+                )
+            )
+
+            if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
+                recordEditSession(node, existing, edit.newText, edit.cursorEnd)
+                return
+            }
+            Log.w(
+                TAG,
+                "ACTION_SET_TEXT rejected by pkg=${node.packageName} cls=${node.className}; falling back to paste"
+            )
         }
+
+        clearOptimisticEditState()
+        if (strategy == TextEditHelper.TextInjectionStrategy.CLIPBOARD_PASTE ||
+            strategy == TextEditHelper.TextInjectionStrategy.SET_TEXT
+        ) {
+            pasteTextFallback(node, text)
+        }
+    }
+
+    private fun pasteTextFallback(node: AccessibilityNodeInfo, text: String): Boolean {
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        NethrLinkService.suppressLocalClipboardSync(900L)
+        val previousClip = runCatching { cb.primaryClip }.getOrNull()
+
+        val clip = ClipData.newPlainText("NethrLinkInput", text).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+        }
+        val clipSet = runCatching { cb.setPrimaryClip(clip) }.isSuccess
+        if (!clipSet) {
+            Log.w(TAG, "pasteTextFallback failed to set clipboard for pkg=${node.packageName}")
+            return false
+        }
+
+        if (!node.isFocused) {
+            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        }
+        val pasted = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)
+        if (!pasted) {
+            Log.w(
+                TAG,
+                "ACTION_PASTE fallback failed on pkg=${node.packageName} cls=${node.className} " +
+                    "editable=${node.isEditable} focused=${node.isFocused}"
+            )
+        }
+
+        if (previousClip != null) {
+            mainHandler.postDelayed({
+                runCatching {
+                    NethrLinkService.suppressLocalClipboardSync(900L)
+                    cb.setPrimaryClip(previousClip)
+                }
+            }, 180L)
+        }
+        return pasted
     }
 
     private fun backspaceFocusedNode() {

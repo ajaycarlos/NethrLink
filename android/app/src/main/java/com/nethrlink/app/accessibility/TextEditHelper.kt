@@ -10,6 +10,24 @@ import kotlin.math.min
  */
 object TextEditHelper {
 
+    enum class TextInjectionStrategy {
+        SET_TEXT,
+        CLIPBOARD_PASTE,
+        NONE
+    }
+
+    fun chooseTextInjectionStrategy(
+        isEditable: Boolean,
+        supportsSetText: Boolean,
+        supportsPaste: Boolean,
+        isFocused: Boolean
+    ): TextInjectionStrategy {
+        if (supportsSetText) return TextInjectionStrategy.SET_TEXT
+        if (supportsPaste) return TextInjectionStrategy.CLIPBOARD_PASTE
+        if (isEditable && isFocused) return TextInjectionStrategy.SET_TEXT
+        return TextInjectionStrategy.NONE
+    }
+
     data class EditResult(
         val newText: String,
         val cursorStart: Int,
