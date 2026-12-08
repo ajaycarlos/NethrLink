@@ -101,7 +101,9 @@ class NethrLinkService : Service(), InputDispatchListener {
             if (isServiceDestroyed) return@Runnable
             runCatching {
                 val cb = clipboardManager ?: return@runCatching
-                val item = cb.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return@runCatching
+                val primary = cb.primaryClip ?: return@runCatching
+                if (primary.description?.label?.toString() == "NethrLinkInput") return@runCatching
+                val item = primary.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return@runCatching
                 val uri = item.uri
                 if (uri != null) {
                     val uriStr = uri.toString()
