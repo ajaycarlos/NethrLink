@@ -1,5 +1,6 @@
 package com.nethrlink.app.accessibility
 
+import android.util.Log
 import com.nethrlink.app.proto.NethrProto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,6 +17,7 @@ import java.util.concurrent.atomic.AtomicLong
  * low-level InputManager / `KeyEvent` commands execute outside standard Accessibility limits.
  */
 object AdbInputBridge {
+    private const val TAG = "AdbInputBridge"
     private const val BRIDGE_PORT = 55129
     private const val PROBE_TTL_MS = 2500L
 
@@ -67,14 +69,7 @@ object AdbInputBridge {
         sendLineSync(cmd)
     }
 
-    /**
-     * Dispatches a native Android KeyEvent command over the ADB shell bridge if active.
-     * Returns true if queued for bridge delivery (with [onFallback] invoked if delivery fails);
-     * returns false immediately when no bridge daemon is active so Accessibility handles it inline.
-     */
-    fun dispatchKeyEvent(ev: NethrProto.KeyEventPayload, onFallback: () -> Unit): Boolean {
-        if (!isBridgeActiveCached()) return false
-
+    internal fun buildKeyEventCommands(ev: NethrProto.KeyEventPayload): List<String> {
         val cmds = mutableListOf<String>()
         val mappedKey = if (ev.keyCode > 0) KeyShortcutMapper.toAndroidKeyCode(ev.keyCode) else 0
         if (mappedKey != 0) {
@@ -90,34 +85,13 @@ object AdbInputBridge {
                 val ch = String(Character.toChars(ev.unicodeCp))
                 cmds.add("TEXT ${encodeBridgeText(ch)}")
             }
-        } else {
-            return false
         }
-
-        val epoch = sessionEpoch.get()
-        executor.execute {
-            if (epoch != sessionEpoch.get()) return@execute
-            for (cmd in cmds) {
-                if (!sendLineSync(cmd)) {
-                    bridgeActive.set(false)
-                    if (epoch == sessionEpoch.get()) {
-                        onFallback()
-                    }
-                    return@execute
-                }
-            }
-        }
-        return true
+        return cmds
     }
 
-    /**
-     * Dispatches text characters over the ADB shell bridge when active, using native keystrokes
-     * for mappable ASCII characters (avoiding IME/autocomplete replacement glitches) and `TEXT`
-     * commands for other printable sequences.
-     */
-    fun dispatchText(text: String, onFallback: () -> Unit): Boolean {
-        if (text.isEmpty() || !isBridgeActiveCached()) return false
-        val cmds = buildList {
+    internal fun buildTextCommands(text: String): List<String> {
+        if (text.isEmpty()) return emptyList()
+        return buildList {
             val pendingUnmapped = StringBuilder()
             fun flushUnmapped() {
                 if (pendingUnmapped.isNotEmpty()) {
@@ -137,6 +111,17 @@ object AdbInputBridge {
             }
             flushUnmapped()
         }
+    }
+
+    /**
+     * Dispatches a native Android KeyEvent command over the ADB shell bridge if active.
+     * Returns true if queued for bridge delivery (with [onFallback] invoked if delivery fails);
+     * returns false immediately when no bridge daemon is active so Accessibility handles it inline.
+     */
+    fun dispatchKeyEvent(ev: NethrProto.KeyEventPayload, onFallback: () -> Unit): Boolean {
+        if (!isBridgeActiveCached()) return false
+
+        val cmds = buildKeyEventCommands(ev)
         if (cmds.isEmpty()) return false
 
         val epoch = sessionEpoch.get()
@@ -144,6 +129,7 @@ object AdbInputBridge {
             if (epoch != sessionEpoch.get()) return@execute
             for (cmd in cmds) {
                 if (!sendLineSync(cmd)) {
+                    Log.w(TAG, "Bridge key command failed ($cmd); falling back to Accessibility")
                     bridgeActive.set(false)
                     if (epoch == sessionEpoch.get()) {
                         onFallback()
@@ -155,7 +141,34 @@ object AdbInputBridge {
         return true
     }
 
-    private fun encodeBridgeText(text: String): String =
+    /**
+     * Dispatches text characters over the ADB shell bridge when active, using native keystrokes
+     * for mappable ASCII characters (avoiding IME/autocomplete replacement glitches) and `TEXT`
+     * commands for other printable sequences.
+     */
+    fun dispatchText(text: String, onFallback: () -> Unit): Boolean {
+        if (text.isEmpty() || !isBridgeActiveCached()) return false
+        val cmds = buildTextCommands(text)
+        if (cmds.isEmpty()) return false
+
+        val epoch = sessionEpoch.get()
+        executor.execute {
+            if (epoch != sessionEpoch.get()) return@execute
+            for (cmd in cmds) {
+                if (!sendLineSync(cmd)) {
+                    Log.w(TAG, "Bridge text command failed ($cmd); falling back to Accessibility")
+                    bridgeActive.set(false)
+                    if (epoch == sessionEpoch.get()) {
+                        onFallback()
+                    }
+                    return@execute
+                }
+            }
+        }
+        return true
+    }
+
+    internal fun encodeBridgeText(text: String): String =
         text.replace("\\", "\\\\")
             .replace("\n", "\\n")
             .replace("\r", "\\r")
