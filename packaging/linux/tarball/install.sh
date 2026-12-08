@@ -17,4 +17,10 @@ if [ "$(id -u)" -eq 0 ] && [ -d /etc/udev/rules.d ]; then
     udevadm trigger --subsystem-match=usb || true
 fi
 
+if [ "$(id -u)" -eq 0 ] && command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+    ufw allow 55123/tcp comment "NethrLink Wi-Fi Control" || true
+    ufw allow 55124/udp comment "NethrLink Low-Latency Input" || true
+    ufw allow 55125/udp comment "NethrLink LAN Discovery" || true
+fi
+
 echo "NethrLink installed! Run 'nethrlink' or launch from your application menu."
