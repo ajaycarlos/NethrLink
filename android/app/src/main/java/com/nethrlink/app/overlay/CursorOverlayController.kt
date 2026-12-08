@@ -45,6 +45,7 @@ object CursorOverlayController {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val smoother = CursorMotionSmoother()
+    private val mainDispatchPending = AtomicBoolean(false)
     private val frameScheduled = AtomicBoolean(false)
     private val lifecycleGen = AtomicLong(0L)
 
@@ -64,6 +65,7 @@ object CursorOverlayController {
     private var attachedA11yRef: WeakReference<NethrAccessibilityService>? = null
     private var attachedAtMs: Long = 0L
     private var lastVerifiedEntryLogMs: Long = 0L
+    private var accessibilityHostBlocked: Boolean = false
 
     private val verifyVisibilityRunnable = Runnable {
         if (!serviceActive || !smoother.isTargetVisible()) return@Runnable
@@ -87,6 +89,7 @@ object CursorOverlayController {
             removeOverlayInternal()
             smoother.invalidateCommittedLayout()
             if (prevMode == HostMode.ACCESSIBILITY_OVERLAY && overlayOk) {
+                accessibilityHostBlocked = true
                 attachOverlayInternal(lx, ly, initialVisible = true, forceApplicationOverlay = true)
             } else {
                 ensureBestOverlayHost(initialX = lx, initialY = ly, initialVisible = true)
@@ -111,16 +114,39 @@ object CursorOverlayController {
     private var displayDensity = 1.5f
 
     private val frameCallback = Choreographer.FrameCallback { frameTimeNs ->
+        mainHandler.removeCallbacks(frameWatchdogRunnable)
         frameScheduled.set(false)
         onVSyncFrame(frameTimeNs)
+    }
+
+    private val frameWatchdogRunnable = Runnable {
+        if (!serviceActive) {
+            frameScheduled.set(false)
+            return@Runnable
+        }
+        if (frameScheduled.compareAndSet(true, false)) {
+            onVSyncFrame(System.nanoTime())
+        }
+    }
+
+    private val mainDispatchRunnable = Runnable {
+        mainDispatchPending.set(false)
+        if (!serviceActive) return@Runnable
+        mainChoreographer?.removeFrameCallback(frameCallback)
+        mainHandler.removeCallbacks(frameWatchdogRunnable)
+        frameScheduled.set(false)
+        onVSyncFrame(System.nanoTime())
     }
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
         val gen = lifecycleGen.incrementAndGet()
         serviceActive = true
+        mainDispatchPending.set(false)
+        frameScheduled.set(false)
         val setup = Runnable {
             if (!serviceActive || lifecycleGen.get() != gen) return@Runnable
+            accessibilityHostBlocked = false
             mainChoreographer = Choreographer.getInstance()
             refreshDisplayBounds()
             ensureBestOverlayHost(initialVisible = false)
@@ -140,8 +166,12 @@ object CursorOverlayController {
         }
         mainHandler.post {
             if (!serviceActive) return@post
+            accessibilityHostBlocked = false
+            mainDispatchPending.set(false)
             mainChoreographer = mainChoreographer ?: Choreographer.getInstance()
             mainChoreographer?.removeFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            mainHandler.removeCallbacks(mainDispatchRunnable)
             refreshDisplayBounds()
             smoother.invalidateCommittedLayout()
             frameScheduled.set(false)
@@ -154,7 +184,7 @@ object CursorOverlayController {
                 initialVisible = wantVisible
             )
             if (wantVisible) {
-                scheduleNextFrame()
+                scheduleNextChoreographerFrameOnMain()
             }
         }
     }
@@ -162,10 +192,14 @@ object CursorOverlayController {
     fun shutdown() {
         val gen = lifecycleGen.incrementAndGet()
         serviceActive = false
+        mainDispatchPending.set(false)
         frameScheduled.set(false)
         val cleanup = Runnable {
             if (lifecycleGen.get() != gen) return@Runnable
+            accessibilityHostBlocked = false
             mainHandler.removeCallbacks(verifyVisibilityRunnable)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            mainHandler.removeCallbacks(mainDispatchRunnable)
             mainChoreographer?.removeFrameCallback(frameCallback)
             removeOverlayInternal()
         }
@@ -180,6 +214,7 @@ object CursorOverlayController {
         if (!serviceActive) return
         mainHandler.post {
             if (!serviceActive) return@post
+            accessibilityHostBlocked = false
             val a11y = NethrAccessibilityService.current()
             val desired = resolveDesiredHostMode(a11y != null)
             val a11yInstanceChanged = a11y != null && attachedA11yRef?.get() !== a11y
@@ -238,7 +273,7 @@ object CursorOverlayController {
             mainHandler.removeCallbacks(verifyVisibilityRunnable)
             mainHandler.postDelayed(verifyVisibilityRunnable, 90L)
         }
-        scheduleNextFrame()
+        requestMainCursorDispatch()
     }
 
     fun attachIfPermitted() {
@@ -249,22 +284,26 @@ object CursorOverlayController {
         }
     }
 
-    private fun scheduleNextFrame() {
+    private fun requestMainCursorDispatch() {
+        if (!serviceActive) return
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            mainDispatchPending.set(false)
+            mainChoreographer?.removeFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            frameScheduled.set(false)
+            onVSyncFrame(System.nanoTime())
+        } else if (mainDispatchPending.compareAndSet(false, true)) {
+            mainHandler.post(mainDispatchRunnable)
+        }
+    }
+
+    private fun scheduleNextChoreographerFrameOnMain() {
         if (!serviceActive) return
         if (frameScheduled.compareAndSet(false, true)) {
-            val ch = mainChoreographer
-            if (ch != null) {
-                ch.postFrameCallback(frameCallback)
-            } else {
-                mainHandler.post {
-                    if (!serviceActive) {
-                        frameScheduled.set(false)
-                        return@post
-                    }
-                    val inst = mainChoreographer ?: Choreographer.getInstance().also { mainChoreographer = it }
-                    inst.postFrameCallback(frameCallback)
-                }
-            }
+            val ch = mainChoreographer ?: Choreographer.getInstance().also { mainChoreographer = it }
+            ch.postFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            mainHandler.postDelayed(frameWatchdogRunnable, 34L)
         }
     }
 
@@ -273,6 +312,9 @@ object CursorOverlayController {
 
         val step = smoother.stepFrame(frameTimeNs)
         if (!step.visible) {
+            mainChoreographer?.removeFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            frameScheduled.set(false)
             if (step.visibilityChanged || cursorView != null) {
                 mainHandler.removeCallbacks(verifyVisibilityRunnable)
                 // Detach cleanly on LocalPc return so the Surface/ViewRootImpl is never left
@@ -284,13 +326,10 @@ object CursorOverlayController {
         }
 
         val currentView = cursorView
-        val needsFreshAttach = currentView == null ||
-            shouldUpgradeToAccessibilityHost() ||
-            isViewStaleDetached() ||
-            currentView.visibility != View.VISIBLE ||
-            currentView.windowToken == null ||
-            currentView.display == null
+        val needsFreshAttach = !isViewHealthyOrAttaching(currentView) ||
+            shouldUpgradeToAccessibilityHost()
 
+        var attachedThisFrame = false
         if (needsFreshAttach) {
             if (currentView != null) {
                 removeOverlayInternal()
@@ -301,6 +340,7 @@ object CursorOverlayController {
                 initialY = step.layoutY,
                 initialVisible = true
             )
+            attachedThisFrame = (cursorView != null)
         }
 
         val view = cursorView ?: return
@@ -323,7 +363,7 @@ object CursorOverlayController {
             view.invalidate()
         }
 
-        if (step.layoutChanged || sizeChanged) {
+        if ((!attachedThisFrame && step.layoutChanged) || sizeChanged) {
             params.x = step.layoutX
             params.y = step.layoutY
             params.alpha = 1.0f
@@ -341,13 +381,23 @@ object CursorOverlayController {
         NethrAccessibilityService.current()?.handlePointerMove(step.pxX, step.pxY)
 
         if (step.keepAnimating) {
-            scheduleNextFrame()
+            scheduleNextChoreographerFrameOnMain()
         }
     }
 
     private fun shouldUpgradeToAccessibilityHost(): Boolean {
+        if (accessibilityHostBlocked) return false
         val a11y = NethrAccessibilityService.current() ?: return false
         return hostMode != HostMode.ACCESSIBILITY_OVERLAY || attachedA11yRef?.get() !== a11y
+    }
+
+    private fun isViewHealthyOrAttaching(v: CursorOverlayView?): Boolean {
+        if (v == null || v.visibility != View.VISIBLE) return false
+        val ageMs = SystemClock.elapsedRealtime() - attachedAtMs
+        if (ageMs > 350L && (!v.isAttachedToWindow || v.windowToken == null || v.display == null)) {
+            return false
+        }
+        return true
     }
 
     private fun isViewStaleDetached(): Boolean {
@@ -364,7 +414,7 @@ object CursorOverlayController {
     }
 
     private fun resolveDesiredHostMode(a11yRunning: Boolean): HostMode {
-        if (a11yRunning) return HostMode.ACCESSIBILITY_OVERLAY
+        if (a11yRunning && !accessibilityHostBlocked) return HostMode.ACCESSIBILITY_OVERLAY
         val ctx = appContext ?: return HostMode.NONE
         return if (Settings.canDrawOverlays(ctx)) HostMode.APPLICATION_OVERLAY else HostMode.NONE
     }
@@ -387,7 +437,12 @@ object CursorOverlayController {
         if (cursorView != null) {
             removeOverlayInternal()
         }
-        attachOverlayInternal(initialX, initialY, initialVisible)
+        attachOverlayInternal(
+            initialX = initialX,
+            initialY = initialY,
+            initialVisible = initialVisible,
+            forceApplicationOverlay = (desired == HostMode.APPLICATION_OVERLAY)
+        )
     }
 
     private fun attachOverlayInternal(

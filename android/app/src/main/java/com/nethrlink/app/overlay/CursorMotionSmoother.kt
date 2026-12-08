@@ -44,6 +44,7 @@ class CursorMotionSmoother(
     private var lastCommittedVisible = false
     private var lastCommittedLayoutX = Int.MIN_VALUE
     private var lastCommittedLayoutY = Int.MIN_VALUE
+    private var forceLayoutEmit = false
 
     fun setDisplayMetrics(widthPx: Int, heightPx: Int, displayDensity: Float) {
         synchronized(lock) {
@@ -88,6 +89,7 @@ class CursorMotionSmoother(
                 targetVisible = false
                 hasTargetSample = false
                 lastFrameTimeNs = 0L
+                forceLayoutEmit = false
                 return false
             }
             val enteredVisible = !targetVisible
@@ -99,6 +101,7 @@ class CursorMotionSmoother(
                 renderPxY = py
                 hasTargetSample = true
                 lastFrameTimeNs = 0L
+                forceLayoutEmit = true
             }
             targetVisible = true
             return enteredVisible
@@ -110,6 +113,7 @@ class CursorMotionSmoother(
             lastCommittedLayoutX = Int.MIN_VALUE
             lastCommittedLayoutY = Int.MIN_VALUE
             lastCommittedVisible = false
+            forceLayoutEmit = true
         }
     }
 
@@ -162,10 +166,12 @@ class CursorMotionSmoother(
             val layoutY = (renderPxY - hotspotPx).roundToInt()
 
             val visChanged = !lastCommittedVisible
-            val layoutChanged = visChanged ||
+            val layoutChanged = forceLayoutEmit ||
+                visChanged ||
                 layoutX != lastCommittedLayoutX ||
                 layoutY != lastCommittedLayoutY
 
+            forceLayoutEmit = false
             lastCommittedVisible = true
             lastCommittedLayoutX = layoutX
             lastCommittedLayoutY = layoutY
