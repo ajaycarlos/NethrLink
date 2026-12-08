@@ -607,12 +607,16 @@ public:
                     if (!remote_capture_) break;
                     bool down = (ev.type == ButtonPress);
                     if (ev.xbutton.button == 4 && down) {
+                        // X11 Button 4 = wheel up (scroll viewport up -> +dy)
                         if (callbacks_.on_scroll) callbacks_.on_scroll(0.0, 1.0);
                     } else if (ev.xbutton.button == 5 && down) {
+                        // X11 Button 5 = wheel down (scroll viewport down -> -dy)
                         if (callbacks_.on_scroll) callbacks_.on_scroll(0.0, -1.0);
                     } else if (ev.xbutton.button == 6 && down) {
+                        // X11 Button 6 = horizontal scroll left (viewport left / pan content right -> -dx)
                         if (callbacks_.on_scroll) callbacks_.on_scroll(-1.0, 0.0);
                     } else if (ev.xbutton.button == 7 && down) {
+                        // X11 Button 7 = horizontal scroll right (viewport right / pan content left -> +dx)
                         if (callbacks_.on_scroll) callbacks_.on_scroll(1.0, 0.0);
                     } else {
                         MouseButton btn = MouseButton::Left;

@@ -203,6 +203,8 @@ std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_
     if (owner_ != ControlOwner::RemoteAndroid) {
         return {};
     }
+    // Canonical scroll sign: +raw_dx = scroll viewport right, -raw_dx = scroll viewport left;
+    // +raw_dy = scroll viewport up (wheel away), -raw_dy = scroll viewport down (wheel toward user).
     InputAction a;
     a.type = InputAction::Type::PointerScroll;
     a.target_device_id = active_screen_id_;

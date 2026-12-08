@@ -237,3 +237,48 @@ TEST_CASE("InputStateMachine tracks Ctrl, Alt, Super modifier chords accurately 
     auto super_up = sm.on_key_event(KeyCode::LeftSuper, false);
     REQUIRE(super_up[0].modifiers == Modifiers::None);
 }
+
+TEST_CASE("InputStateMachine preserves canonical horizontal and vertical scroll sign convention", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 300.0);
+
+    // Scroll ignored while LocalPc owns input
+    REQUIRE(sm.on_scroll(-1.0, 1.0).empty());
+
+    // Enter RemoteAndroid
+    sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    // Horizontal left (-1.0) -> dx = -120; horizontal right (+1.0) -> dx = +120
+    auto left = sm.on_scroll(-1.0, 0.0);
+    REQUIRE(left.size() == 1);
+    REQUIRE(left[0].type == InputAction::Type::PointerScroll);
+    REQUIRE(left[0].dx == -120);
+    REQUIRE(left[0].dy == 0);
+
+    auto right = sm.on_scroll(1.0, 0.0);
+    REQUIRE(right.size() == 1);
+    REQUIRE(right[0].dx == 120);
+    REQUIRE(right[0].dy == 0);
+
+    // Vertical up (+1.0) -> dy = +120; vertical down (-1.0) -> dy = -120
+    auto up = sm.on_scroll(0.0, 1.0);
+    REQUIRE(up.size() == 1);
+    REQUIRE(up[0].dx == 0);
+    REQUIRE(up[0].dy == 120);
+
+    auto down = sm.on_scroll(0.0, -1.0);
+    REQUIRE(down.size() == 1);
+    REQUIRE(down[0].dx == 0);
+    REQUIRE(down[0].dy == -120);
+}
