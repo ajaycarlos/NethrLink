@@ -123,6 +123,9 @@ TEST_CASE("Pairing PIN and HMAC proof verify properly", "[crypto]") {
     if (pin != "000000") {
         REQUIRE_FALSE(crypto::constant_time_equal(proof, wrong));
     }
+
+    const std::string uri = crypto::build_pairing_uri("192.168.93.99", 41234, "654321", "deadbeef");
+    REQUIRE(uri == "nethrlink://pair?host=192.168.93.99&port=41234&pin=654321&token=deadbeef");
 }
 
 TEST_CASE("NethrProto file transfer packets and Sha256Stream round-trip cleanly", "[protocol][file]") {
