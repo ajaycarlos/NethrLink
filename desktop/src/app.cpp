@@ -152,13 +152,41 @@ void DesktopApp::regenerate_pairing() {
     crypto::random_bytes(tok);
     pairing_.pin = crypto::generate_pin();
     pairing_.session_token_hex = crypto::to_hex(tok);
-    pairing_.local_ip = NetTransportServer::detect_local_lan_ip();
-    pairing_.tcp_port = 55123;
-    pairing_.udp_port = 55124;
+    std::string ip = net_.current_local_ip();
+    if (ip.empty() || ip == "127.0.0.1") {
+        ip = NetTransportServer::detect_local_lan_ip();
+    }
+    pairing_.local_ip = ip;
+    pairing_.tcp_port = net_.bound_tcp_port() > 0 ? net_.bound_tcp_port() : 55123;
+    pairing_.udp_port = net_.bound_udp_port() > 0 ? net_.bound_udp_port() : 55124;
     pairing_.qr_uri = crypto::build_pairing_uri(
         pairing_.local_ip, pairing_.tcp_port, pairing_.pin, pairing_.session_token_hex
     );
     net_.update_pairing(pairing_);
+}
+
+void DesktopApp::sync_pairing_endpoint() {
+    std::string live_ip = net_.current_local_ip();
+    if (live_ip.empty() || live_ip == "127.0.0.1") {
+        live_ip = NetTransportServer::detect_local_lan_ip();
+    }
+    const uint16_t live_tcp = net_.bound_tcp_port() > 0 ? net_.bound_tcp_port() : pairing_.tcp_port;
+    const uint16_t live_udp = net_.bound_udp_port() > 0 ? net_.bound_udp_port() : pairing_.udp_port;
+    if (live_ip != pairing_.local_ip || live_tcp != pairing_.tcp_port || live_udp != pairing_.udp_port) {
+        pairing_.local_ip = live_ip;
+        pairing_.tcp_port = live_tcp;
+        pairing_.udp_port = live_udp;
+        pairing_.qr_uri = crypto::build_pairing_uri(
+            pairing_.local_ip, pairing_.tcp_port, pairing_.pin, pairing_.session_token_hex
+        );
+        net_.update_pairing(pairing_);
+    }
+}
+
+void DesktopApp::refresh_firewall_status() {
+    const uint16_t tcp_p = net_.bound_tcp_port() > 0 ? net_.bound_tcp_port() : pairing_.tcp_port;
+    const uint16_t udp_p = net_.bound_udp_port() > 0 ? net_.bound_udp_port() : pairing_.udp_port;
+    firewall_status_ = NetTransportServer::check_firewall_status(tcp_p, udp_p);
 }
 
 void DesktopApp::update_tray_indicator() {
@@ -722,15 +750,9 @@ int DesktopApp::run() {
         });
     };
     net_.start(pairing_, net_cbs);
-    if (net_.bound_tcp_port() != pairing_.tcp_port || net_.bound_udp_port() != pairing_.udp_port) {
-        pairing_.tcp_port = net_.bound_tcp_port();
-        pairing_.udp_port = net_.bound_udp_port();
-        pairing_.qr_uri = crypto::build_pairing_uri(
-            pairing_.local_ip, pairing_.tcp_port, pairing_.pin, pairing_.session_token_hex
-        );
-        net_.update_pairing(pairing_);
-    }
-    log_verbose("NetTransportServer started (tcp=%u udp=%u)", net_.bound_tcp_port(), net_.bound_udp_port());
+    sync_pairing_endpoint();
+    refresh_firewall_status();
+    log_verbose("NetTransportServer started (tcp=%u udp=%u ip=%s)", net_.bound_tcp_port(), net_.bound_udp_port(), pairing_.local_ip.c_str());
 
     // Start ADB polling
     adb_.start([this](std::vector<ManagedDevice> usb_list) {
@@ -811,6 +833,32 @@ int DesktopApp::run() {
                 if (d.connected) net_.send_clipboard(d.id, clip);
             }
         }
+    };
+    ui_actions.on_copy_firewall_cmd = [this]() {
+        if (!firewall_status_.fix_command.empty()) {
+            SDL_SetClipboardText(firewall_status_.fix_command.c_str());
+            firewall_feedback_ = "Command copied to clipboard.";
+        }
+    };
+    ui_actions.on_fix_firewall = [this]() {
+        if (firewall_fix_running_.exchange(true)) return;
+        const uint16_t tcp_p = pairing_.tcp_port;
+        const uint16_t udp_p = pairing_.udp_port;
+        firewall_feedback_ = "Waiting for authentication...";
+        std::thread([this, tcp_p, udp_p]() {
+            std::string msg;
+            bool ok = NetTransportServer::try_allow_firewall_ports(tcp_p, udp_p, msg);
+            enqueue_ui_task([this, ok, msg]() {
+                firewall_fix_running_.store(false);
+                firewall_feedback_ = msg;
+                if (ok) {
+                    firewall_status_.rule_known_allowed = true;
+                    firewall_status_.summary = msg;
+                } else {
+                    refresh_firewall_status();
+                }
+            });
+        }).detach();
     };
     ui_actions.on_quit_app = [this]() { quit_requested_.store(true); };
 
@@ -954,7 +1002,23 @@ int DesktopApp::run() {
                     os_file_drag_active_, &tile_hitboxes_
                 );
 
-                ui::render_pairing_modal(config_.show_pairing_modal, pairing_, fonts, ui_actions);
+                if (config_.show_pairing_modal) {
+                    const auto now_tp = std::chrono::steady_clock::now();
+                    if (now_tp - last_endpoint_refresh_ >= std::chrono::milliseconds(1500)) {
+                        last_endpoint_refresh_ = now_tp;
+                        sync_pairing_endpoint();
+                        refresh_firewall_status();
+                    }
+                }
+                ui::render_pairing_modal(
+                    config_.show_pairing_modal,
+                    pairing_,
+                    firewall_status_,
+                    firewall_feedback_,
+                    firewall_fix_running_.load(),
+                    fonts,
+                    ui_actions
+                );
                 ui::render_usb_assistant_modal(config_.show_usb_assistant, adb_.adb_available(), devices_, fonts, ui_actions);
 
                 if (drop_target_modal_open_) {

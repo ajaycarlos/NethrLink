@@ -37,6 +37,8 @@ private:
     void disconnect_device(const std::string& device_id);
     void rotate_device(const std::string& device_id);
     void regenerate_pairing();
+    void sync_pairing_endpoint();
+    void refresh_firewall_status();
     void update_tray_indicator();
     void poll_clipboard_changes();
     void send_files_to_device(const std::string& device_id, const std::vector<std::string>& paths, uint16_t flags);
@@ -56,6 +58,10 @@ private:
     InputStateMachine state_machine_;
     PortalGlowState portal_glow_;
     PairingState pairing_;
+    FirewallStatus firewall_status_;
+    std::string firewall_feedback_;
+    std::atomic<bool> firewall_fix_running_{false};
+    std::chrono::steady_clock::time_point last_endpoint_refresh_{};
 
     std::vector<ManagedDevice> devices_;
     std::string selected_screen_id_;
