@@ -53,6 +53,7 @@ data class ConnectionUiState(
 interface InputDispatchListener {
     fun onCursorState(normX: Int, normY: Int, visible: Boolean)
     fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int)
+    /** Canonical scroll deltas (120 = 1 notch): deltaX < 0 scrolls left (content right), deltaY > 0 scrolls up (content down). */
     fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int)
     fun onKeyEvent(ev: NethrProto.KeyEventPayload)
     fun onTextUtf8(text: String) {}

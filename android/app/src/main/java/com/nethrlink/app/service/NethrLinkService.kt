@@ -224,6 +224,7 @@ class NethrLinkService : Service(), InputDispatchListener {
         }
     }
 
+    /** Forwards canonical desktop scroll deltas (`deltaX`, `deltaY`) to Android touch gesture dispatch. */
     override fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int) {
         val epoch = inputEpoch.get()
         mainHandler.post {

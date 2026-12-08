@@ -148,16 +148,18 @@ class NethrAccessibilityService : AccessibilityService() {
     }
 
     fun handleScroll(deltaX: Int, deltaY: Int, pxX: Float, pxY: Float) {
-        if (!isRunning() || !pxX.isFinite() || !pxY.isFinite()) return
-        val maxW = (resources.displayMetrics.widthPixels - 10).coerceAtLeast(60).toFloat()
-        val maxH = (resources.displayMetrics.heightPixels - 10).coerceAtLeast(160).toFloat()
-        val sx = pxX.coerceIn(50f, maxW)
-        val sy = pxY.coerceIn(150f, maxH)
-        val dx = (deltaX.toFloat() / 120f) * 260f
-        val dy = (deltaY.toFloat() / 120f) * 320f
+        if (!isRunning()) return
+        val seg = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = deltaX,
+            deltaY = deltaY,
+            pxX = pxX,
+            pxY = pxY,
+            screenWidth = resources.displayMetrics.widthPixels,
+            screenHeight = resources.displayMetrics.heightPixels
+        ) ?: return
         val path = Path().apply {
-            moveTo(sx, sy)
-            lineTo((sx + dx).coerceIn(10f, maxW), (sy + dy).coerceIn(10f, maxH))
+            moveTo(seg.startX, seg.startY)
+            lineTo(seg.endX, seg.endY)
         }
         dispatchStroke(path, 160L)
     }
