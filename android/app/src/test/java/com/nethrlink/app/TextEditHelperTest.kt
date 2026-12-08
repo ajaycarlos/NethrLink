@@ -487,4 +487,183 @@ class TextEditHelperTest {
             TextEditHelper.resolveEnterAction(shift = false, isMultiLine = true, supportsImeEnter = false)
         )
     }
+
+    @Test
+    fun stripsPlaceholderExposedInTextWhenHintIsNullAndShowingHintFalse() {
+        val sig = "android.widget.EditText@com.whatsapp:id/entry"
+        val viewId = "com.whatsapp:id/entry"
+
+        // Exact live WhatsApp empty field state: text="Message", hintText=null, isShowingHint=false,
+        // sel=(-1,-1), supportsSetSelection=false
+        val initial = TextEditHelper.extractEffectiveEditableText(
+            rawText = "Message",
+            hintText = null,
+            isShowingHint = false,
+            selStart = -1,
+            selEnd = -1,
+            session = null,
+            windowId = 31,
+            viewIdResourceName = viewId,
+            nodeSignature = sig,
+            isEditable = true,
+            isFocused = true,
+            supportsSetSelection = false
+        )
+        assertEquals("", initial)
+        assertEquals(
+            "Message",
+            TextEditHelper.detectPlaceholderText(
+                rawText = "Message",
+                hintText = null,
+                isShowingHint = false,
+                selStart = -1,
+                selEnd = -1,
+                session = null,
+                windowId = 31,
+                viewIdResourceName = viewId,
+                nodeSignature = sig,
+                isEditable = true,
+                isFocused = true,
+                supportsSetSelection = false
+            )
+        )
+
+        // First keystroke 'h' produces "h" (never "Messageh")
+        val firstEdit = TextEditHelper.insertAtSelection(initial, 0, 0, "h")
+        assertEquals("h", firstEdit.newText)
+
+        // Rapid second keystroke 'e' when node snapshot is briefly stale and still shows placeholder
+        val sessionAfterH = TextEditHelper.EditSessionState(
+            windowId = 31,
+            viewIdResourceName = viewId,
+            preText = "",
+            committedText = "h",
+            caretPos = 1,
+            updatedAtMs = 1000L,
+            nodeSignature = sig,
+            placeholderText = "Message"
+        )
+        val staleLive = TextEditHelper.extractEffectiveEditableText(
+            rawText = "Message",
+            hintText = null,
+            isShowingHint = false,
+            selStart = -1,
+            selEnd = -1,
+            session = sessionAfterH,
+            windowId = 31,
+            viewIdResourceName = viewId,
+            nodeSignature = sig,
+            isEditable = true,
+            isFocused = true,
+            supportsSetSelection = false
+        )
+        val resolvedSecond = TextEditHelper.resolveEffectiveEditState(
+            liveText = staleLive,
+            liveStart = 0,
+            liveEnd = 0,
+            windowId = 31,
+            viewIdResourceName = viewId,
+            session = sessionAfterH,
+            nowMs = 1080L,
+            isBrowserInput = false,
+            nodeSignature = sig
+        )
+        assertEquals(Triple("h", 1, 1), resolvedSecond)
+        assertEquals(
+            "he",
+            TextEditHelper.insertAtSelection(resolvedSecond.first, resolvedSecond.second, resolvedSecond.third, "e").newText
+        )
+
+        // Custom field reporting sel=(0,0) with no ACTION_SET_SELECTION and null hint
+        assertEquals(
+            "",
+            TextEditHelper.extractEffectiveEditableText(
+                rawText = "Type a message",
+                hintText = null,
+                isShowingHint = false,
+                selStart = 0,
+                selEnd = 0,
+                session = null,
+                windowId = 32,
+                viewIdResourceName = null,
+                nodeSignature = "EditText@0,100",
+                isEditable = true,
+                isFocused = true,
+                supportsSetSelection = false
+            )
+        )
+    }
+
+    @Test
+    fun preservesExistingUserMessageWhenCaretAtStartOrEndAndHandlesClearToPlaceholder() {
+        val sig = "android.widget.EditText@com.whatsapp:id/entry"
+        val viewId = "com.whatsapp:id/entry"
+
+        // Populated WhatsApp draft with caret at start (0,0) must NOT be treated as placeholder
+        assertEquals(
+            "hello",
+            TextEditHelper.extractEffectiveEditableText(
+                rawText = "hello",
+                hintText = "Message",
+                isShowingHint = false,
+                selStart = 0,
+                selEnd = 0,
+                session = null,
+                windowId = 31,
+                viewIdResourceName = viewId,
+                nodeSignature = sig,
+                isEditable = true,
+                isFocused = true,
+                supportsSetSelection = true
+            )
+        )
+
+        // Populated field in an app with hintText=null and caret at (0,0) + ACTION_SET_SELECTION
+        assertEquals(
+            "existing text",
+            TextEditHelper.extractEffectiveEditableText(
+                rawText = "existing text",
+                hintText = null,
+                isShowingHint = false,
+                selStart = 0,
+                selEnd = 0,
+                session = null,
+                windowId = 35,
+                viewIdResourceName = null,
+                nodeSignature = "EditText@10,20",
+                isEditable = true,
+                isFocused = true,
+                supportsSetSelection = true
+            )
+        )
+
+        // After user deletes all text back to "", WhatsApp re-renders "Message" with null hint & (-1,-1)
+        val cleared = TextEditHelper.EditSessionState(
+            windowId = 31,
+            viewIdResourceName = viewId,
+            preText = "h",
+            committedText = "",
+            caretPos = 0,
+            updatedAtMs = 2000L,
+            nodeSignature = sig,
+            placeholderText = "Message"
+        )
+        assertEquals(
+            "",
+            TextEditHelper.extractEffectiveEditableText(
+                rawText = "Message",
+                hintText = null,
+                isShowingHint = false,
+                selStart = -1,
+                selEnd = -1,
+                session = cleared,
+                windowId = 31,
+                viewIdResourceName = viewId,
+                nodeSignature = sig,
+                isEditable = true,
+                isFocused = true,
+                supportsSetSelection = false
+            )
+        )
+    }
 }
