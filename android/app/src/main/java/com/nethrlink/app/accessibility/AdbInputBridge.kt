@@ -29,12 +29,14 @@ object AdbInputBridge {
     private val lastProbeMs = AtomicLong(0L)
     private val probeInFlight = AtomicBoolean(false)
     private val sessionEpoch = AtomicLong(1L)
+    private val socketLock = Any()
 
     private var persistentSocket: Socket? = null
     private var persistentWriter: PrintWriter? = null
 
     fun resetSession() {
         sessionEpoch.incrementAndGet()
+        closePersistent()
     }
 
     fun refreshAvailabilityAsync(force: Boolean = false) {
@@ -175,8 +177,10 @@ object AdbInputBridge {
             .replace("\t", "\\t")
 
     private fun probeSync(): Boolean {
-        if (persistentSocket?.let { !it.isClosed && it.isConnected } == true) {
-            return true
+        synchronized(socketLock) {
+            if (persistentSocket?.let { !it.isClosed && it.isConnected && !it.isInputShutdown } == true) {
+                return true
+            }
         }
         return try {
             Socket().use { s ->
@@ -190,27 +194,30 @@ object AdbInputBridge {
     }
 
     private fun sendLineSync(cmd: String): Boolean {
-        return try {
-            val writer = ensureWriter() ?: return false
-            writer.println(cmd)
-            if (writer.checkError()) {
-                closePersistent()
-                false
-            } else {
-                true
+        synchronized(socketLock) {
+            repeat(2) { attempt ->
+                try {
+                    val writer = ensureWriterLocked() ?: return false
+                    writer.println(cmd)
+                    if (!writer.checkError()) {
+                        return true
+                    }
+                    closePersistentLocked()
+                } catch (_: Exception) {
+                    closePersistentLocked()
+                }
+                if (attempt == 1) return false
             }
-        } catch (_: Exception) {
-            closePersistent()
-            false
+            return false
         }
     }
 
-    private fun ensureWriter(): PrintWriter? {
+    private fun ensureWriterLocked(): PrintWriter? {
         persistentWriter?.let { w ->
             val s = persistentSocket
             if (s != null && !s.isClosed && s.isConnected) return w
         }
-        closePersistent()
+        closePersistentLocked()
         return try {
             val s = Socket().apply {
                 tcpNoDelay = true
@@ -221,12 +228,18 @@ object AdbInputBridge {
             persistentWriter = pw
             pw
         } catch (_: Exception) {
-            closePersistent()
+            closePersistentLocked()
             null
         }
     }
 
     private fun closePersistent() {
+        synchronized(socketLock) {
+            closePersistentLocked()
+        }
+    }
+
+    private fun closePersistentLocked() {
         runCatching { persistentWriter?.close() }
         runCatching { persistentSocket?.close() }
         persistentWriter = null
