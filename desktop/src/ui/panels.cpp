@@ -179,6 +179,9 @@ void render_device_manager_panel(
 void render_pairing_modal(
     bool& open,
     const PairingState& pairing,
+    const FirewallStatus& firewall,
+    const std::string& firewall_feedback,
+    bool firewall_fix_running,
     const UiFonts& fonts,
     const UiActions& actions
 ) {
@@ -188,28 +191,66 @@ void render_pairing_modal(
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(430, 500), ImGuiCond_Appearing);
+    const float modal_h = (firewall.active && !firewall.rule_known_allowed) ? 620.0f : 520.0f;
+    ImGui::SetNextWindowSize(ImVec2(450, modal_h), ImGuiCond_Appearing);
 
     if (ImGui::BeginPopupModal("Pair Android over Wi-Fi", &open, ImGuiWindowFlags_NoResize)) {
         ImGui::TextWrapped("Open NethrLink on your Android device and scan this QR code or enter the 6-digit PIN:");
         ImGui::Spacing();
 
-        float qr_size = 210.0f;
+        float qr_size = 200.0f;
         float avail_w = ImGui::GetContentRegionAvail().x;
         ImVec2 cursor = ImGui::GetCursorScreenPos();
         ImVec2 qr_pos(cursor.x + (avail_w - qr_size) * 0.5f, cursor.y);
         draw_qr_code(ImGui::GetWindowDrawList(), qr_pos, qr_size, pairing.qr_uri);
-        ImGui::Dummy(ImVec2(avail_w, qr_size + 12.0f));
+        ImGui::Dummy(ImVec2(avail_w, qr_size + 10.0f));
 
         if (fonts.mono) ImGui::PushFont(fonts.mono);
         ImGui::TextColored(kColTextMuted, "LAN Endpoint:");
         ImGui::SameLine();
-        ImGui::TextColored(kColTextPrimary, "%s:%u", pairing.local_ip.c_str(), pairing.tcp_port);
+        ImGui::TextColored(kColTextPrimary, "%s:%u (UDP %u)", pairing.local_ip.c_str(), pairing.tcp_port, pairing.udp_port);
 
         ImGui::TextColored(kColTextMuted, "Pairing PIN: ");
         ImGui::SameLine();
         ImGui::TextColored(kColActiveEmerald, "%s", pairing.pin.c_str());
         if (fonts.mono) ImGui::PopFont();
+
+        if (pairing.local_ip.empty() || pairing.local_ip == "127.0.0.1") {
+            ImGui::Spacing();
+            ImGui::TextColored(
+                kColWarningCrimson,
+                "No LAN IPv4 detected. Connect PC & Android to the same Wi-Fi/hotspot."
+            );
+        }
+
+        if (firewall.active && !firewall.rule_known_allowed) {
+            ImGui::Spacing();
+            ImGui::BeginChild("FirewallNotice", ImVec2(0, 118), true);
+            ImGui::TextColored(kColWarningCrimson, "Firewall Diagnostic (%s):", firewall.backend.c_str());
+            ImGui::TextWrapped("%s", firewall.summary.c_str());
+            if (!firewall.fix_command.empty()) {
+                if (fonts.mono) ImGui::PushFont(fonts.mono);
+                ImGui::TextColored(kColTextMuted, "%s", firewall.fix_command.c_str());
+                if (fonts.mono) ImGui::PopFont();
+            }
+            if (!firewall_feedback.empty()) {
+                ImGui::TextColored(kColActiveEmerald, "%s", firewall_feedback.c_str());
+            }
+            if (firewall.can_elevate_fix) {
+                if (firewall_fix_running) ImGui::BeginDisabled();
+                if (ImGui::SmallButton(firewall_fix_running ? "Applying UFW Rule..." : "Allow Ports in UFW...")) {
+                    if (actions.on_fix_firewall) actions.on_fix_firewall();
+                }
+                if (firewall_fix_running) ImGui::EndDisabled();
+                ImGui::SameLine();
+            }
+            if (!firewall.fix_command.empty()) {
+                if (ImGui::SmallButton("Copy Command")) {
+                    if (actions.on_copy_firewall_cmd) actions.on_copy_firewall_cmd();
+                }
+            }
+            ImGui::EndChild();
+        }
 
         ImGui::Spacing();
         if (ImGui::Button("Regenerate PIN", ImVec2(160, 0))) {

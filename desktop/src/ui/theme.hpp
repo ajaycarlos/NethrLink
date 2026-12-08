@@ -48,6 +48,8 @@ struct UiActions {
     std::function<void(const std::string& device_id)> on_paste_copied_files;
     std::function<void(const std::string& device_id, uint32_t transfer_id)> on_cancel_transfer;
     std::function<void()> on_sync_clipboard_now;
+    std::function<void()> on_copy_firewall_cmd;
+    std::function<void()> on_fix_firewall;
     std::function<void()> on_quit_app;
 };
 
@@ -81,6 +83,9 @@ void render_device_manager_panel(
 void render_pairing_modal(
     bool& open,
     const PairingState& pairing,
+    const FirewallStatus& firewall,
+    const std::string& firewall_feedback,
+    bool firewall_fix_running,
     const UiFonts& fonts,
     const UiActions& actions
 );
