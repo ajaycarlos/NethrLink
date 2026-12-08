@@ -14,6 +14,7 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <dirent.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/prctl.h>
@@ -88,6 +89,25 @@ std::string run_command_capture(const std::string& cmd, int& exit_code, const st
         ::dup2(pipefd[1], STDOUT_FILENO);
         ::dup2(pipefd[1], STDERR_FILENO);
         ::close(pipefd[1]);
+        // Never leak parent TCP/UDP sockets into the spawned adb server daemon.
+        if (DIR* d = ::opendir("/proc/self/fd")) {
+            int dir_fd = ::dirfd(d);
+            struct dirent* ent = nullptr;
+            while ((ent = ::readdir(d)) != nullptr) {
+                char* endp = nullptr;
+                long fd = std::strtol(ent->d_name, &endp, 10);
+                if (endp != ent->d_name && *endp == '\0' && fd >= 3 && fd != dir_fd) {
+                    ::close(static_cast<int>(fd));
+                }
+            }
+            ::closedir(d);
+        } else {
+            long max_fd = ::sysconf(_SC_OPEN_MAX);
+            if (max_fd <= 0 || max_fd > 4096) max_fd = 1024;
+            for (int fd = 3; fd < static_cast<int>(max_fd); ++fd) {
+                ::close(fd);
+            }
+        }
         ::execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
         ::_exit(127);
     }
@@ -197,6 +217,11 @@ void AdbManager::trigger_scan_now() {
 }
 
 bool AdbManager::forward_device(const std::string& serial, uint16_t local_port, uint16_t remote_port) {
+    // Keep 55123/55124 reserved for the Wi-Fi LAN listener; ADB forwards only use 127.0.0.1 ephemeral range.
+    if (local_port == 55123 || local_port == 55124) {
+        std::fprintf(stderr, "[NethrLink][ADB] refusing to bind adb forward on reserved Wi-Fi port %u\n", local_port);
+        return false;
+    }
     int code = -1;
     std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
                       " forward tcp:" + std::to_string(local_port) +
