@@ -89,8 +89,32 @@ object TextEditHelper {
         val committedText: String,
         val caretPos: Int,
         val updatedAtMs: Long,
-        val nodeSignature: String? = null
+        val nodeSignature: String? = null,
+        val placeholderText: String? = null
     )
+
+    private fun sessionMatchesNode(
+        session: EditSessionState?,
+        windowId: Int,
+        viewIdResourceName: String?,
+        nodeSignature: String?
+    ): Boolean {
+        if (session == null) return false
+        if (windowId != Int.MIN_VALUE && session.windowId != windowId) return false
+        if (session.viewIdResourceName != null &&
+            viewIdResourceName != null &&
+            session.viewIdResourceName != viewIdResourceName
+        ) {
+            return false
+        }
+        if (session.nodeSignature != null &&
+            nodeSignature != null &&
+            session.nodeSignature != nodeSignature
+        ) {
+            return false
+        }
+        return true
+    }
 
     private val browserPackageHints = listOf(
         "chrome",
@@ -150,50 +174,39 @@ object TextEditHelper {
         autocompleteWindowMs: Long = 3500L,
         nodeSignature: String? = null
     ): Triple<String, Int, Int> {
-        if (session == null || session.windowId != windowId) {
+        if (!sessionMatchesNode(session, windowId, viewIdResourceName, nodeSignature)) {
             return Triple(liveText, liveStart, liveEnd)
         }
-        if (session.viewIdResourceName != null &&
-            viewIdResourceName != null &&
-            session.viewIdResourceName != viewIdResourceName
-        ) {
-            return Triple(liveText, liveStart, liveEnd)
-        }
-        if (session.nodeSignature != null &&
-            nodeSignature != null &&
-            session.nodeSignature != nodeSignature
-        ) {
-            return Triple(liveText, liveStart, liveEnd)
+        val activeSession = session!!
+
+        val elapsedMs = nowMs - activeSession.updatedAtMs
+        if (elapsedMs in 0..staleCacheWindowMs && liveText == activeSession.preText) {
+            return Triple(activeSession.committedText, activeSession.caretPos, activeSession.caretPos)
         }
 
-        val elapsedMs = nowMs - session.updatedAtMs
-        if (elapsedMs in 0..staleCacheWindowMs && liveText == session.preText) {
-            return Triple(session.committedText, session.caretPos, session.caretPos)
-        }
-
-        if (liveText == session.committedText) {
+        if (liveText == activeSession.committedText) {
             return if (liveStart < 0 || liveEnd < 0) {
-                Triple(liveText, session.caretPos, session.caretPos)
+                Triple(liveText, activeSession.caretPos, activeSession.caretPos)
             } else {
                 Triple(liveText, liveStart, liveEnd)
             }
         }
 
         if (elapsedMs in 0..autocompleteWindowMs &&
-            session.committedText.isNotEmpty() &&
-            session.caretPos == session.committedText.length &&
-            liveText.length > session.committedText.length &&
-            liveText.startsWith(session.committedText)
+            activeSession.committedText.isNotEmpty() &&
+            activeSession.caretPos == activeSession.committedText.length &&
+            liveText.length > activeSession.committedText.length &&
+            liveText.startsWith(activeSession.committedText)
         ) {
             if (liveStart < 0 || liveEnd < 0) {
-                return Triple(session.committedText, session.caretPos, session.caretPos)
+                return Triple(activeSession.committedText, activeSession.caretPos, activeSession.caretPos)
             }
             val (s, e) = normalizeSelection(liveText.length, liveStart, liveEnd)
-            val isExplicitAutocompleteTail = (s == session.caretPos && e == liveText.length)
-            val isUnselectedAutocompleteSpan = (s == session.caretPos && e == session.caretPos)
+            val isExplicitAutocompleteTail = (s == activeSession.caretPos && e == liveText.length)
+            val isUnselectedAutocompleteSpan = (s == activeSession.caretPos && e == activeSession.caretPos)
             val isBrowserEndMovedSelection = isBrowserInput && (s == liveText.length && e == liveText.length)
             if (isExplicitAutocompleteTail || isUnselectedAutocompleteSpan || isBrowserEndMovedSelection) {
-                return Triple(session.committedText, session.caretPos, session.caretPos)
+                return Triple(activeSession.committedText, activeSession.caretPos, activeSession.caretPos)
             }
         }
 
@@ -263,29 +276,87 @@ object TextEditHelper {
         session: EditSessionState? = null,
         windowId: Int = Int.MIN_VALUE,
         viewIdResourceName: String? = null,
-        nodeSignature: String? = null
+        nodeSignature: String? = null,
+        isEditable: Boolean = true,
+        isFocused: Boolean = true,
+        supportsSetSelection: Boolean = true
     ): String {
         if (isShowingHint) return ""
         val txt = rawText ?: ""
         if (txt.isEmpty()) return ""
+
+        val matchesNode = sessionMatchesNode(session, windowId, viewIdResourceName, nodeSignature)
+        if (matchesNode && session != null) {
+            if (session.committedText.isNotEmpty() && session.committedText == txt) {
+                if (selStart > 0 || selEnd > 0 || supportsSetSelection) {
+                    return txt
+                }
+            }
+            if (session.committedText.isEmpty() && session.placeholderText != null &&
+                (txt == session.placeholderText || txt.trim() == session.placeholderText.trim())
+            ) {
+                return ""
+            }
+        }
+
         if (!hintText.isNullOrEmpty()) {
             val matchesHint = (txt == hintText || txt.trim() == hintText.trim())
             if (matchesHint) {
-                val activeSessionMatchesTxt = session != null &&
-                    (windowId == Int.MIN_VALUE || session.windowId == windowId) &&
-                    (session.viewIdResourceName == null ||
-                        viewIdResourceName == null ||
-                        session.viewIdResourceName == viewIdResourceName) &&
-                    (session.nodeSignature == null ||
-                        nodeSignature == null ||
-                        session.nodeSignature == nodeSignature) &&
+                val activeSessionMatchesTxt = matchesNode &&
+                    session != null &&
                     session.committedText == txt
                 if (!activeSessionMatchesTxt || (selStart <= 0 && selEnd <= 0)) {
                     return ""
                 }
             }
         }
+
+        // Apps like WhatsApp expose placeholder text (e.g. "Message") in node.text with
+        // hintText=null and isShowingHint=false while the underlying Editable is empty.
+        // Android's TextView reports selection (-1, -1) and omits ACTION_SET_SELECTION
+        // only when the real Editable buffer is empty.
+        if (isEditable && isFocused) {
+            val noSelection = selStart < 0 && selEnd < 0
+            val emptyBufferSignature = !supportsSetSelection && selStart <= 0 && selEnd <= 0
+            if (noSelection || emptyBufferSignature) {
+                return ""
+            }
+        }
+
         return txt
+    }
+
+    fun detectPlaceholderText(
+        rawText: String?,
+        hintText: String?,
+        isShowingHint: Boolean,
+        selStart: Int,
+        selEnd: Int,
+        session: EditSessionState? = null,
+        windowId: Int = Int.MIN_VALUE,
+        viewIdResourceName: String? = null,
+        nodeSignature: String? = null,
+        isEditable: Boolean = true,
+        isFocused: Boolean = true,
+        supportsSetSelection: Boolean = true
+    ): String? {
+        val raw = rawText ?: return null
+        if (raw.isEmpty()) return null
+        val effective = extractEffectiveEditableText(
+            rawText = raw,
+            hintText = hintText,
+            isShowingHint = isShowingHint,
+            selStart = selStart,
+            selEnd = selEnd,
+            session = session,
+            windowId = windowId,
+            viewIdResourceName = viewIdResourceName,
+            nodeSignature = nodeSignature,
+            isEditable = isEditable,
+            isFocused = isFocused,
+            supportsSetSelection = supportsSetSelection
+        )
+        return if (effective.isEmpty()) raw else null
     }
 
     fun extractSelectedText(
