@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="2.0.0"
+VERSION="2.5.0"
 BUILD_DIR="${ROOT_DIR}/build-linux"
 DIST_DIR="${ROOT_DIR}/dist/linux"
 mkdir -p "$DIST_DIR" "${ROOT_DIR}/.tools"
