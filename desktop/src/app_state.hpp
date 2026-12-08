@@ -45,6 +45,15 @@ struct PairingState {
     std::string qr_uri;
 };
 
+struct FirewallStatus {
+    bool active = false;
+    bool rule_known_allowed = false;
+    bool can_elevate_fix = false;
+    std::string backend;      // "ufw", "windows-firewall", "none"
+    std::string summary;
+    std::string fix_command;
+};
+
 struct AppConfig {
     bool clipboard_sync = true;
     bool minimize_to_tray = true;

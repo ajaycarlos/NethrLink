@@ -36,8 +36,9 @@ public:
     bool start(const PairingState& pairing, const NetCallbacks& callbacks);
     void stop();
 
-    uint16_t bound_tcp_port() const noexcept { return bound_tcp_port_; }
-    uint16_t bound_udp_port() const noexcept { return bound_udp_port_; }
+    uint16_t bound_tcp_port() const noexcept { return bound_tcp_port_.load(); }
+    uint16_t bound_udp_port() const noexcept { return bound_udp_port_.load(); }
+    std::string current_local_ip() const;
 
     void update_pairing(const PairingState& pairing);
 
@@ -54,6 +55,8 @@ public:
     static std::string default_downloads_dir();
 
     static std::string detect_local_lan_ip();
+    static FirewallStatus check_firewall_status(uint16_t tcp_port, uint16_t udp_port);
+    static bool try_allow_firewall_ports(uint16_t tcp_port, uint16_t udp_port, std::string& out_message);
 
 private:
     struct PeerSession {
@@ -62,6 +65,8 @@ private:
         TransportType transport = TransportType::Wifi;
         intptr_t tcp_sock = -1;
         uint32_t udp_ip_net = 0;
+        std::array<uint8_t, 16> udp_ip6{};
+        bool udp_is_ipv6 = false;
         uint16_t udp_port = 0;
         bool authenticated = false;
         bool handshake_completed = false;
@@ -123,8 +128,10 @@ private:
     intptr_t tcp_listen_sock_ = -1;
     intptr_t udp_sock_ = -1;
     intptr_t disc_sock_ = -1;
-    uint16_t bound_tcp_port_ = 55123;
-    uint16_t bound_udp_port_ = 55124;
+    std::atomic<uint16_t> bound_tcp_port_{55123};
+    std::atomic<uint16_t> bound_udp_port_{55124};
+    mutable std::mutex local_ip_mtx_;
+    std::string last_detected_ip_;
 
     std::mutex sessions_mtx_;
     std::map<std::string, std::shared_ptr<PeerSession>> sessions_;
