@@ -129,4 +129,23 @@ class KeyShortcutMapperTest {
         assertTrue((meta and KeyEvent.META_SHIFT_ON) != 0)
         assertTrue((meta and KeyEvent.META_META_ON) != 0)
     }
+
+    @Test
+    fun resolvesShiftEnterAndModifierChordsConsistently() {
+        val shiftEnter = NethrProto.KeyEventPayload(
+            keyCode = HidKey.ENTER,
+            pressed = true,
+            modifiers = KeyShortcutMapper.MOD_SHIFT,
+            unicodeCp = '\n'.code
+        )
+        assertEquals(AccessibilityAction.ENTER, KeyShortcutMapper.resolveAccessibilityAction(shiftEnter))
+
+        val ctrlEnter = NethrProto.KeyEventPayload(
+            keyCode = HidKey.ENTER,
+            pressed = true,
+            modifiers = KeyShortcutMapper.MOD_CTRL,
+            unicodeCp = 0
+        )
+        assertEquals(AccessibilityAction.ENTER, KeyShortcutMapper.resolveAccessibilityAction(ctrlEnter))
+    }
 }
