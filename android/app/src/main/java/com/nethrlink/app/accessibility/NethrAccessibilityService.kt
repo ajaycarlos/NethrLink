@@ -112,15 +112,20 @@ class NethrAccessibilityService : AccessibilityService() {
                 clearOptimisticEditState(resetFallbackState = true)
             }
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                val srcSig = runCatching { ev.source?.let { nodeSignature(it) } }.getOrNull()
+                val src = runCatching { ev.source }.getOrNull()
+                val srcSig = src?.let { runCatching { nodeSignature(it) }.getOrNull() }
                 val changedNode = srcSig != null && srcSig != lastFocusedNodeSig
                 if (changedNode) {
                     lastFocusedNodeSig = srcSig
                 }
                 clearOptimisticEditState(resetFallbackState = changedNode)
+                if (src != null && isTextInputCandidate(src)) {
+                    seedPlaceholderSessionIfEmpty(src)
+                }
             }
             AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
-                val srcSig = runCatching { ev.source?.let { nodeSignature(it) } }.getOrNull()
+                val src = runCatching { ev.source }.getOrNull()
+                val srcSig = src?.let { runCatching { nodeSignature(it) }.getOrNull() }
                 val active = editSession
                 val windowChanged = active != null && ev.windowId != active.windowId
                 val nodeChanged = srcSig != null && srcSig != lastFocusedNodeSig
@@ -129,6 +134,9 @@ class NethrAccessibilityService : AccessibilityService() {
                 }
                 if (windowChanged || nodeChanged) {
                     clearOptimisticEditState(resetFallbackState = true)
+                }
+                if (src != null && isTextInputCandidate(src) && editSession == null) {
+                    seedPlaceholderSessionIfEmpty(src)
                 }
             }
         }
@@ -519,6 +527,39 @@ class NethrAccessibilityService : AccessibilityService() {
         return runCatching { rootInActiveWindow }.getOrNull()
     }
 
+    private fun detectNodePlaceholder(node: AccessibilityNodeInfo): String? {
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString() else null
+        val isHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText
+        return TextEditHelper.detectPlaceholderText(
+            rawText = node.text?.toString(),
+            hintText = hint,
+            isShowingHint = isHint,
+            selStart = node.textSelectionStart,
+            selEnd = node.textSelectionEnd,
+            session = editSession,
+            windowId = node.windowId,
+            viewIdResourceName = node.viewIdResourceName,
+            nodeSignature = nodeSignature(node),
+            isEditable = node.isEditable,
+            isFocused = node.isFocused,
+            supportsSetSelection = supportsAction(node, AccessibilityNodeInfo.ACTION_SET_SELECTION)
+        )
+    }
+
+    private fun seedPlaceholderSessionIfEmpty(node: AccessibilityNodeInfo) {
+        val placeholder = detectNodePlaceholder(node) ?: return
+        editSession = TextEditHelper.EditSessionState(
+            windowId = node.windowId,
+            viewIdResourceName = node.viewIdResourceName,
+            preText = "",
+            committedText = "",
+            caretPos = 0,
+            updatedAtMs = SystemClock.elapsedRealtime(),
+            nodeSignature = nodeSignature(node),
+            placeholderText = placeholder
+        )
+    }
+
     private fun getEditableText(node: AccessibilityNodeInfo): String {
         val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString() else null
         val isHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && node.isShowingHintText
@@ -531,7 +572,10 @@ class NethrAccessibilityService : AccessibilityService() {
             session = editSession,
             windowId = node.windowId,
             viewIdResourceName = node.viewIdResourceName,
-            nodeSignature = nodeSignature(node)
+            nodeSignature = nodeSignature(node),
+            isEditable = node.isEditable,
+            isFocused = node.isFocused,
+            supportsSetSelection = supportsAction(node, AccessibilityNodeInfo.ACTION_SET_SELECTION)
         )
     }
 
@@ -611,8 +655,13 @@ class NethrAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo,
         preText: String,
         committedText: String,
-        caretPos: Int
+        caretPos: Int,
+        placeholderText: String? = null
     ) {
+        val sig = nodeSignature(node)
+        val preservedPlaceholder = placeholderText ?: editSession
+            ?.takeIf { it.windowId == node.windowId && it.nodeSignature == sig }
+            ?.placeholderText
         editSession = TextEditHelper.EditSessionState(
             windowId = node.windowId,
             viewIdResourceName = node.viewIdResourceName,
@@ -620,7 +669,8 @@ class NethrAccessibilityService : AccessibilityService() {
             committedText = committedText,
             caretPos = caretPos,
             updatedAtMs = SystemClock.elapsedRealtime(),
-            nodeSignature = nodeSignature(node)
+            nodeSignature = sig,
+            placeholderText = preservedPlaceholder
         )
     }
 
@@ -633,6 +683,7 @@ class NethrAccessibilityService : AccessibilityService() {
             return
         }
 
+        val detectedPlaceholder = detectNodePlaceholder(node)
         val targetKey = nodeTargetKey(node)
         val supportsSetText = supportsAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT)
         val supportsPaste = supportsAction(node, AccessibilityNodeInfo.ACTION_PASTE)
@@ -661,7 +712,7 @@ class NethrAccessibilityService : AccessibilityService() {
                         selEnd = rawEnd
                     )
                 )
-                recordEditSession(node, existing, edit.newText, edit.cursorEnd)
+                recordEditSession(node, existing, edit.newText, edit.cursorEnd, detectedPlaceholder)
 
                 if (TextEditHelper.shouldVerifySetTextAsync(
                         performReturned = true,
@@ -812,6 +863,19 @@ class NethrAccessibilityService : AccessibilityService() {
             Log.w(TAG, "pasteTextFallback failed to set clipboard for pkg=${node.packageName}")
             scheduleClipboardRestore(cb)
             return false
+        }
+
+        if (detectNodePlaceholder(node) != null &&
+            supportsAction(node, AccessibilityNodeInfo.ACTION_SET_SELECTION)
+        ) {
+            val rawLen = node.text?.length ?: 0
+            if (rawLen > 0) {
+                val selArgs = Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, rawLen)
+                }
+                runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
+            }
         }
 
         val pasted = performPasteWithAncestors(node)
