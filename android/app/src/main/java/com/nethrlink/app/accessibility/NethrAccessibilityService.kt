@@ -8,12 +8,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
+import android.text.InputType
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -22,6 +24,7 @@ import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.proto.NethrProto
 import com.nethrlink.app.service.NethrLinkService
 import java.lang.ref.WeakReference
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicLong
 
 class NethrAccessibilityService : AccessibilityService() {
@@ -48,10 +51,36 @@ class NethrAccessibilityService : AccessibilityService() {
     private var lastY = 0f
     private var altTabCycleActive = false
 
-    private var editSession: TextEditHelper.EditSessionState? = null
+    private data class SetTextOutcome(
+        val performed: Boolean,
+        val refreshed: Boolean,
+        val refreshedText: String?
+    )
 
-    private fun clearOptimisticEditState() {
+    private data class UnverifiedSetTextBatch(
+        val targetKey: String,
+        val windowId: Int,
+        val baseText: String,
+        val bufferedText: String,
+        val epoch: Long
+    )
+
+    private var editSession: TextEditHelper.EditSessionState? = null
+    private val setTextIgnoredTargets = HashSet<String>()
+    private var lastFocusedNodeSig: String? = null
+    private var savedClipboardBeforeFallback: ClipData? = null
+    private var clipboardRestoreRunnable: Runnable? = null
+    private var unverifiedBatch: UnverifiedSetTextBatch? = null
+    private var verifySetTextRunnable: Runnable? = null
+
+    private fun clearOptimisticEditState(resetFallbackState: Boolean = false) {
         editSession = null
+        verifySetTextRunnable?.let { mainHandler.removeCallbacks(it) }
+        verifySetTextRunnable = null
+        unverifiedBatch = null
+        if (resetFallbackState) {
+            setTextIgnoredTargets.clear()
+        }
     }
 
     override fun onServiceConnected() {
@@ -78,12 +107,28 @@ class NethrAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val ev = event ?: return
         when (ev.eventType) {
-            AccessibilityEvent.TYPE_VIEW_CLICKED,
-            AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                val active = editSession ?: return
-                if (ev.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED || ev.windowId != active.windowId) {
-                    clearOptimisticEditState()
+                lastFocusedNodeSig = null
+                clearOptimisticEditState(resetFallbackState = true)
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+                val srcSig = runCatching { ev.source?.let { nodeSignature(it) } }.getOrNull()
+                val changedNode = srcSig != null && srcSig != lastFocusedNodeSig
+                if (changedNode) {
+                    lastFocusedNodeSig = srcSig
+                }
+                clearOptimisticEditState(resetFallbackState = changedNode)
+            }
+            AccessibilityEvent.TYPE_VIEW_FOCUSED -> {
+                val srcSig = runCatching { ev.source?.let { nodeSignature(it) } }.getOrNull()
+                val active = editSession
+                val windowChanged = active != null && ev.windowId != active.windowId
+                val nodeChanged = srcSig != null && srcSig != lastFocusedNodeSig
+                if (srcSig != null) {
+                    lastFocusedNodeSig = srcSig
+                }
+                if (windowChanged || nodeChanged) {
+                    clearOptimisticEditState(resetFallbackState = true)
                 }
             }
         }
@@ -120,7 +165,7 @@ class NethrAccessibilityService : AccessibilityService() {
 
         if (button == 1) {
             if (pressed) {
-                clearOptimisticEditState()
+                clearOptimisticEditState(resetFallbackState = true)
                 dragActive = true
                 dragStartX = sx
                 dragStartY = sy
@@ -270,7 +315,7 @@ class NethrAccessibilityService : AccessibilityService() {
             KeyShortcutMapper.AccessibilityAction.UNDO -> undoFocusedNode()
             KeyShortcutMapper.AccessibilityAction.BACKSPACE -> backspaceFocusedNode()
             KeyShortcutMapper.AccessibilityAction.FORWARD_DELETE -> deleteForwardFocusedNode()
-            KeyShortcutMapper.AccessibilityAction.ENTER -> performEnterOnFocusedNode()
+            KeyShortcutMapper.AccessibilityAction.ENTER -> performEnterOnFocusedNode(shift = shift)
             KeyShortcutMapper.AccessibilityAction.TAB -> handleTabFocusedNode(reverse = shift)
             KeyShortcutMapper.AccessibilityAction.NAV_LEFT,
             KeyShortcutMapper.AccessibilityAction.NAV_RIGHT,
@@ -302,10 +347,15 @@ class NethrAccessibilityService : AccessibilityService() {
         inputEpoch.incrementAndGet()
         AdbInputBridge.resetSession()
         mainHandler.removeCallbacksAndMessages(null)
+        clipboardRestoreRunnable = null
+        savedClipboardBeforeFallback = null
+        verifySetTextRunnable = null
+        unverifiedBatch = null
         dragActive = false
         dragPath = null
         altTabCycleActive = false
-        clearOptimisticEditState()
+        lastFocusedNodeSig = null
+        clearOptimisticEditState(resetFallbackState = true)
         undoHistory.clear()
     }
 
@@ -320,65 +370,144 @@ class NethrAccessibilityService : AccessibilityService() {
     private fun supportsAction(node: AccessibilityNodeInfo, actionId: Int): Boolean =
         runCatching { node.actionList.any { it.id == actionId } }.getOrDefault(false)
 
-    private fun isTextInputCandidate(node: AccessibilityNodeInfo): Boolean {
-        if (!node.isEnabled) return false
-        return node.isEditable ||
-            supportsAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT) ||
-            (node.isFocusable && supportsAction(node, AccessibilityNodeInfo.ACTION_PASTE))
+    private fun nodeSignature(node: AccessibilityNodeInfo): String {
+        val id = node.viewIdResourceName
+        if (!id.isNullOrEmpty()) {
+            return "${node.className ?: ""}@$id"
+        }
+        val rect = Rect()
+        runCatching { node.getBoundsInScreen(rect) }
+        return "${node.className ?: ""}@${rect.left},${rect.top}"
     }
 
-    private fun findFocusedDescendantInput(
-        node: AccessibilityNodeInfo,
-        depth: Int = 0,
-        requireFocused: Boolean = true
+    private fun nodeTargetKey(node: AccessibilityNodeInfo): String =
+        "${node.windowId}|${node.packageName ?: ""}|${nodeSignature(node)}"
+
+    private fun toDescriptor(node: AccessibilityNodeInfo): InputTargetSelector.NodeDescriptor {
+        val supportsImeEnter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            supportsAction(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString() else null
+        return InputTargetSelector.NodeDescriptor(
+            isEnabled = node.isEnabled,
+            isEditable = node.isEditable,
+            isFocused = node.isFocused,
+            isFocusable = node.isFocusable,
+            isAccessibilityFocused = node.isAccessibilityFocused,
+            isVisibleToUser = node.isVisibleToUser,
+            supportsSetText = supportsAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT),
+            supportsPaste = supportsAction(node, AccessibilityNodeInfo.ACTION_PASTE),
+            supportsImeEnter = supportsImeEnter,
+            inputType = node.inputType,
+            className = node.className?.toString(),
+            packageName = node.packageName?.toString(),
+            viewIdResourceName = node.viewIdResourceName,
+            hintText = hint
+        )
+    }
+
+    private fun isTextInputCandidate(node: AccessibilityNodeInfo): Boolean =
+        InputTargetSelector.isTextInputCandidate(toDescriptor(node))
+
+    private fun findBestDescendantInput(
+        root: AccessibilityNodeInfo,
+        requireFocused: Boolean
     ): AccessibilityNodeInfo? {
-        if (depth > 18) return null
-        if (node.isVisibleToUser && isTextInputCandidate(node) && (!requireFocused || node.isFocused)) {
-            return node
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(Pair(root, 0))
+        var visited = 0
+        var bestNode: AccessibilityNodeInfo? = null
+        var bestScore = -1
+
+        while (queue.isNotEmpty() && visited < InputTargetSelector.MAX_TRAVERSE_NODES) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+
+            val score = InputTargetSelector.scoreCandidate(toDescriptor(node), requireFocused)
+            if (score > bestScore) {
+                bestScore = score
+                bestNode = node
+            }
+
+            if (depth >= InputTargetSelector.MAX_TRAVERSE_DEPTH) continue
+            val count = node.childCount
+            for (i in 0 until count) {
+                val child = node.getChild(i) ?: continue
+                queue.addLast(Pair(child, depth + 1))
+            }
         }
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val found = findFocusedDescendantInput(child, depth + 1, requireFocused)
-            if (found != null) return found
-        }
-        return null
+        return bestNode
     }
 
-    private fun resolveInputFromFocus(focus: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+    private fun resolveInputFromFocus(
+        focus: AccessibilityNodeInfo?,
+        allowUnfocusedFallback: Boolean
+    ): AccessibilityNodeInfo? {
         if (focus == null) return null
         runCatching { focus.refresh() }
-        if (isTextInputCandidate(focus)) return focus
-        findFocusedDescendantInput(focus, depth = 0, requireFocused = true)?.let { return it }
-        return findFocusedDescendantInput(focus, depth = 0, requireFocused = false)
+        val desc = toDescriptor(focus)
+        if (InputTargetSelector.isDirectEditable(desc)) return focus
+
+        // Prefer an inner focused editable field (e.g., Compose EditText at depth 47 or WebView <input>)
+        // over an outer focus container such as AndroidComposeView or WebView.
+        findBestDescendantInput(focus, requireFocused = true)?.let { return it }
+
+        if (allowUnfocusedFallback) {
+            if (InputTargetSelector.isTextInputCandidate(desc)) return focus
+            return findBestDescendantInput(focus, requireFocused = false)
+        }
+        return null
     }
 
     private fun findFocusedInput(): AccessibilityNodeInfo? {
         val primaryRoot = runCatching { rootInActiveWindow }.getOrNull()
         val primaryFocus = runCatching { primaryRoot?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-        resolveInputFromFocus(primaryFocus)?.let { return it }
+        resolveInputFromFocus(primaryFocus, allowUnfocusedFallback = false)?.let { return it }
 
-        val winList = runCatching { windows }.getOrNull()
-        if (winList != null) {
-            for (w in winList.asReversed()) {
-                if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) continue
-                val wRoot = runCatching { w.root }.getOrNull() ?: continue
-                val focus = runCatching { wRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-                resolveInputFromFocus(focus)?.let { return it }
+        val rawWindows = runCatching { windows }.getOrNull()
+        val prioritizedWindows = if (rawWindows != null) {
+            val descriptors = rawWindows.mapIndexed { idx, w ->
+                InputTargetSelector.WindowDescriptor(
+                    index = idx,
+                    windowId = w.id,
+                    type = w.type,
+                    isFocused = w.isFocused,
+                    isActive = w.isActive
+                )
             }
-            for (w in winList.asReversed()) {
-                if (w.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
-                    w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
-                ) {
-                    continue
-                }
-                val wRoot = runCatching { w.root }.getOrNull() ?: continue
-                findFocusedDescendantInput(wRoot, depth = 0, requireFocused = true)?.let { return it }
-            }
+            InputTargetSelector.prioritizeWindows(
+                windows = descriptors,
+                accessibilityOverlayType = AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY,
+                inputMethodType = AccessibilityWindowInfo.TYPE_INPUT_METHOD
+            ).map { rawWindows[it.index] }
+        } else {
+            emptyList()
+        }
+
+        for (w in prioritizedWindows) {
+            val wRoot = runCatching { w.root }.getOrNull() ?: continue
+            val focus = runCatching { wRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+            resolveInputFromFocus(focus, allowUnfocusedFallback = false)?.let { return it }
+            findBestDescendantInput(wRoot, requireFocused = true)?.let { return it }
         }
 
         if (primaryRoot != null) {
-            findFocusedDescendantInput(primaryRoot, depth = 0, requireFocused = true)?.let { return it }
+            findBestDescendantInput(primaryRoot, requireFocused = true)?.let { return it }
         }
+
+        resolveInputFromFocus(primaryFocus, allowUnfocusedFallback = true)?.let { return it }
+
+        for (w in prioritizedWindows) {
+            val wRoot = runCatching { w.root }.getOrNull() ?: continue
+            val focus = runCatching { wRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+            resolveInputFromFocus(focus, allowUnfocusedFallback = true)?.let { return it }
+        }
+
+        val a11yFocus = runCatching { primaryRoot?.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY) }.getOrNull()
+        if (a11yFocus != null && isTextInputCandidate(a11yFocus)) {
+            return a11yFocus
+        }
+
+        AdbInputBridge.refreshAvailabilityAsync(force = false)
         return null
     }
 
@@ -401,7 +530,8 @@ class NethrAccessibilityService : AccessibilityService() {
             selEnd = node.textSelectionEnd,
             session = editSession,
             windowId = node.windowId,
-            viewIdResourceName = node.viewIdResourceName
+            viewIdResourceName = node.viewIdResourceName,
+            nodeSignature = nodeSignature(node)
         )
     }
 
@@ -412,6 +542,7 @@ class NethrAccessibilityService : AccessibilityService() {
         val liveStart = if (hintWasStripped) 0 else node.textSelectionStart
         val liveEnd = if (hintWasStripped) 0 else node.textSelectionEnd
         val now = SystemClock.elapsedRealtime()
+        val sig = nodeSignature(node)
         val isBrowser = TextEditHelper.isBrowserLikeInput(
             packageName = node.packageName?.toString(),
             viewIdResourceName = node.viewIdResourceName
@@ -424,7 +555,8 @@ class NethrAccessibilityService : AccessibilityService() {
             viewIdResourceName = node.viewIdResourceName,
             session = editSession,
             nowMs = now,
-            isBrowserInput = isBrowser
+            isBrowserInput = isBrowser,
+            nodeSignature = sig
         )
         val curSession = editSession
         if (curSession != null &&
@@ -446,13 +578,13 @@ class NethrAccessibilityService : AccessibilityService() {
         newText: String,
         selStart: Int,
         selEnd: Int
-    ): Boolean {
+    ): SetTextOutcome {
         if (currentText != newText) {
             val textArgs = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
             }
-            if (!node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, textArgs)) {
-                return false
+            if (!runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, textArgs) }.getOrDefault(false)) {
+                return SetTextOutcome(performed = false, refreshed = false, refreshedText = null)
             }
         }
         val refreshed = runCatching { node.refresh() }.getOrDefault(false)
@@ -470,9 +602,9 @@ class NethrAccessibilityService : AccessibilityService() {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, selStart)
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, selEnd)
             }
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)
+            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }
         }
-        return true
+        return SetTextOutcome(performed = true, refreshed = refreshed, refreshedText = refreshedText)
     }
 
     private fun recordEditSession(
@@ -487,7 +619,8 @@ class NethrAccessibilityService : AccessibilityService() {
             preText = preText,
             committedText = committedText,
             caretPos = caretPos,
-            updatedAtMs = SystemClock.elapsedRealtime()
+            updatedAtMs = SystemClock.elapsedRealtime(),
+            nodeSignature = nodeSignature(node)
         )
     }
 
@@ -495,36 +628,60 @@ class NethrAccessibilityService : AccessibilityService() {
         if (text.isEmpty()) return
         val node = findFocusedInput()
         if (node == null) {
-            Log.w(TAG, "insertTextAtCaret dropped len=${text.length}: no focused input node found")
+            val rootPkg = runCatching { rootInActiveWindow?.packageName }.getOrNull()
+            Log.w(TAG, "insertTextAtCaret dropped len=${text.length}: no focused input node found (pkg=$rootPkg)")
             return
         }
 
+        val targetKey = nodeTargetKey(node)
         val supportsSetText = supportsAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT)
         val supportsPaste = supportsAction(node, AccessibilityNodeInfo.ACTION_PASTE)
+        val hasInputHint = node.inputType != InputType.TYPE_NULL ||
+            InputTargetSelector.isLikelyInputClassName(node.className?.toString())
         val strategy = TextEditHelper.chooseTextInjectionStrategy(
             isEditable = node.isEditable,
             supportsSetText = supportsSetText,
             supportsPaste = supportsPaste,
-            isFocused = node.isFocused
+            isFocused = node.isFocused,
+            setTextKnownIgnored = setTextIgnoredTargets.contains(targetKey),
+            hasInputHint = hasInputHint
         )
 
         if (strategy == TextEditHelper.TextInjectionStrategy.SET_TEXT) {
             val (existing, rawStart, rawEnd) = resolveLiveTextAndSelection(node)
             val edit = TextEditHelper.insertAtSelection(existing, rawStart, rawEnd, text)
+            val outcome = applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)
 
-            undoHistory.push(
-                TextEditHelper.UndoSnapshot(
-                    windowId = node.windowId,
-                    previousText = existing,
-                    selStart = rawStart,
-                    selEnd = rawEnd
+            if (outcome.performed) {
+                undoHistory.push(
+                    TextEditHelper.UndoSnapshot(
+                        windowId = node.windowId,
+                        previousText = existing,
+                        selStart = rawStart,
+                        selEnd = rawEnd
+                    )
                 )
-            )
-
-            if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
                 recordEditSession(node, existing, edit.newText, edit.cursorEnd)
+
+                if (TextEditHelper.shouldVerifySetTextAsync(
+                        performReturned = true,
+                        refreshed = outcome.refreshed,
+                        refreshedText = outcome.refreshedText,
+                        preText = existing,
+                        intendedText = edit.newText,
+                        supportsPaste = supportsPaste
+                    )
+                ) {
+                    scheduleSilentSetTextVerification(targetKey, node.windowId, existing, text)
+                } else {
+                    verifySetTextRunnable?.let { mainHandler.removeCallbacks(it) }
+                    verifySetTextRunnable = null
+                    unverifiedBatch = null
+                }
                 return
             }
+
+            setTextIgnoredTargets.add(targetKey)
             Log.w(
                 TAG,
                 "ACTION_SET_TEXT rejected by pkg=${node.packageName} cls=${node.className}; falling back to paste"
@@ -532,17 +689,116 @@ class NethrAccessibilityService : AccessibilityService() {
         }
 
         clearOptimisticEditState()
-        if (strategy == TextEditHelper.TextInjectionStrategy.CLIPBOARD_PASTE ||
-            strategy == TextEditHelper.TextInjectionStrategy.SET_TEXT
-        ) {
+        if (strategy != TextEditHelper.TextInjectionStrategy.NONE) {
             pasteTextFallback(node, text)
         }
     }
 
+    private fun scheduleSilentSetTextVerification(
+        targetKey: String,
+        windowId: Int,
+        preText: String,
+        insertedText: String
+    ) {
+        val epoch = inputEpoch.get()
+        val prev = unverifiedBatch
+        val batch = if (prev != null &&
+            prev.epoch == epoch &&
+            prev.targetKey == targetKey &&
+            prev.windowId == windowId
+        ) {
+            prev.copy(bufferedText = prev.bufferedText + insertedText)
+        } else {
+            UnverifiedSetTextBatch(
+                targetKey = targetKey,
+                windowId = windowId,
+                baseText = preText,
+                bufferedText = insertedText,
+                epoch = epoch
+            )
+        }
+        unverifiedBatch = batch
+        verifySetTextRunnable?.let { mainHandler.removeCallbacks(it) }
+
+        val check = Runnable {
+            verifySetTextRunnable = null
+            val activeBatch = unverifiedBatch ?: return@Runnable
+            unverifiedBatch = null
+            if (activeBatch.epoch != inputEpoch.get()) return@Runnable
+            val currentNode = findFocusedInput() ?: return@Runnable
+            if (currentNode.windowId != activeBatch.windowId ||
+                nodeTargetKey(currentNode) != activeBatch.targetKey
+            ) {
+                return@Runnable
+            }
+            runCatching { currentNode.refresh() }
+            val liveAfter = getEditableText(currentNode)
+            if (liveAfter == activeBatch.baseText) {
+                Log.w(
+                    TAG,
+                    "ACTION_SET_TEXT silently ignored by pkg=${currentNode.packageName} cls=${currentNode.className}; " +
+                        "pasting buffered len=${activeBatch.bufferedText.length}"
+                )
+                setTextIgnoredTargets.add(activeBatch.targetKey)
+                clearOptimisticEditState()
+                pasteTextFallback(currentNode, activeBatch.bufferedText)
+            }
+        }
+        verifySetTextRunnable = check
+        mainHandler.postDelayed(check, 75L)
+    }
+
+    private fun captureClipboardForTemporaryAction(cb: ClipboardManager) {
+        clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
+        clipboardRestoreRunnable = null
+        NethrLinkService.suppressLocalClipboardSync(1200L)
+        if (savedClipboardBeforeFallback == null) {
+            val cur = runCatching { cb.primaryClip }.getOrNull()
+            if (cur != null && cur.description?.label?.toString() != "NethrLinkInput") {
+                savedClipboardBeforeFallback = cur
+            }
+        }
+    }
+
+    private fun scheduleClipboardRestore(cb: ClipboardManager) {
+        val clipToRestore = savedClipboardBeforeFallback ?: return
+        clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            clipboardRestoreRunnable = null
+            savedClipboardBeforeFallback = null
+            runCatching {
+                NethrLinkService.suppressLocalClipboardSync(1200L)
+                cb.setPrimaryClip(clipToRestore)
+            }
+        }
+        clipboardRestoreRunnable = r
+        mainHandler.postDelayed(r, 260L)
+    }
+
+    private fun performPasteWithAncestors(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isFocused) {
+            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        }
+        if (runCatching { node.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)) {
+            return true
+        }
+        var current: AccessibilityNodeInfo? = runCatching { node.parent }.getOrNull()
+        var hops = 0
+        while (current != null && hops < 3) {
+            if (current.isEnabled && supportsAction(current, AccessibilityNodeInfo.ACTION_PASTE)) {
+                if (runCatching { current.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)) {
+                    return true
+                }
+            }
+            current = runCatching { current.parent }.getOrNull()
+            hops++
+        }
+        return false
+    }
+
     private fun pasteTextFallback(node: AccessibilityNodeInfo, text: String): Boolean {
         val cb = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
-        NethrLinkService.suppressLocalClipboardSync(900L)
-        val previousClip = runCatching { cb.primaryClip }.getOrNull()
+        captureClipboardForTemporaryAction(cb)
 
         val clip = ClipData.newPlainText("NethrLinkInput", text).apply {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -554,13 +810,11 @@ class NethrAccessibilityService : AccessibilityService() {
         val clipSet = runCatching { cb.setPrimaryClip(clip) }.isSuccess
         if (!clipSet) {
             Log.w(TAG, "pasteTextFallback failed to set clipboard for pkg=${node.packageName}")
+            scheduleClipboardRestore(cb)
             return false
         }
 
-        if (!node.isFocused) {
-            runCatching { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
-        }
-        val pasted = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)
+        val pasted = performPasteWithAncestors(node)
         if (!pasted) {
             Log.w(
                 TAG,
@@ -568,16 +822,68 @@ class NethrAccessibilityService : AccessibilityService() {
                     "editable=${node.isEditable} focused=${node.isFocused}"
             )
         }
-
-        if (previousClip != null) {
-            mainHandler.postDelayed({
-                runCatching {
-                    NethrLinkService.suppressLocalClipboardSync(900L)
-                    cb.setPrimaryClip(previousClip)
-                }
-            }, 180L)
-        }
+        scheduleClipboardRestore(cb)
         return pasted
+    }
+
+    private fun cutSelectionRangeFallback(
+        node: AccessibilityNodeInfo,
+        selStart: Int,
+        selEnd: Int
+    ): Boolean {
+        if (selEnd <= selStart) return false
+        if (!supportsAction(node, AccessibilityNodeInfo.ACTION_SET_SELECTION) ||
+            !supportsAction(node, AccessibilityNodeInfo.ACTION_CUT)
+        ) {
+            return false
+        }
+        val selArgs = Bundle().apply {
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, selStart)
+            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, selEnd)
+        }
+        if (!runCatching { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs) }.getOrDefault(false)) {
+            return false
+        }
+        val refreshed = runCatching { node.refresh() }.getOrDefault(false)
+        if (refreshed && node.textSelectionStart == node.textSelectionEnd) {
+            return false
+        }
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (cb != null) captureClipboardForTemporaryAction(cb)
+        val cutOk = runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CUT) }.getOrDefault(false)
+        if (cb != null) scheduleClipboardRestore(cb)
+        return cutOk
+    }
+
+    private fun applyDeleteOrCutFallback(
+        node: AccessibilityNodeInfo,
+        existing: String,
+        rawStart: Int,
+        rawEnd: Int,
+        edit: TextEditHelper.EditResult,
+        cutStart: Int,
+        cutEnd: Int
+    ) {
+        val targetKey = nodeTargetKey(node)
+        if (!setTextIgnoredTargets.contains(targetKey)) {
+            val outcome = applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)
+            if (outcome.performed) {
+                undoHistory.push(
+                    TextEditHelper.UndoSnapshot(
+                        windowId = node.windowId,
+                        previousText = existing,
+                        selStart = rawStart,
+                        selEnd = rawEnd
+                    )
+                )
+                recordEditSession(node, existing, edit.newText, edit.cursorEnd)
+                return
+            }
+            setTextIgnoredTargets.add(targetKey)
+        }
+
+        clearOptimisticEditState()
+        cutSelectionRangeFallback(node, cutStart, cutEnd)
     }
 
     private fun backspaceFocusedNode() {
@@ -586,19 +892,9 @@ class NethrAccessibilityService : AccessibilityService() {
         val edit = TextEditHelper.backspaceAtSelection(existing, rawStart, rawEnd)
         if (!edit.changed) return
 
-        undoHistory.push(
-            TextEditHelper.UndoSnapshot(
-                windowId = node.windowId,
-                previousText = existing,
-                selStart = rawStart,
-                selEnd = rawEnd
-            )
-        )
-        if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
-            recordEditSession(node, existing, edit.newText, edit.cursorEnd)
-        } else {
-            clearOptimisticEditState()
-        }
+        val (normStart, normEnd) = TextEditHelper.normalizeSelection(existing.length, rawStart, rawEnd)
+        val cutStart = if (normStart != normEnd) normStart else edit.cursorStart
+        applyDeleteOrCutFallback(node, existing, rawStart, rawEnd, edit, cutStart, normEnd)
     }
 
     private fun deleteForwardFocusedNode() {
@@ -607,19 +903,20 @@ class NethrAccessibilityService : AccessibilityService() {
         val edit = TextEditHelper.deleteForwardAtSelection(existing, rawStart, rawEnd)
         if (!edit.changed) return
 
-        undoHistory.push(
-            TextEditHelper.UndoSnapshot(
-                windowId = node.windowId,
-                previousText = existing,
-                selStart = rawStart,
-                selEnd = rawEnd
-            )
-        )
-        if (applySetTextAndSelection(node, existing, edit.newText, edit.cursorStart, edit.cursorEnd)) {
-            recordEditSession(node, existing, edit.newText, edit.cursorEnd)
+        val (normStart, normEnd) = TextEditHelper.normalizeSelection(existing.length, rawStart, rawEnd)
+        val cutEnd = if (normStart != normEnd) {
+            normEnd
         } else {
-            clearOptimisticEditState()
+            val step = if (normEnd + 1 < existing.length &&
+                Character.isSurrogatePair(existing[normEnd], existing[normEnd + 1])
+            ) {
+                2
+            } else {
+                1
+            }
+            (normEnd + step).coerceAtMost(existing.length)
         }
+        applyDeleteOrCutFallback(node, existing, rawStart, rawEnd, edit, normStart, cutEnd)
     }
 
     private fun selectAllFocusedNode() {
@@ -707,12 +1004,35 @@ class NethrAccessibilityService : AccessibilityService() {
         }, 60L)
     }
 
-    private fun performEnterOnFocusedNode() {
+    private fun performEnterOnFocusedNode(shift: Boolean = false) {
         val node = findFocusedInput() ?: return
         clearOptimisticEditState()
+        val supportsImeEnter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            supportsAction(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        val resolution = TextEditHelper.resolveEnterAction(
+            shift = shift,
+            isMultiLine = node.isMultiLine,
+            supportsImeEnter = supportsImeEnter
+        )
+        if (resolution == TextEditHelper.EnterResolution.INSERT_NEWLINE) {
+            insertTextAtCaret("\n")
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) {
+            val imeActionId = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+            if (runCatching { node.performAction(imeActionId) }.getOrDefault(false)) {
                 return
+            }
+            var ancestor: AccessibilityNodeInfo? = runCatching { node.parent }.getOrNull()
+            var hops = 0
+            while (ancestor != null && hops < 2) {
+                if (ancestor.isEnabled && supportsAction(ancestor, imeActionId)) {
+                    if (runCatching { ancestor.performAction(imeActionId) }.getOrDefault(false)) {
+                        return
+                    }
+                }
+                ancestor = runCatching { ancestor.parent }.getOrNull()
+                hops++
             }
         }
         if (node.isMultiLine) {
@@ -742,14 +1062,22 @@ class NethrAccessibilityService : AccessibilityService() {
         focusables[nextIdx].performAction(AccessibilityNodeInfo.ACTION_FOCUS)
     }
 
-    private fun collectFocusableNodes(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
-        if (!node.isVisibleToUser) return
-        if (node.isFocusable && node.isEnabled && node.isEditable) {
-            out.add(node)
-        }
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            collectFocusableNodes(child, out)
+    private fun collectFocusableNodes(root: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(Pair(root, 0))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < InputTargetSelector.MAX_TRAVERSE_NODES) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (!node.isVisibleToUser) continue
+            if (node.isFocusable && isTextInputCandidate(node)) {
+                out.add(node)
+            }
+            if (depth >= InputTargetSelector.MAX_TRAVERSE_DEPTH) continue
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                queue.addLast(Pair(child, depth + 1))
+            }
         }
     }
 
@@ -808,12 +1136,19 @@ class NethrAccessibilityService : AccessibilityService() {
         runCatching { performGlobalAction(GLOBAL_ACTION_RECENTS) }
     }
 
-    private fun findFirstScrollable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        if (node.isScrollable && node.isVisibleToUser) return node
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val found = findFirstScrollable(child)
-            if (found != null) return found
+    private fun findFirstScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(Pair(root, 0))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < InputTargetSelector.MAX_TRAVERSE_NODES) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (node.isScrollable && node.isVisibleToUser) return node
+            if (depth >= InputTargetSelector.MAX_TRAVERSE_DEPTH) continue
+            for (i in 0 until node.childCount) {
+                val child = node.getChild(i) ?: continue
+                queue.addLast(Pair(child, depth + 1))
+            }
         }
         return null
     }
