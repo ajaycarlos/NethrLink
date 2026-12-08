@@ -22,10 +22,13 @@ using socklen_t_nl = int;
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 using socklen_t_nl = socklen_t;
 #define CLOSE_SOCKET(s) ::close(static_cast<int>(s))
@@ -42,6 +45,29 @@ void shutdown_and_close_sock(intptr_t& sock) {
         CLOSE_SOCKET(sock);
         sock = -1;
     }
+}
+
+void set_fd_cloexec(intptr_t sock) {
+#ifndef _WIN32
+    if (sock >= 0) {
+        int flags = ::fcntl(static_cast<int>(sock), F_GETFD, 0);
+        if (flags >= 0) {
+            ::fcntl(static_cast<int>(sock), F_SETFD, flags | FD_CLOEXEC);
+        }
+    }
+#else
+    (void)sock;
+#endif
+}
+
+uint16_t extract_sockaddr_port(const sockaddr_storage& ss) {
+    if (ss.ss_family == AF_INET) {
+        return ntohs(reinterpret_cast<const sockaddr_in*>(&ss)->sin_port);
+    }
+    if (ss.ss_family == AF_INET6) {
+        return ntohs(reinterpret_cast<const sockaddr_in6*>(&ss)->sin6_port);
+    }
+    return 0;
 }
 
 bool wait_readable(intptr_t sock, int timeout_ms) {
@@ -190,26 +216,179 @@ NetTransportServer::~NetTransportServer() {
 std::string NetTransportServer::detect_local_lan_ip() {
     init_sockets_once();
     intptr_t s = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, 0));
-    if (s < 0) return "127.0.0.1";
-
-    sockaddr_in dst{};
-    dst.sin_family = AF_INET;
-    dst.sin_port = htons(53);
-    inet_pton(AF_INET, "8.8.8.8", &dst.sin_addr);
-
     std::string ip = "127.0.0.1";
-    if (::connect(static_cast<int>(s), reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == 0) {
-        sockaddr_in local{};
-        socklen_t_nl len = sizeof(local);
-        if (getsockname(static_cast<int>(s), reinterpret_cast<sockaddr*>(&local), &len) == 0) {
-            char str[INET_ADDRSTRLEN]{};
-            if (inet_ntop(AF_INET, &local.sin_addr, str, sizeof(str))) {
-                ip = str;
+    if (s >= 0) {
+        set_fd_cloexec(s);
+        sockaddr_in dst{};
+        dst.sin_family = AF_INET;
+        dst.sin_port = htons(53);
+        inet_pton(AF_INET, "8.8.8.8", &dst.sin_addr);
+
+        if (::connect(static_cast<int>(s), reinterpret_cast<sockaddr*>(&dst), sizeof(dst)) == 0) {
+            sockaddr_in local{};
+            socklen_t_nl len = sizeof(local);
+            if (getsockname(static_cast<int>(s), reinterpret_cast<sockaddr*>(&local), &len) == 0) {
+                char str[INET_ADDRSTRLEN]{};
+                if (inet_ntop(AF_INET, &local.sin_addr, str, sizeof(str))) {
+                    ip = str;
+                }
+            }
+        }
+        CLOSE_SOCKET(s);
+    }
+    if (ip != "127.0.0.1" && !ip.empty()) {
+        return ip;
+    }
+
+#ifndef _WIN32
+    // Fallback for offline hotspots / air-gapped LANs where 8.8.8.8 has no default route.
+    struct ifaddrs* ifa = nullptr;
+    if (::getifaddrs(&ifa) == 0 && ifa != nullptr) {
+        int best_score = -10000;
+        std::string best_ip;
+        for (struct ifaddrs* cur = ifa; cur != nullptr; cur = cur->ifa_next) {
+            if (!cur->ifa_addr || cur->ifa_addr->sa_family != AF_INET) continue;
+            if ((cur->ifa_flags & IFF_UP) == 0 || (cur->ifa_flags & IFF_LOOPBACK) != 0) continue;
+            const auto* sin = reinterpret_cast<const sockaddr_in*>(cur->ifa_addr);
+            char buf[INET_ADDRSTRLEN]{};
+            if (!inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf))) continue;
+            std::string cand(buf);
+            if (cand == "127.0.0.1" || cand.rfind("169.254.", 0) == 0) continue;
+
+            std::string ifname = cur->ifa_name ? cur->ifa_name : "";
+            int score = 0;
+            if (ifname.rfind("wl", 0) == 0) score += 100;
+            else if (ifname.rfind("en", 0) == 0 || ifname.rfind("eth", 0) == 0) score += 80;
+            else score += 40;
+            if (ifname.rfind("virbr", 0) == 0 || ifname.rfind("docker", 0) == 0 ||
+                ifname.rfind("veth", 0) == 0 || ifname.rfind("br-", 0) == 0 ||
+                ifname.rfind("tun", 0) == 0) {
+                score -= 120;
+            }
+            if (cand.rfind("192.168.", 0) == 0 || cand.rfind("10.", 0) == 0 || cand.rfind("172.", 0) == 0) {
+                score += 20;
+            }
+            if (score > best_score) {
+                best_score = score;
+                best_ip = std::move(cand);
+            }
+        }
+        ::freeifaddrs(ifa);
+        if (!best_ip.empty()) return best_ip;
+    }
+#endif
+    return ip;
+}
+
+std::string NetTransportServer::current_local_ip() const {
+    std::lock_guard<std::mutex> lk(local_ip_mtx_);
+    return last_detected_ip_;
+}
+
+FirewallStatus NetTransportServer::check_firewall_status(uint16_t tcp_port, uint16_t udp_port) {
+    FirewallStatus st;
+#ifdef _WIN32
+    st.backend = "windows-firewall";
+    st.active = true;
+    st.rule_known_allowed = true;
+    st.fix_command = "netsh advfirewall firewall add rule name=\"NethrLink TCP\" dir=in action=allow protocol=TCP localport=" +
+                     std::to_string(tcp_port);
+    (void)udp_port;
+    return st;
+#else
+    bool ufw_enabled = false;
+    {
+        std::ifstream ifs("/etc/ufw/ufw.conf");
+        std::string line;
+        while (std::getline(ifs, line)) {
+            if (line.rfind("ENABLED=yes", 0) == 0) {
+                ufw_enabled = true;
+                break;
             }
         }
     }
-    CLOSE_SOCKET(s);
-    return ip;
+    if (ufw_enabled) {
+        st.active = true;
+        st.backend = "ufw";
+        st.can_elevate_fix = (::access("/usr/bin/pkexec", X_OK) == 0 || ::access("/bin/pkexec", X_OK) == 0);
+        st.fix_command = "sudo ufw allow " + std::to_string(tcp_port) + "/tcp && sudo ufw allow " +
+                           std::to_string(udp_port) + "/udp";
+
+        // user.rules is usually 0640 root:root, but check if readable (e.g. root or custom permissions).
+        std::ifstream rules("/etc/ufw/user.rules");
+        if (rules.is_open()) {
+            std::string content((std::istreambuf_iterator<char>(rules)), std::istreambuf_iterator<char>());
+            std::string tcp_needle = "--dport " + std::to_string(tcp_port) + " ";
+            if (content.find(tcp_needle) != std::string::npos) {
+                st.rule_known_allowed = true;
+                st.summary = "UFW active — TCP " + std::to_string(tcp_port) + " rule present.";
+                return st;
+            }
+        }
+        st.rule_known_allowed = false;
+        st.summary = "UFW firewall is active — TCP " + std::to_string(tcp_port) +
+                     " may be blocked if not explicitly allowed.";
+        return st;
+    }
+
+    std::error_code ec;
+    if (std::filesystem::exists("/run/firewalld/firewalld.pid", ec)) {
+        st.active = true;
+        st.backend = "firewalld";
+        st.can_elevate_fix = false;
+        st.rule_known_allowed = false;
+        st.fix_command = "sudo firewall-cmd --add-port=" + std::to_string(tcp_port) +
+                         "/tcp --add-port=" + std::to_string(udp_port) + "/udp --permanent && sudo firewall-cmd --reload";
+        st.summary = "firewalld is active — ensure TCP " + std::to_string(tcp_port) + " & UDP " +
+                     std::to_string(udp_port) + " are allowed.";
+        return st;
+    }
+
+    st.backend = "none";
+    st.active = false;
+    st.rule_known_allowed = true;
+    return st;
+#endif
+}
+
+bool NetTransportServer::try_allow_firewall_ports(uint16_t tcp_port, uint16_t udp_port, std::string& out_message) {
+#ifdef _WIN32
+    (void)tcp_port;
+    (void)udp_port;
+    out_message = "Use Windows Defender Firewall settings if prompted.";
+    return false;
+#else
+    const std::string shell_cmd =
+        "ufw allow " + std::to_string(tcp_port) + "/tcp comment 'NethrLink Wi-Fi Control' && "
+        "ufw allow " + std::to_string(udp_port) + "/udp comment 'NethrLink Low-Latency Input'";
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        out_message = "Failed to spawn pkexec";
+        return false;
+    }
+    if (pid == 0) {
+        for (int fd = 3; fd < 1024; ++fd) ::close(fd);
+        ::execlp("pkexec", "pkexec", "/bin/sh", "-c", shell_cmd.c_str(), static_cast<char*>(nullptr));
+        ::_exit(127);
+    }
+    int status = 0;
+    if (::waitpid(pid, &status, 0) <= 0) {
+        out_message = "Failed waiting for pkexec";
+        return false;
+    }
+    const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (code == 0) {
+        out_message = "UFW firewall updated: allowed TCP " + std::to_string(tcp_port) +
+                      " & UDP " + std::to_string(udp_port);
+        return true;
+    }
+    if (code == 126 || code == 127) {
+        out_message = "Authentication cancelled or pkexec unavailable — run the sudo command in Terminal.";
+    } else {
+        out_message = "UFW command exited with code " + std::to_string(code);
+    }
+    return false;
+#endif
 }
 
 bool NetTransportServer::start(const PairingState& pairing, const NetCallbacks& callbacks) {
@@ -217,42 +396,81 @@ bool NetTransportServer::start(const PairingState& pairing, const NetCallbacks& 
     init_sockets_once();
     pairing_ = pairing;
     callbacks_ = callbacks;
+    {
+        std::lock_guard<std::mutex> lk(local_ip_mtx_);
+        last_detected_ip_ = pairing_.local_ip.empty() ? detect_local_lan_ip() : pairing_.local_ip;
+    }
 
-    // TCP control listener (fall back to ephemeral port if 55123 is occupied, and never block USB ADB!)
-    tcp_listen_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_STREAM, 0));
+    // Dual-stack TCP control listener (AF_INET6 with IPV6_V6ONLY=0, fallback to AF_INET;
+    // falls back to ephemeral port if configured port is busy, never stealing 127.0.0.1 ADB forwards).
+    tcp_listen_sock_ = static_cast<intptr_t>(::socket(AF_INET6, SOCK_STREAM, 0));
     if (tcp_listen_sock_ >= 0) {
+        set_fd_cloexec(tcp_listen_sock_);
         int opt = 1;
+        int v6only = 0;
         setsockopt(static_cast<int>(tcp_listen_sock_), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
-
-        sockaddr_in tcp_addr{};
-        tcp_addr.sin_family = AF_INET;
-        tcp_addr.sin_addr.s_addr = htonl(INADDR_ANY);
-        tcp_addr.sin_port = htons(pairing_.tcp_port);
-        if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&tcp_addr), sizeof(tcp_addr)) != 0) {
-            std::fprintf(stderr, "[NethrLink][Net] TCP port %u busy (%s); trying ephemeral Wi-Fi port\n",
-                         pairing_.tcp_port, std::strerror(errno));
-            tcp_addr.sin_port = htons(0);
-            if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&tcp_addr), sizeof(tcp_addr)) != 0) {
-                CLOSE_SOCKET(tcp_listen_sock_);
-                tcp_listen_sock_ = -1;
+        if (setsockopt(static_cast<int>(tcp_listen_sock_), IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&v6only), sizeof(v6only)) != 0) {
+            CLOSE_SOCKET(tcp_listen_sock_);
+            tcp_listen_sock_ = -1;
+        } else {
+            sockaddr_in6 addr6{};
+            addr6.sin6_family = AF_INET6;
+            addr6.sin6_addr = in6addr_any;
+            addr6.sin6_port = htons(pairing_.tcp_port);
+            if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&addr6), sizeof(addr6)) != 0) {
+                std::fprintf(stderr, "[NethrLink][Net] TCP6 port %u busy (%s); trying ephemeral Wi-Fi port\n",
+                             pairing_.tcp_port, std::strerror(errno));
+                addr6.sin6_port = htons(0);
+                if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&addr6), sizeof(addr6)) != 0) {
+                    CLOSE_SOCKET(tcp_listen_sock_);
+                    tcp_listen_sock_ = -1;
+                }
             }
         }
+    }
+
+    if (tcp_listen_sock_ < 0) {
+        tcp_listen_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_STREAM, 0));
         if (tcp_listen_sock_ >= 0) {
-            sockaddr_in bound{};
-            socklen_t_nl blen = sizeof(bound);
-            if (::getsockname(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&bound), &blen) == 0) {
-                bound_tcp_port_ = ntohs(bound.sin_port);
+            set_fd_cloexec(tcp_listen_sock_);
+            int opt = 1;
+            setsockopt(static_cast<int>(tcp_listen_sock_), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
+
+            sockaddr_in tcp_addr{};
+            tcp_addr.sin_family = AF_INET;
+            tcp_addr.sin_addr.s_addr = htonl(INADDR_ANY);
+            tcp_addr.sin_port = htons(pairing_.tcp_port);
+            if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&tcp_addr), sizeof(tcp_addr)) != 0) {
+                std::fprintf(stderr, "[NethrLink][Net] TCP port %u busy (%s); trying ephemeral Wi-Fi port\n",
+                             pairing_.tcp_port, std::strerror(errno));
+                tcp_addr.sin_port = htons(0);
+                if (::bind(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&tcp_addr), sizeof(tcp_addr)) != 0) {
+                    CLOSE_SOCKET(tcp_listen_sock_);
+                    tcp_listen_sock_ = -1;
+                }
             }
-            if (::listen(static_cast<int>(tcp_listen_sock_), 16) != 0) {
-                CLOSE_SOCKET(tcp_listen_sock_);
-                tcp_listen_sock_ = -1;
-            }
+        }
+    }
+
+    if (tcp_listen_sock_ >= 0) {
+        sockaddr_storage bound{};
+        socklen_t_nl blen = sizeof(bound);
+        if (::getsockname(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&bound), &blen) == 0) {
+            uint16_t p = extract_sockaddr_port(bound);
+            if (p > 0) bound_tcp_port_.store(p);
+        }
+        if (::listen(static_cast<int>(tcp_listen_sock_), 16) != 0) {
+            CLOSE_SOCKET(tcp_listen_sock_);
+            tcp_listen_sock_ = -1;
         }
     }
 
     // UDP low-latency input socket
     udp_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, 0));
     if (udp_sock_ >= 0) {
+        set_fd_cloexec(udp_sock_);
+        int opt = 1;
+        setsockopt(static_cast<int>(udp_sock_), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
         sockaddr_in udp_addr{};
         udp_addr.sin_family = AF_INET;
         udp_addr.sin_addr.s_addr = htonl(INADDR_ANY);
@@ -268,7 +486,8 @@ bool NetTransportServer::start(const PairingState& pairing, const NetCallbacks& 
             sockaddr_in ubound{};
             socklen_t_nl ulen = sizeof(ubound);
             if (::getsockname(static_cast<int>(udp_sock_), reinterpret_cast<sockaddr*>(&ubound), &ulen) == 0) {
-                bound_udp_port_ = ntohs(ubound.sin_port);
+                uint16_t up = ntohs(ubound.sin_port);
+                if (up > 0) bound_udp_port_.store(up);
             }
         }
     }
@@ -276,6 +495,7 @@ bool NetTransportServer::start(const PairingState& pairing, const NetCallbacks& 
     // UDP LAN discovery broadcast socket
     disc_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, 0));
     if (disc_sock_ >= 0) {
+        set_fd_cloexec(disc_sock_);
         int bcast = 1;
         setsockopt(static_cast<int>(disc_sock_), SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&bcast), sizeof(bcast));
     }
@@ -764,7 +984,7 @@ void NetTransportServer::accept_loop() {
         if (!wait_readable(tcp_listen_sock_, 100)) {
             continue;
         }
-        sockaddr_in client_addr{};
+        sockaddr_storage client_addr{};
         socklen_t_nl len = sizeof(client_addr);
         intptr_t csock = static_cast<intptr_t>(
             ::accept(static_cast<int>(tcp_listen_sock_), reinterpret_cast<sockaddr*>(&client_addr), &len)
@@ -774,6 +994,7 @@ void NetTransportServer::accept_loop() {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
             continue;
         }
+        set_fd_cloexec(csock);
 
         int nodelay = 1;
         setsockopt(static_cast<int>(csock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
@@ -781,7 +1002,19 @@ void NetTransportServer::accept_loop() {
         auto session = std::make_shared<PeerSession>();
         session->transport = TransportType::Wifi;
         session->tcp_sock = csock;
-        session->udp_ip_net = client_addr.sin_addr.s_addr;
+        if (client_addr.ss_family == AF_INET) {
+            session->udp_ip_net = reinterpret_cast<const sockaddr_in*>(&client_addr)->sin_addr.s_addr;
+        } else if (client_addr.ss_family == AF_INET6) {
+            const auto* sin6 = reinterpret_cast<const sockaddr_in6*>(&client_addr);
+            if (IN6_IS_ADDR_V4MAPPED(&sin6->sin6_addr)) {
+                uint32_t v4 = 0;
+                std::memcpy(&v4, sin6->sin6_addr.s6_addr + 12, 4);
+                session->udp_ip_net = v4;
+            } else {
+                session->udp_is_ipv6 = true;
+                std::memcpy(session->udp_ip6.data(), sin6->sin6_addr.s6_addr, 16);
+            }
+        }
         std::thread(&NetTransportServer::handle_tcp_client, this, session).detach();
     }
 }
@@ -790,7 +1023,7 @@ void NetTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session)
     session->last_heartbeat_us = now_us();
     // Send server Hello + PairChallenge if Wi-Fi
     proto::HelloPayload srv_hello{
-        .udp_port = bound_udp_port_,
+        .udp_port = bound_udp_port_.load(),
         .capabilities = 0x1F,
         .device_id = "nethrlink-desktop",
         .device_name = get_hostname_str(),
@@ -1329,14 +1562,17 @@ void NetTransportServer::discovery_loop() {
 
     const std::string host = get_hostname_str();
     while (running_.load() && disc_sock_ >= 0) {
-        std::string ip;
-        uint16_t tcp_p = 55123, udp_p = 55124;
-        {
+        std::string ip = detect_local_lan_ip();
+        if (ip == "127.0.0.1" || ip.empty()) {
             std::lock_guard<std::mutex> lk(pairing_mtx_);
-            ip = pairing_.local_ip;
-            tcp_p = pairing_.tcp_port;
-            udp_p = pairing_.udp_port;
+            if (!pairing_.local_ip.empty()) ip = pairing_.local_ip;
         }
+        {
+            std::lock_guard<std::mutex> lk(local_ip_mtx_);
+            last_detected_ip_ = ip;
+        }
+        const uint16_t tcp_p = bound_tcp_port_.load();
+        const uint16_t udp_p = bound_udp_port_.load();
         std::string beacon = "NETHRLINK_DISCOVER|1|" + host + "|" + ip + "|" +
                              std::to_string(tcp_p) + "|" + std::to_string(udp_p);
         ::sendto(
