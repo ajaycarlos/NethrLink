@@ -372,5 +372,119 @@ class TextEditHelperTest {
                 isFocused = false
             )
         )
+
+        // When SET_TEXT was observed to be silently ignored, switch directly to CLIPBOARD_PASTE
+        assertEquals(
+            TextEditHelper.TextInjectionStrategy.CLIPBOARD_PASTE,
+            TextEditHelper.chooseTextInjectionStrategy(
+                isEditable = true,
+                supportsSetText = true,
+                supportsPaste = true,
+                isFocused = true,
+                setTextKnownIgnored = true
+            )
+        )
+
+        // Focused custom input hint without advertised actions still attempts SET_TEXT (+ paste fallback)
+        assertEquals(
+            TextEditHelper.TextInjectionStrategy.SET_TEXT,
+            TextEditHelper.chooseTextInjectionStrategy(
+                isEditable = false,
+                supportsSetText = false,
+                supportsPaste = false,
+                isFocused = true,
+                hasInputHint = true
+            )
+        )
+    }
+
+    @Test
+    fun composeNodeSignaturePreventsSessionLeakageAcrossFields() {
+        val session = TextEditHelper.EditSessionState(
+            windowId = 77,
+            viewIdResourceName = null,
+            preText = "",
+            committedText = "hello",
+            caretPos = 5,
+            updatedAtMs = 1000L,
+            nodeSignature = "EditText@0,100,800,180"
+        )
+
+        val sameField = TextEditHelper.resolveEffectiveEditState(
+            liveText = "",
+            liveStart = 0,
+            liveEnd = 0,
+            windowId = 77,
+            viewIdResourceName = null,
+            session = session,
+            nowMs = 1100L,
+            isBrowserInput = false,
+            nodeSignature = "EditText@0,100,800,180"
+        )
+        assertEquals(Triple("hello", 5, 5), sameField)
+
+        val differentComposeField = TextEditHelper.resolveEffectiveEditState(
+            liveText = "",
+            liveStart = 0,
+            liveEnd = 0,
+            windowId = 77,
+            viewIdResourceName = null,
+            session = session,
+            nowMs = 1100L,
+            isBrowserInput = false,
+            nodeSignature = "EditText@81,708,784,772"
+        )
+        assertEquals(Triple("", 0, 0), differentComposeField)
+    }
+
+    @Test
+    fun detectsSilentSetTextRejectionAndResolvesShiftEnterCorrectly() {
+        assertTrue(
+            TextEditHelper.shouldVerifySetTextAsync(
+                performReturned = true,
+                refreshed = true,
+                refreshedText = "",
+                preText = "",
+                intendedText = "h",
+                supportsPaste = true
+            )
+        )
+        assertFalse(
+            TextEditHelper.shouldVerifySetTextAsync(
+                performReturned = true,
+                refreshed = true,
+                refreshedText = "h",
+                preText = "",
+                intendedText = "h",
+                supportsPaste = true
+            )
+        )
+        assertFalse(
+            TextEditHelper.shouldVerifySetTextAsync(
+                performReturned = false,
+                refreshed = true,
+                refreshedText = "",
+                preText = "",
+                intendedText = "h",
+                supportsPaste = true
+            )
+        )
+
+        assertEquals(
+            TextEditHelper.EnterResolution.INSERT_NEWLINE,
+            TextEditHelper.resolveEnterAction(shift = true, isMultiLine = true, supportsImeEnter = true)
+        )
+        assertEquals(
+            TextEditHelper.EnterResolution.INSERT_NEWLINE,
+            TextEditHelper.resolveEnterAction(shift = true, isMultiLine = false, supportsImeEnter = true)
+        )
+        assertEquals(
+            TextEditHelper.EnterResolution.IME_ENTER,
+            TextEditHelper.resolveEnterAction(shift = false, isMultiLine = true, supportsImeEnter = true)
+        )
+        assertEquals(
+            TextEditHelper.EnterResolution.INSERT_NEWLINE,
+            TextEditHelper.resolveEnterAction(shift = false, isMultiLine = true, supportsImeEnter = false)
+        )
     }
 }
