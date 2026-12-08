@@ -282,3 +282,43 @@ TEST_CASE("InputStateMachine preserves canonical horizontal and vertical scroll 
     REQUIRE(down[0].dx == 0);
     REQUIRE(down[0].dy == -120);
 }
+
+TEST_CASE("InputStateMachine forwards text keys, Shift+Enter, Space, and Backspace to Android", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 300.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    // Spacebar with unicode codepoint
+    auto space_down = sm.on_key_event(KeyCode::Space, true, ' ');
+    REQUIRE(space_down.size() == 1);
+    REQUIRE(space_down[0].type == InputAction::Type::KeyEvent);
+    REQUIRE(space_down[0].key == KeyCode::Space);
+    REQUIRE(space_down[0].unicode_cp == ' ');
+    sm.on_key_event(KeyCode::Space, false, 0);
+
+    // Shift+Enter chord for newline insertion in multi-line chat composers
+    sm.on_key_event(KeyCode::LeftShift, true);
+    auto shift_enter = sm.on_key_event(KeyCode::Enter, true, '\n');
+    REQUIRE(shift_enter.size() == 1);
+    REQUIRE(shift_enter[0].key == KeyCode::Enter);
+    REQUIRE(has_modifier(shift_enter[0].modifiers, Modifiers::Shift));
+    sm.on_key_event(KeyCode::Enter, false, 0);
+    sm.on_key_event(KeyCode::LeftShift, false);
+
+    // Backspace
+    auto bs = sm.on_key_event(KeyCode::Backspace, true, 0);
+    REQUIRE(bs.size() == 1);
+    REQUIRE(bs[0].key == KeyCode::Backspace);
+    REQUIRE(bs[0].modifiers == Modifiers::None);
+}
