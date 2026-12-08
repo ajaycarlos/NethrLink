@@ -36,6 +36,7 @@ object AdbInputBridge {
 
     fun resetSession() {
         sessionEpoch.incrementAndGet()
+        lastProbeMs.set(0L)
         closePersistent()
     }
 

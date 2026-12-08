@@ -221,6 +221,7 @@ class NethrLinkService : Service(), InputDispatchListener {
         lastRemoteClipboardText = null
         lastRemoteClipboardAtMs = 0L
         lastSyncedLocalClipboard = null
+        AdbInputBridge.refreshAvailabilityAsync(force = true)
         CursorOverlayController.resetForNewSession(applicationContext)
     }
 
