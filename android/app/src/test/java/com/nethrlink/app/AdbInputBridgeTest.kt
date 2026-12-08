@@ -1,0 +1,55 @@
+package com.nethrlink.app
+
+import android.view.KeyEvent
+import com.nethrlink.app.accessibility.AdbInputBridge
+import com.nethrlink.app.accessibility.KeyShortcutMapper
+import com.nethrlink.app.proto.NethrProto
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdbInputBridgeTest {
+
+    @Test
+    fun buildsNativeKeyCommandsAndUnicodeFallbacksCleanly() {
+        val keyDown = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = KeyShortcutMapper.HidKey.A,
+                pressed = true,
+                modifiers = KeyShortcutMapper.MOD_CTRL,
+                unicodeCp = 0
+            )
+        )
+        assertEquals(1, keyDown.size)
+        assertTrue(keyDown[0].startsWith("KEY DOWN ${KeyEvent.KEYCODE_A} "))
+
+        val unicodeCmds = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = 0,
+                pressed = true,
+                modifiers = 0,
+                unicodeCp = 'é'.code
+            )
+        )
+        assertEquals(listOf("TEXT é"), unicodeCmds)
+    }
+
+    @Test
+    fun buildsMixedAsciiKeyStrokesAndEscapedUnicodeTextCommands() {
+        val cmds = AdbInputBridge.buildTextCommands("hi é\n")
+        assertEquals(9, cmds.size)
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_H} 0", cmds[0])
+        assertEquals("KEY UP ${KeyEvent.KEYCODE_H} 0", cmds[1])
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_I} 0", cmds[2])
+        assertEquals("KEY UP ${KeyEvent.KEYCODE_I} 0", cmds[3])
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_SPACE} 0", cmds[4])
+        assertEquals("KEY UP ${KeyEvent.KEYCODE_SPACE} 0", cmds[5])
+        assertEquals("TEXT é", cmds[6])
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_ENTER} 0", cmds[7])
+        assertEquals("KEY UP ${KeyEvent.KEYCODE_ENTER} 0", cmds[8])
+        val cmdsWithNewline = AdbInputBridge.buildTextCommands("a\n\t\\b")
+        assertTrue(cmdsWithNewline.any { it.startsWith("KEY DOWN ${KeyEvent.KEYCODE_ENTER}") })
+        assertTrue(cmdsWithNewline.any { it.startsWith("KEY DOWN ${KeyEvent.KEYCODE_TAB}") })
+        assertEquals("a\\nb\\tc\\\\", AdbInputBridge.encodeBridgeText("a\nb\tc\\"))
+    }
+}
