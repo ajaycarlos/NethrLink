@@ -65,6 +65,7 @@ fun MainScreen(
     onSendFiles: () -> Unit = {}
 ) {
     var manualIp by remember { mutableStateOf("") }
+    var manualPort by remember { mutableStateOf("55123") }
     var manualPin by remember { mutableStateOf("") }
 
     Scaffold(containerColor = NethrColors.ObsidianBg) { padding ->
@@ -128,10 +129,16 @@ fun MainScreen(
                             color = NethrColors.TextPrimary
                         )
                     }
+                    val isErrorStatus = !connectionState.connected && (
+                        connectionState.statusMessage.contains("failed", ignoreCase = true) ||
+                            connectionState.statusMessage.contains("timed out", ignoreCase = true) ||
+                            connectionState.statusMessage.contains("refused", ignoreCase = true) ||
+                            connectionState.statusMessage.contains("Invalid", ignoreCase = true)
+                        )
                     Text(
                         text = connectionState.statusMessage,
                         fontSize = 13.sp,
-                        color = NethrColors.TextMuted
+                        color = if (isErrorStatus) NethrColors.WarningCrimson else NethrColors.TextMuted
                     )
                     if (connectionState.connected) {
                         Button(
@@ -213,21 +220,40 @@ fun MainScreen(
                         Text("Discovered PCs on LAN", fontSize = 12.sp, color = NethrColors.TextMuted)
                         discoveredHosts.forEach { h ->
                             OutlinedButton(
-                                onClick = { manualIp = h.ip },
+                                onClick = {
+                                    manualIp = h.ip
+                                    manualPort = h.tcpPort.toString()
+                                },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("${h.hostName} (${h.ip})", fontFamily = FontFamily.Monospace)
+                                Text("${h.hostName} (${h.ip}:${h.tcpPort})", fontFamily = FontFamily.Monospace)
                             }
                         }
                     }
 
-                    OutlinedTextField(
-                        value = manualIp,
-                        onValueChange = { manualIp = it },
-                        label = { Text("Desktop IP Address") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = manualIp,
+                            onValueChange = { manualIp = it },
+                            label = { Text("Desktop IP Address") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.68f)
+                        )
+                        OutlinedTextField(
+                            value = manualPort,
+                            onValueChange = { v ->
+                                val digits = v.filter { it.isDigit() }.take(5)
+                                manualPort = digits
+                            },
+                            label = { Text("Port") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(0.32f)
+                        )
+                    }
                     OutlinedTextField(
                         value = manualPin,
                         onValueChange = { if (it.length <= 6) manualPin = it },
@@ -236,8 +262,11 @@ fun MainScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    val resolvedPort = manualPort.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+                        ?: discoveredHosts.firstOrNull { it.ip == manualIp.trim() }?.tcpPort
+                        ?: 55123
                     Button(
-                        onClick = { onConnectWifi(manualIp.trim(), 55123, manualPin.trim()) },
+                        onClick = { onConnectWifi(manualIp.trim(), resolvedPort, manualPin.trim()) },
                         enabled = manualIp.isNotBlank() && manualPin.length == 6,
                         colors = ButtonDefaults.buttonColors(containerColor = NethrColors.ActiveEmerald),
                         modifier = Modifier.fillMaxWidth()
