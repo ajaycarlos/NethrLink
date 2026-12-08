@@ -1,8 +1,8 @@
 1 ICON "nethrlink.ico"
 
 1 VERSIONINFO
-FILEVERSION     3,0,0,0
-PRODUCTVERSION  3,0,0,0
+FILEVERSION     3,5,0,0
+PRODUCTVERSION  3,5,0,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "NethrLink"
             VALUE "FileDescription",  "NethrLink Cross-Device Cursor & Keyboard Portal"
-            VALUE "FileVersion",      "3.0.0.0"
+            VALUE "FileVersion",      "3.5.0.0"
             VALUE "InternalName",     "nethrlink"
             VALUE "OriginalFilename", "nethrlink.exe"
             VALUE "ProductName",      "NethrLink"
-            VALUE "ProductVersion",   "3.0.0.0"
+            VALUE "ProductVersion",   "3.5.0.0"
         END
     END
     BLOCK "VarFileInfo"
