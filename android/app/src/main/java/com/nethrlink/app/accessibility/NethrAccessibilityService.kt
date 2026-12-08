@@ -345,14 +345,19 @@ class NethrAccessibilityService : AccessibilityService() {
             hintText = hint,
             isShowingHint = isHint,
             selStart = node.textSelectionStart,
-            selEnd = node.textSelectionEnd
+            selEnd = node.textSelectionEnd,
+            session = editSession,
+            windowId = node.windowId,
+            viewIdResourceName = node.viewIdResourceName
         )
     }
 
     private fun resolveLiveTextAndSelection(node: AccessibilityNodeInfo): Triple<String, Int, Int> {
+        val rawStr = node.text?.toString().orEmpty()
         val liveText = getEditableText(node)
-        val liveStart = node.textSelectionStart
-        val liveEnd = node.textSelectionEnd
+        val hintWasStripped = liveText.isEmpty() && rawStr.isNotEmpty()
+        val liveStart = if (hintWasStripped) 0 else node.textSelectionStart
+        val liveEnd = if (hintWasStripped) 0 else node.textSelectionEnd
         val now = SystemClock.elapsedRealtime()
         val isBrowser = TextEditHelper.isBrowserLikeInput(
             packageName = node.packageName?.toString(),

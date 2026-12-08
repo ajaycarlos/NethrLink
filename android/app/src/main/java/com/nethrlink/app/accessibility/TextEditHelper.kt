@@ -193,13 +193,27 @@ object TextEditHelper {
         hintText: String?,
         isShowingHint: Boolean,
         selStart: Int,
-        selEnd: Int
+        selEnd: Int,
+        session: EditSessionState? = null,
+        windowId: Int = Int.MIN_VALUE,
+        viewIdResourceName: String? = null
     ): String {
         if (isShowingHint) return ""
         val txt = rawText ?: ""
         if (txt.isEmpty()) return ""
-        if (!hintText.isNullOrEmpty() && txt == hintText && selStart <= 0 && selEnd <= 0) {
-            return ""
+        if (!hintText.isNullOrEmpty()) {
+            val matchesHint = (txt == hintText || txt.trim() == hintText.trim())
+            if (matchesHint) {
+                val activeSessionMatchesTxt = session != null &&
+                    (windowId == Int.MIN_VALUE || session.windowId == windowId) &&
+                    (session.viewIdResourceName == null ||
+                        viewIdResourceName == null ||
+                        session.viewIdResourceName == viewIdResourceName) &&
+                    session.committedText == txt
+                if (!activeSessionMatchesTxt || (selStart <= 0 && selEnd <= 0)) {
+                    return ""
+                }
+            }
         }
         return txt
     }
