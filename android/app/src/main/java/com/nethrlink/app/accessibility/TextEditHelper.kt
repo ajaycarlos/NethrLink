@@ -16,16 +16,56 @@ object TextEditHelper {
         NONE
     }
 
+    enum class EnterResolution {
+        IME_ENTER,
+        INSERT_NEWLINE,
+        NONE
+    }
+
     fun chooseTextInjectionStrategy(
         isEditable: Boolean,
         supportsSetText: Boolean,
         supportsPaste: Boolean,
-        isFocused: Boolean
+        isFocused: Boolean,
+        setTextKnownIgnored: Boolean = false,
+        hasInputHint: Boolean = false
     ): TextInjectionStrategy {
-        if (supportsSetText) return TextInjectionStrategy.SET_TEXT
+        if (setTextKnownIgnored && supportsPaste) return TextInjectionStrategy.CLIPBOARD_PASTE
+        if (supportsSetText && !setTextKnownIgnored) return TextInjectionStrategy.SET_TEXT
         if (supportsPaste) return TextInjectionStrategy.CLIPBOARD_PASTE
-        if (isEditable && isFocused) return TextInjectionStrategy.SET_TEXT
+        if ((isEditable || hasInputHint) && isFocused && !setTextKnownIgnored) return TextInjectionStrategy.SET_TEXT
         return TextInjectionStrategy.NONE
+    }
+
+    fun shouldVerifySetTextAsync(
+        performReturned: Boolean,
+        refreshed: Boolean,
+        refreshedText: String?,
+        preText: String,
+        intendedText: String,
+        supportsPaste: Boolean
+    ): Boolean {
+        if (!performReturned || !refreshed || !supportsPaste) return false
+        if (preText == intendedText) return false
+        return refreshedText == preText
+    }
+
+    fun resolveEnterAction(
+        shift: Boolean,
+        isMultiLine: Boolean,
+        supportsImeEnter: Boolean,
+        canInsertText: Boolean = true
+    ): EnterResolution {
+        if (shift && canInsertText) {
+            return EnterResolution.INSERT_NEWLINE
+        }
+        if (supportsImeEnter) {
+            return EnterResolution.IME_ENTER
+        }
+        if (isMultiLine && canInsertText) {
+            return EnterResolution.INSERT_NEWLINE
+        }
+        return EnterResolution.IME_ENTER
     }
 
     data class EditResult(
@@ -48,7 +88,8 @@ object TextEditHelper {
         val preText: String,
         val committedText: String,
         val caretPos: Int,
-        val updatedAtMs: Long
+        val updatedAtMs: Long,
+        val nodeSignature: String? = null
     )
 
     private val browserPackageHints = listOf(
@@ -106,7 +147,8 @@ object TextEditHelper {
         nowMs: Long,
         isBrowserInput: Boolean,
         staleCacheWindowMs: Long = 450L,
-        autocompleteWindowMs: Long = 3500L
+        autocompleteWindowMs: Long = 3500L,
+        nodeSignature: String? = null
     ): Triple<String, Int, Int> {
         if (session == null || session.windowId != windowId) {
             return Triple(liveText, liveStart, liveEnd)
@@ -114,6 +156,12 @@ object TextEditHelper {
         if (session.viewIdResourceName != null &&
             viewIdResourceName != null &&
             session.viewIdResourceName != viewIdResourceName
+        ) {
+            return Triple(liveText, liveStart, liveEnd)
+        }
+        if (session.nodeSignature != null &&
+            nodeSignature != null &&
+            session.nodeSignature != nodeSignature
         ) {
             return Triple(liveText, liveStart, liveEnd)
         }
@@ -214,7 +262,8 @@ object TextEditHelper {
         selEnd: Int,
         session: EditSessionState? = null,
         windowId: Int = Int.MIN_VALUE,
-        viewIdResourceName: String? = null
+        viewIdResourceName: String? = null,
+        nodeSignature: String? = null
     ): String {
         if (isShowingHint) return ""
         val txt = rawText ?: ""
@@ -227,6 +276,9 @@ object TextEditHelper {
                     (session.viewIdResourceName == null ||
                         viewIdResourceName == null ||
                         session.viewIdResourceName == viewIdResourceName) &&
+                    (session.nodeSignature == null ||
+                        nodeSignature == null ||
+                        session.nodeSignature == nodeSignature) &&
                     session.committedText == txt
                 if (!activeSessionMatchesTxt || (selStart <= 0 && selEnd <= 0)) {
                     return ""
