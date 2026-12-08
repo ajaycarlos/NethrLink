@@ -22,12 +22,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.ConnectException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -439,17 +442,47 @@ class NethrClientManager internal constructor(
             } catch (e: Throwable) {
                 runCatching { sock?.close() }
                 if (isActive) {
-                    bridge.log("Wi-Fi connect failed: ${e.message}", e)
+                    val userMsg = formatWifiConnectError(hostIp, tcpPort, e)
+                    bridge.log(userMsg, e)
                     _uiState.value = ConnectionUiState(
                         connected = false,
                         transportLabel = "Disconnected",
-                        statusMessage = "Wi-Fi connect failed: ${e.message ?: "error"}"
+                        statusMessage = userMsg
                     )
                 }
             }
         }
         synchronized(sessionLock) {
             pendingConnectJob = job
+        }
+    }
+
+    internal companion object {
+        fun parseDiscoveryBeacon(payload: String, senderAddress: String?, nowMs: Long = System.currentTimeMillis()): DiscoveredHost? {
+            val parts = payload.trim().split("|")
+            if (parts.size < 6 || parts[0] != "NETHRLINK_DISCOVER") return null
+            val hostName = parts[2].ifBlank { "NethrLink PC" }
+            val rawIp = parts[3].trim()
+            val resolvedIp = if (rawIp.isEmpty() || rawIp == "127.0.0.1" || rawIp == "0.0.0.0") {
+                senderAddress?.trim().orEmpty()
+            } else {
+                rawIp
+            }
+            if (resolvedIp.isEmpty()) return null
+            val tcpP = parts[4].trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 55123
+            val udpP = parts[5].trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 55124
+            return DiscoveredHost(hostName, resolvedIp, tcpP, udpP, nowMs)
+        }
+
+        fun formatWifiConnectError(hostIp: String, tcpPort: Int, e: Throwable): String = when (e) {
+            is SocketTimeoutException ->
+                "Wi-Fi connect timed out to $hostIp:$tcpPort — check desktop firewall (allow TCP $tcpPort in UFW/Windows Firewall), verify same Wi-Fi, or disable router AP isolation."
+            is ConnectException ->
+                "Wi-Fi connection refused at $hostIp:$tcpPort — ensure NethrLink Desktop is running and listening on TCP $tcpPort."
+            is UnknownHostException, is IllegalArgumentException ->
+                "Wi-Fi connect failed: invalid host '$hostIp' or port $tcpPort."
+            else ->
+                "Wi-Fi connect failed ($hostIp:$tcpPort): ${e.message ?: e::class.java.simpleName}"
         }
     }
 
@@ -507,8 +540,11 @@ class NethrClientManager internal constructor(
         discoveryJob = scope.launch {
             var sock: DatagramSocket? = null
             try {
-                sock = DatagramSocket(55125)
-                sock.broadcast = true
+                sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    broadcast = true
+                    bind(InetSocketAddress(55125))
+                }
                 discoverySocket = sock
                 val buf = ByteArray(1024)
                 val map = LinkedHashMap<String, DiscoveredHost>()
@@ -516,16 +552,12 @@ class NethrClientManager internal constructor(
                     val pkt = DatagramPacket(buf, buf.size)
                     sock.receive(pkt)
                     val text = String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8)
-                    val parts = text.split("|")
-                    if (parts.size >= 6 && parts[0] == "NETHRLINK_DISCOVER") {
-                        val hostName = parts[2]
-                        val ip = parts[3]
-                        val tcpP = parts[4].toIntOrNull() ?: 55123
-                        val udpP = parts[5].toIntOrNull() ?: 55124
-                        map[ip] = DiscoveredHost(hostName, ip, tcpP, udpP, System.currentTimeMillis())
-                        val now = System.currentTimeMillis()
+                    val now = System.currentTimeMillis()
+                    val host = parseDiscoveryBeacon(text, pkt.address?.hostAddress, now)
+                    if (host != null) {
+                        map[host.ip] = host
                         map.entries.removeIf { now - it.value.lastSeenMs > 8000 }
-                        _discoveredHosts.value = map.values.toList()
+                        _discoveredHosts.value = map.values.sortedByDescending { it.lastSeenMs }
                     }
                 }
             } catch (_: Throwable) {
