@@ -105,4 +105,48 @@ class CursorMotionSmootherTest {
         assertTrue(enter2.visibilityChanged)
         assertTrue(enter2.layoutChanged)
     }
+
+    @Test
+    fun tracksLiveCoordinatesAcrossMultipleReEntryCyclesAndRapidTransitions() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.5f)
+        var ts = 1_000_000_000L
+
+        // Cycle 1..4: enter, move across screen, exit to LocalPc, re-enter
+        for (cycle in 1..4) {
+            val entryNormY = (cycle * 10000).coerceAtMost(65535)
+            assertTrue("Cycle $cycle should report entry", smoother.updateTarget(1000, entryNormY, true))
+            val fEntry = smoother.stepFrame(ts)
+            ts += 16_666_666L
+            assertTrue(fEntry.visible)
+            assertTrue("Cycle $cycle entry must emit layoutChanged", fEntry.layoutChanged)
+
+            // Move cursor across tablet and verify layout coordinates track live movement
+            assertFalse(smoother.updateTarget(45000, entryNormY, true))
+            val fMove = smoother.stepFrame(ts)
+            ts += 16_666_666L
+            assertTrue(fMove.visible)
+            assertTrue(fMove.layoutChanged)
+            assertTrue("Expected cursor to move right on cycle $cycle, got ${fMove.pxX}", fMove.pxX > 500f)
+
+            // Exit to LocalPc
+            assertFalse(smoother.updateTarget(0, 0, false))
+            val fExit = smoother.stepFrame(ts)
+            ts += 16_666_666L
+            assertFalse(fExit.visible)
+            assertTrue(fExit.visibilityChanged)
+        }
+
+        // Rapid LocalPc -> RemoteAndroid transition before stepFrame runs for the hidden state
+        assertTrue(smoother.updateTarget(20000, 20000, true))
+        val fVis = smoother.stepFrame(ts)
+        ts += 16_666_666L
+        assertTrue(fVis.visible)
+        assertFalse(smoother.updateTarget(0, 0, false))
+        // Re-enter immediately at the same normX/normY before stepFrame processes hidden
+        assertTrue(smoother.updateTarget(20000, 20000, true))
+        val fRapid = smoother.stepFrame(ts)
+        assertTrue(fRapid.visible)
+        assertTrue("Rapid re-entry must still emit layoutChanged", fRapid.layoutChanged)
+    }
 }
