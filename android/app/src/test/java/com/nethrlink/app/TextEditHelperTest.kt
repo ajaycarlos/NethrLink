@@ -257,4 +257,73 @@ class TextEditHelperTest {
             )
         )
     }
+
+    @Test
+    fun isolatesWhatsAppPlaceholderHintEvenWithEndSelectionAndAfterBackspace() {
+        val viewId = "com.whatsapp:id/entry"
+
+        // Empty WhatsApp field showing "Message" placeholder with isShowingHint=false and end selection (7, 7)
+        val initialText = TextEditHelper.extractEffectiveEditableText(
+            rawText = "Message",
+            hintText = "Message",
+            isShowingHint = false,
+            selStart = 7,
+            selEnd = 7,
+            session = null,
+            windowId = 15,
+            viewIdResourceName = viewId
+        )
+        assertEquals("", initialText)
+
+        // Backspacing empty placeholder field is a no-op (never deletes into "Messag")
+        val bsEmpty = TextEditHelper.backspaceAtSelection(initialText, 0, 0)
+        assertFalse(bsEmpty.changed)
+        assertEquals("", bsEmpty.newText)
+
+        // Typing "hello" yields "hello" (never "Messagehello")
+        val typed = TextEditHelper.insertAtSelection(initialText, 0, 0, "hello")
+        assertEquals("hello", typed.newText)
+
+        // After backspacing user's text back to "", WhatsApp re-renders "Message" placeholder
+        val clearedSession = TextEditHelper.EditSessionState(
+            windowId = 15,
+            viewIdResourceName = viewId,
+            preText = "h",
+            committedText = "",
+            caretPos = 0,
+            updatedAtMs = 2000L
+        )
+        val afterClear = TextEditHelper.extractEffectiveEditableText(
+            rawText = "Message",
+            hintText = "Message",
+            isShowingHint = false,
+            selStart = 7,
+            selEnd = 7,
+            session = clearedSession,
+            windowId = 15,
+            viewIdResourceName = viewId
+        )
+        assertEquals("", afterClear)
+
+        // If user actually typed "Message" in this session, keep it editable
+        val typedHintSession = TextEditHelper.EditSessionState(
+            windowId = 15,
+            viewIdResourceName = viewId,
+            preText = "Messag",
+            committedText = "Message",
+            caretPos = 7,
+            updatedAtMs = 2100L
+        )
+        val genuineText = TextEditHelper.extractEffectiveEditableText(
+            rawText = "Message",
+            hintText = "Message",
+            isShowingHint = false,
+            selStart = 7,
+            selEnd = 7,
+            session = typedHintSession,
+            windowId = 15,
+            viewIdResourceName = viewId
+        )
+        assertEquals("Message", genuineText)
+    }
 }
