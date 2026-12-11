@@ -60,6 +60,28 @@ void set_fd_cloexec(intptr_t sock) {
 #endif
 }
 
+void enable_tcp_keepalive(intptr_t sock) {
+    if (sock < 0) return;
+    int ka = 1;
+#ifdef _WIN32
+    setsockopt(static_cast<SOCKET>(sock), SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&ka), sizeof(ka));
+#else
+    setsockopt(static_cast<int>(sock), SOL_SOCKET, SO_KEEPALIVE, &ka, sizeof(ka));
+#ifdef TCP_KEEPIDLE
+    int idle = 5;
+    setsockopt(static_cast<int>(sock), IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#endif
+#ifdef TCP_KEEPINTVL
+    int intvl = 2;
+    setsockopt(static_cast<int>(sock), IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+#endif
+#ifdef TCP_KEEPCNT
+    int cnt = 3;
+    setsockopt(static_cast<int>(sock), IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+#endif
+#endif
+}
+
 uint16_t extract_sockaddr_port(const sockaddr_storage& ss) {
     if (ss.ss_family == AF_INET) {
         return ntohs(reinterpret_cast<const sockaddr_in*>(&ss)->sin_port);
@@ -627,6 +649,13 @@ void NetTransportServer::disconnect_all() {
     sessions_.clear();
 }
 
+bool NetTransportServer::is_device_connected(const std::string& device_id) const {
+    if (device_id.empty()) return false;
+    std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(sessions_mtx_));
+    auto it = sessions_.find(device_id);
+    return it != sessions_.end() && it->second->authenticated && it->second->handshake_completed;
+}
+
 void NetTransportServer::send_input_action(const InputAction& action) {
     if (action.target_device_id.empty()) return;
 
@@ -638,6 +667,11 @@ void NetTransportServer::send_input_action(const InputAction& action) {
         sess = it->second;
     }
 
+    const uint64_t cur_us = now_us();
+    const bool udp_ready = (sess->transport == TransportType::Wifi) &&
+                           sess->udp_verified.load() &&
+                           (cur_us - sess->last_udp_ack_us.load() < 5000000ULL);
+
     switch (action.type) {
         case InputAction::Type::PointerMove: {
             proto::PointerMovePayload p{
@@ -648,7 +682,7 @@ void NetTransportServer::send_input_action(const InputAction& action) {
                 .visible = 1,
             };
             auto bytes = proto::serialize(p);
-            if (action.reliable || !send_udp_packet(sess, proto::MsgType::PointerMove, bytes)) {
+            if (action.reliable || !udp_ready || !send_udp_packet(sess, proto::MsgType::PointerMove, bytes)) {
                 send_tcp_packet(sess, proto::MsgType::PointerMove, bytes);
             }
             break;
@@ -671,7 +705,7 @@ void NetTransportServer::send_input_action(const InputAction& action) {
                 .norm_y = action.norm_y,
             };
             auto bytes = proto::serialize(p);
-            if (!send_udp_packet(sess, proto::MsgType::PointerScroll, bytes)) {
+            if (!udp_ready || !send_udp_packet(sess, proto::MsgType::PointerScroll, bytes)) {
                 send_tcp_packet(sess, proto::MsgType::PointerScroll, bytes);
             }
             break;
@@ -998,6 +1032,7 @@ void NetTransportServer::accept_loop() {
 
         int nodelay = 1;
         setsockopt(static_cast<int>(csock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+        enable_tcp_keepalive(csock);
 
         auto session = std::make_shared<PeerSession>();
         session->transport = TransportType::Wifi;
@@ -1020,7 +1055,9 @@ void NetTransportServer::accept_loop() {
 }
 
 void NetTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session) {
-    session->last_heartbeat_us = now_us();
+    const uint64_t start_us = now_us();
+    session->last_heartbeat_us = start_us;
+    session->last_rx_us.store(start_us);
     // Send server Hello + PairChallenge if Wi-Fi
     proto::HelloPayload srv_hello{
         .udp_port = bound_udp_port_.load(),
@@ -1074,6 +1111,7 @@ void NetTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session)
             break;
         }
 
+        session->last_rx_us.store(now_us());
         session->decoder.push_bytes(std::span<const uint8_t>(rx_buf.data(), static_cast<size_t>(n)));
         proto::Packet pkt;
         bool err = false;
@@ -1186,6 +1224,11 @@ void NetTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
                         dev.connected = true;
                         dev.status_message = "Wi-Fi Encrypted";
                         callbacks_.on_device_connected(dev);
+                    }
+                    // Kick off immediate UDP reachability probe
+                    if (session->udp_port > 0 && session->udp_ip_net != 0) {
+                        proto::HeartbeatPayload probe{.send_timestamp_us = now_us()};
+                        send_udp_packet(session, proto::MsgType::Heartbeat, proto::serialize(probe));
                     }
                 } else {
                     send_tcp_packet(session, proto::MsgType::PairFail, {});
@@ -1540,13 +1583,41 @@ void NetTransportServer::udp_loop() {
         proto::Packet pkt;
         auto consumed = proto::try_decode_packet(std::span<const uint8_t>(buf.data(), static_cast<size_t>(n)), pkt);
         if (consumed.has_value() && *consumed > 0 && pkt.header.msg_type == proto::MsgType::HeartbeatAck) {
-            proto::HeartbeatPayload hb;
-            if (proto::deserialize(pkt.payload, hb) && hb.send_timestamp_us > 0) {
-                double rtt_ms = static_cast<double>(now_us() - hb.send_timestamp_us) / 1000.0;
+            const uint64_t rx_now = now_us();
+            const uint16_t src_port = ntohs(src.sin_port);
+            std::vector<std::shared_ptr<PeerSession>> matched;
+            {
                 std::lock_guard<std::mutex> lk(sessions_mtx_);
-                for (const auto& [id, s] : sessions_) {
-                    if (s->udp_ip_net == src.sin_addr.s_addr && callbacks_.on_latency_updated) {
-                        callbacks_.on_latency_updated(id, rtt_ms);
+                for (const auto& [_, s] : sessions_) {
+                    if (s->udp_ip_net == src.sin_addr.s_addr) {
+                        matched.push_back(s);
+                    }
+                }
+            }
+            for (const auto& s : matched) {
+                std::vector<uint8_t> plain = pkt.payload;
+                if (proto::has_flag(pkt.header.flags, proto::Flags::Encrypted) && s->encryption_active) {
+                    crypto::Nonce96 nonce{};
+                    nonce[0] = 0x55;
+                    nonce[1] = static_cast<uint8_t>((pkt.header.seq >> 16) & 0xff);
+                    nonce[2] = static_cast<uint8_t>((pkt.header.seq >> 8) & 0xff);
+                    nonce[3] = static_cast<uint8_t>(pkt.header.seq & 0xff);
+                    std::array<uint8_t, 2> aad{static_cast<uint8_t>(pkt.header.msg_type), pkt.header.version};
+                    if (!crypto::aead_decrypt(s->session_key, nonce, aad, pkt.payload, plain)) {
+                        continue;
+                    }
+                }
+                s->last_rx_us.store(rx_now);
+                s->last_udp_ack_us.store(rx_now);
+                s->udp_verified.store(true);
+                if (s->udp_port == 0 && src_port > 0) {
+                    s->udp_port = src_port;
+                }
+                proto::HeartbeatPayload hb;
+                if (proto::deserialize(plain, hb) && hb.send_timestamp_us > 0) {
+                    double rtt_ms = static_cast<double>(rx_now - hb.send_timestamp_us) / 1000.0;
+                    if (callbacks_.on_latency_updated) {
+                        callbacks_.on_latency_updated(s->device_id, rtt_ms);
                     }
                 }
             }
@@ -1598,10 +1669,22 @@ void NetTransportServer::heartbeat_loop() {
                 if (s->authenticated) snapshot.push_back(s);
             }
         }
-        proto::HeartbeatPayload hb{.send_timestamp_us = now_us()};
+        const uint64_t cur_us = now_us();
+        proto::HeartbeatPayload hb{.send_timestamp_us = cur_us};
         auto bytes = proto::serialize(hb);
         for (const auto& s : snapshot) {
-            send_tcp_packet(s, proto::MsgType::Heartbeat, bytes);
+            const uint64_t last_rx = s->last_rx_us.load();
+            if (s->handshake_completed && last_rx > 0 && (cur_us - last_rx) > 6500000ULL) {
+                close_session_if_match(s);
+                continue;
+            }
+            if (!send_tcp_packet(s, proto::MsgType::Heartbeat, bytes)) {
+                close_session_if_match(s);
+                continue;
+            }
+            if (s->transport == TransportType::Wifi && s->udp_port > 0 && s->udp_ip_net != 0) {
+                send_udp_packet(s, proto::MsgType::Heartbeat, bytes);
+            }
         }
         for (int i = 0; i < 15 && running_.load(); ++i) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));

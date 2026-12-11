@@ -47,6 +47,7 @@ public:
 
     void disconnect_device(const std::string& device_id);
     void disconnect_all();
+    bool is_device_connected(const std::string& device_id) const;
 
     void send_input_action(const InputAction& action);
     void send_clipboard(const std::string& device_id, const std::string& text);
@@ -76,6 +77,9 @@ private:
         proto::FrameDecoder decoder;
         std::atomic<uint32_t> tx_seq{1};
         uint64_t last_heartbeat_us = 0;
+        std::atomic<uint64_t> last_rx_us{0};
+        std::atomic<uint64_t> last_udp_ack_us{0};
+        std::atomic<bool> udp_verified{false};
         std::mutex send_mtx;
     };
 

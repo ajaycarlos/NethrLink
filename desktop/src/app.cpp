@@ -658,6 +658,20 @@ int DesktopApp::run() {
                     sn->logical_width(), sn->logical_height(),
                     static_cast<unsigned>(sn->active_edges)
                 );
+                if (state_machine_.owner() == ControlOwner::RemoteAndroid &&
+                    state_machine_.active_screen_id() == dev.id) {
+                    InputAction sync_mv;
+                    sync_mv.type = InputAction::Type::PointerMove;
+                    sync_mv.target_device_id = dev.id;
+                    sync_mv.logical_x = state_machine_.cursor_x();
+                    sync_mv.logical_y = state_machine_.cursor_y();
+                    WorkspaceEngine::logical_to_device_coords(
+                        *sn, sync_mv.logical_x, sync_mv.logical_y,
+                        sync_mv.px_x, sync_mv.px_y, sync_mv.norm_x, sync_mv.norm_y
+                    );
+                    sync_mv.reliable = true;
+                    net_.send_input_action(sync_mv);
+                }
             }
             update_tray_indicator();
         });
@@ -679,11 +693,27 @@ int DesktopApp::run() {
                 sn->dpi_scale = std::max(1.0, static_cast<double>(m.density_dpi) / 160.0);
                 sn->orientation = static_cast<Orientation>(m.orientation);
                 workspace_.snap_to_nearest_edge(id, 64.0);
+                ensure_screen_attached(id);
+                save_layout();
                 log_verbose(
                     "Metrics updated for %s: %dx%d @ %ddpi -> logical=%.1fx%.1f pos=(%.1f,%.1f)",
                     id.c_str(), sn->width_px, sn->height_px, m.density_dpi,
                     sn->logical_width(), sn->logical_height(), sn->x, sn->y
                 );
+                if (state_machine_.owner() == ControlOwner::RemoteAndroid &&
+                    state_machine_.active_screen_id() == id) {
+                    InputAction sync_mv;
+                    sync_mv.type = InputAction::Type::PointerMove;
+                    sync_mv.target_device_id = id;
+                    sync_mv.logical_x = state_machine_.cursor_x();
+                    sync_mv.logical_y = state_machine_.cursor_y();
+                    WorkspaceEngine::logical_to_device_coords(
+                        *sn, sync_mv.logical_x, sync_mv.logical_y,
+                        sync_mv.px_x, sync_mv.px_y, sync_mv.norm_x, sync_mv.norm_y
+                    );
+                    sync_mv.reliable = true;
+                    net_.send_input_action(sync_mv);
+                }
             }
         });
     };
@@ -698,10 +728,15 @@ int DesktopApp::run() {
         });
     };
     net_cbs.on_device_disconnected = [this](const std::string& id) {
-        enqueue_ui_task([this, id]() { disconnect_device(id); });
+        enqueue_ui_task([this, id]() {
+            if (!net_.is_device_connected(id)) {
+                disconnect_device(id);
+            }
+        });
     };
     net_cbs.on_connect_failed = [this](const std::string& id, const std::string& reason) {
         enqueue_ui_task([this, id, reason]() {
+            if (net_.is_device_connected(id)) return;
             log_verbose("Connect failed for %s: %s", id.c_str(), reason.c_str());
             for (auto& d : devices_) {
                 if (d.id == id) {
