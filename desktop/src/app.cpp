@@ -63,6 +63,43 @@ std::string DesktopApp::config_file_path() const {
     return (dir / "layout.cfg").string();
 }
 
+std::string DesktopApp::prefs_file_path() const {
+#ifdef _WIN32
+    const char* appdata = std::getenv("APPDATA");
+    fs::path dir = appdata ? (fs::path(appdata) / "NethrLink") : fs::current_path();
+#else
+    const char* home = std::getenv("HOME");
+    fs::path dir = home ? (fs::path(home) / ".config" / "nethrlink") : fs::current_path();
+#endif
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    return (dir / "config.cfg").string();
+}
+
+void DesktopApp::save_prefs() {
+    std::ofstream ofs(prefs_file_path(), std::ios::trunc);
+    if (ofs) {
+        ofs << "onboarding_completed=" << (config_.onboarding_completed ? 1 : 0) << "\n";
+        ofs << "clipboard_sync=" << (config_.clipboard_sync ? 1 : 0) << "\n";
+        ofs << "minimize_to_tray=" << (config_.minimize_to_tray ? 1 : 0) << "\n";
+    }
+}
+
+void DesktopApp::load_prefs() {
+    std::ifstream ifs(prefs_file_path());
+    if (!ifs) return;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        std::string val = line.substr(eq + 1);
+        if (key == "onboarding_completed") config_.onboarding_completed = (val == "1");
+        else if (key == "clipboard_sync") config_.clipboard_sync = (val != "0");
+        else if (key == "minimize_to_tray") config_.minimize_to_tray = (val != "0");
+    }
+}
+
 void DesktopApp::save_layout() {
     std::ofstream ofs(config_file_path(), std::ios::trunc);
     if (ofs) {
@@ -564,6 +601,11 @@ int DesktopApp::run() {
         }
     }
 
+    load_prefs();
+    if (!config_.onboarding_completed && !config_.start_minimized) {
+        config_.show_onboarding_modal = true;
+    }
+
     for (const auto& m : input_hook_->enumerate_monitors()) {
         workspace_.upsert_screen(m);
     }
@@ -895,6 +937,15 @@ int DesktopApp::run() {
             });
         }).detach();
     };
+    ui_actions.on_copy_releases_url = [this]() {
+        SDL_SetClipboardText(ui::kGithubReleasesUrl);
+        releases_copy_feedback_ = "Copied GitHub Releases link to clipboard!";
+    };
+    ui_actions.on_complete_onboarding = [this]() {
+        config_.onboarding_completed = true;
+        config_.show_onboarding_modal = false;
+        save_prefs();
+    };
     ui_actions.on_quit_app = [this]() { quit_requested_.store(true); };
 
     Uint64 last_ticks = SDL_GetTicks64();
@@ -1025,6 +1076,10 @@ int DesktopApp::run() {
                     ImGuiWindowFlags_NoBringToFrontOnFocus
                 );
 
+                ui::render_top_header_bar(
+                    workspace_, state_machine_, config_, fonts, ui_actions
+                );
+
                 ui::render_device_manager_panel(
                     devices_, workspace_, state_machine_, selected_screen_id_,
                     config_, adb_.adb_available(), fonts, ui_actions,
@@ -1055,6 +1110,16 @@ int DesktopApp::run() {
                     ui_actions
                 );
                 ui::render_usb_assistant_modal(config_.show_usb_assistant, adb_.adb_available(), devices_, fonts, ui_actions);
+                ui::render_releases_qr_modal(config_.show_releases_qr_modal, releases_copy_feedback_, fonts, ui_actions);
+                ui::render_onboarding_modal(
+                    config_.show_onboarding_modal,
+                    adb_.adb_available(),
+                    firewall_status_,
+                    releases_copy_feedback_,
+                    config_,
+                    fonts,
+                    ui_actions
+                );
 
                 if (drop_target_modal_open_) {
                     ImGui::OpenPopup("Send Dropped Files");
@@ -1082,7 +1147,7 @@ int DesktopApp::run() {
 
                 ImGui::Render();
                 glViewport(0, 0, static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y));
-                glClearColor(0.039f, 0.039f, 0.047f, 1.0f);
+                glClearColor(0.051f, 0.055f, 0.075f, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT);
                 ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
                 SDL_GL_SwapWindow(window);
@@ -1102,6 +1167,7 @@ int DesktopApp::run() {
     tray_->shutdown();
     input_hook_->shutdown();
     save_layout();
+    save_prefs();
     for (const auto& [did, port] : adb_forwarded_ports_) {
         for (const auto& d : devices_) {
             if (d.id == did && d.transport == TransportType::UsbAdb) {

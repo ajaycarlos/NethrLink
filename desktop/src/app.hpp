@@ -45,8 +45,11 @@ private:
     void upsert_transfer_status(const FileTransferStatus& st);
 
     std::string config_file_path() const;
+    std::string prefs_file_path() const;
     void save_layout();
     void load_layout(const std::string& only_screen_id = "");
+    void save_prefs();
+    void load_prefs();
     void ensure_screen_attached(const std::string& device_id);
     void log_verbose(const char* fmt, ...) const;
 
@@ -60,6 +63,7 @@ private:
     PairingState pairing_;
     FirewallStatus firewall_status_;
     std::string firewall_feedback_;
+    std::string releases_copy_feedback_;
     std::atomic<bool> firewall_fix_running_{false};
     std::chrono::steady_clock::time_point last_endpoint_refresh_{};
 
