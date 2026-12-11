@@ -99,7 +99,6 @@ public:
 #ifdef NETHRLINK_HAS_APPINDICATOR
         if (indicator_) {
             app_indicator_set_status(indicator_, APP_INDICATOR_STATUS_PASSIVE);
-            app_indicator_set_menu(indicator_, nullptr);
             for (int i = 0; i < 32 && g_main_context_iteration(nullptr, FALSE); ++i) {
             }
             while (gtk_events_pending()) {
