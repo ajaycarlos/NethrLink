@@ -78,8 +78,11 @@ fun MainScreen(
     transfers: List<FileTransferProgress> = emptyList(),
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
+    accessibilityEnabledInSettings: Boolean = false,
+    showRestrictedSettingsHint: Boolean = true,
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
+    onOpenAppInfo: () -> Unit = {},
     onScanQr: () -> Unit,
     onConnectWifi: (ip: String, port: Int, pin: String) -> Unit,
     onDisconnect: () -> Unit,
@@ -134,8 +137,11 @@ fun MainScreen(
                         PermissionsReadinessCard(
                             hasOverlayPermission = hasOverlayPermission,
                             hasAccessibilityPermission = hasAccessibilityPermission,
+                            accessibilityEnabledInSettings = accessibilityEnabledInSettings,
+                            showRestrictedSettingsHint = showRestrictedSettingsHint,
                             onRequestOverlay = onRequestOverlay,
-                            onRequestAccessibility = onRequestAccessibility
+                            onRequestAccessibility = onRequestAccessibility,
+                            onOpenAppInfo = onOpenAppInfo
                         )
                         FileTransferCard(
                             connected = connectionState.connected,
@@ -181,8 +187,11 @@ fun MainScreen(
                     PermissionsReadinessCard(
                         hasOverlayPermission = hasOverlayPermission,
                         hasAccessibilityPermission = hasAccessibilityPermission,
+                        accessibilityEnabledInSettings = accessibilityEnabledInSettings,
+                        showRestrictedSettingsHint = showRestrictedSettingsHint,
                         onRequestOverlay = onRequestOverlay,
-                        onRequestAccessibility = onRequestAccessibility
+                        onRequestAccessibility = onRequestAccessibility,
+                        onOpenAppInfo = onOpenAppInfo
                     )
                     ConnectPcCard(
                         discoveredHosts = discoveredHosts,
@@ -450,8 +459,11 @@ private fun ConnectionHeroCard(
 private fun PermissionsReadinessCard(
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
+    accessibilityEnabledInSettings: Boolean,
+    showRestrictedSettingsHint: Boolean,
     onRequestOverlay: () -> Unit,
-    onRequestAccessibility: () -> Unit
+    onRequestAccessibility: () -> Unit,
+    onOpenAppInfo: () -> Unit
 ) {
     val allReady = hasOverlayPermission && hasAccessibilityPermission
     if (allReady) {
@@ -517,6 +529,13 @@ private fun PermissionsReadinessCard(
                 actionLabel = "Enable",
                 onAction = onRequestAccessibility
             )
+            if (!hasAccessibilityPermission) {
+                AccessibilityRestrictedGuide(
+                    accessibilityEnabledInSettings = accessibilityEnabledInSettings,
+                    showRestrictedSettingsHint = showRestrictedSettingsHint,
+                    onOpenAppInfo = onOpenAppInfo
+                )
+            }
         }
     }
 }

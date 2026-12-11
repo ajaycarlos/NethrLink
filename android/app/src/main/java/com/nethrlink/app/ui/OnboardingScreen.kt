@@ -56,8 +56,11 @@ import kotlinx.coroutines.launch
 fun OnboardingScreen(
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
+    accessibilityEnabledInSettings: Boolean = false,
+    showRestrictedSettingsHint: Boolean = true,
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
+    onOpenAppInfo: () -> Unit = {},
     onScanQrAndFinish: () -> Unit,
     onFinish: () -> Unit
 ) {
@@ -116,8 +119,11 @@ fun OnboardingScreen(
                             2 -> PermissionsStep(
                                 hasOverlayPermission = hasOverlayPermission,
                                 hasAccessibilityPermission = hasAccessibilityPermission,
+                                accessibilityEnabledInSettings = accessibilityEnabledInSettings,
+                                showRestrictedSettingsHint = showRestrictedSettingsHint,
                                 onRequestOverlay = onRequestOverlay,
-                                onRequestAccessibility = onRequestAccessibility
+                                onRequestAccessibility = onRequestAccessibility,
+                                onOpenAppInfo = onOpenAppInfo
                             )
                             3 -> ConnectStep(onScanQrAndFinish = onScanQrAndFinish)
                         }
@@ -287,8 +293,11 @@ private fun InstallDesktopStep() {
 private fun PermissionsStep(
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
+    accessibilityEnabledInSettings: Boolean,
+    showRestrictedSettingsHint: Boolean,
     onRequestOverlay: () -> Unit,
-    onRequestAccessibility: () -> Unit
+    onRequestAccessibility: () -> Unit,
+    onOpenAppInfo: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -323,6 +332,14 @@ private fun PermissionsStep(
             actionLabel = "Open Accessibility",
             onAction = onRequestAccessibility
         )
+
+        if (!hasAccessibilityPermission) {
+            AccessibilityRestrictedGuide(
+                accessibilityEnabledInSettings = accessibilityEnabledInSettings,
+                showRestrictedSettingsHint = showRestrictedSettingsHint,
+                onOpenAppInfo = onOpenAppInfo
+            )
+        }
     }
 }
 

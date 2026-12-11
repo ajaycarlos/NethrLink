@@ -16,6 +16,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var linkService by mutableStateOf<NethrLinkService?>(null)
     private var hasOverlay by mutableStateOf(false)
     private var hasAccessibility by mutableStateOf(false)
+    private var accessibilityEnabledInSettings by mutableStateOf(false)
 
     private val fallbackConn = MutableStateFlow(ConnectionUiState())
     private val fallbackHosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
@@ -141,10 +143,22 @@ class MainActivity : ComponentActivity() {
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                 Uri.parse("package:$packageName")
             )
-            startActivity(i)
+            runCatching { startActivity(i) }
+            Unit
         }
         val requestA11yFn = {
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            Unit
+        }
+        val openAppInfoFn = {
+            val i = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null)
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { startActivity(i) }
+            Unit
         }
         val launchQrFn = {
             val opts = ScanOptions().apply {
@@ -159,16 +173,28 @@ class MainActivity : ComponentActivity() {
         setContent {
             NethrLinkTheme {
                 var showOnboarding by remember { mutableStateOf(!initialOnboardingDone) }
+                val serviceRunning by NethrAccessibilityService.runningState.collectAsState()
+                val effectiveHasAccessibility = hasAccessibility || serviceRunning
+                val showRestrictedHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
                 val hosts by (linkService?.clientManager?.discoveredHosts ?: fallbackHosts).collectAsState()
                 val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
 
+                LaunchedEffect(hasOverlay, effectiveHasAccessibility) {
+                    if (hasOverlay || effectiveHasAccessibility) {
+                        linkService?.attachOverlayIfPermitted()
+                    }
+                }
+
                 if (showOnboarding) {
                     OnboardingScreen(
                         hasOverlayPermission = hasOverlay,
-                        hasAccessibilityPermission = hasAccessibility,
+                        hasAccessibilityPermission = effectiveHasAccessibility,
+                        accessibilityEnabledInSettings = accessibilityEnabledInSettings && !effectiveHasAccessibility,
+                        showRestrictedSettingsHint = showRestrictedHint,
                         onRequestOverlay = requestOverlayFn,
                         onRequestAccessibility = requestA11yFn,
+                        onOpenAppInfo = openAppInfoFn,
                         onScanQrAndFinish = {
                             prefs.edit().putBoolean("onboarding_completed", true).apply()
                             showOnboarding = false
@@ -185,9 +211,12 @@ class MainActivity : ComponentActivity() {
                         discoveredHosts = hosts,
                         transfers = transfers,
                         hasOverlayPermission = hasOverlay,
-                        hasAccessibilityPermission = hasAccessibility,
+                        hasAccessibilityPermission = effectiveHasAccessibility,
+                        accessibilityEnabledInSettings = accessibilityEnabledInSettings && !effectiveHasAccessibility,
+                        showRestrictedSettingsHint = showRestrictedHint,
                         onRequestOverlay = requestOverlayFn,
                         onRequestAccessibility = requestA11yFn,
+                        onOpenAppInfo = openAppInfoFn,
                         onScanQr = launchQrFn,
                         onConnectWifi = { ip, port, pin ->
                             linkService?.clientManager?.connectWifi(ip, port, pin)
@@ -217,6 +246,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         hasOverlay = Settings.canDrawOverlays(this)
         hasAccessibility = NethrAccessibilityService.isRunning()
+        accessibilityEnabledInSettings = NethrAccessibilityService.isEnabledInSettings(this)
         if (hasOverlay || hasAccessibility) {
             linkService?.attachOverlayIfPermitted()
         }

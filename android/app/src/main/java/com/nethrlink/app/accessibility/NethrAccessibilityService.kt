@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -23,6 +24,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.proto.NethrProto
 import com.nethrlink.app.service.NethrLinkService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicLong
@@ -35,8 +39,48 @@ class NethrAccessibilityService : AccessibilityService() {
         @Volatile
         private var instanceRef: WeakReference<NethrAccessibilityService>? = null
 
+        private val _runningState = MutableStateFlow(false)
+        val runningState: StateFlow<Boolean> = _runningState.asStateFlow()
+
         fun current(): NethrAccessibilityService? = instanceRef?.get()
         fun isRunning(): Boolean = current() != null
+
+        fun isEnabledInSettings(context: Context): Boolean {
+            val enabled = runCatching {
+                Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                )
+            }.getOrNull()
+            return isEnabledInSettingsString(
+                enabledServices = enabled,
+                packageName = context.packageName,
+                serviceClassName = NethrAccessibilityService::class.java.name
+            )
+        }
+
+        internal fun isEnabledInSettingsString(
+            enabledServices: String?,
+            packageName: String,
+            serviceClassName: String
+        ): Boolean {
+            if (enabledServices.isNullOrBlank()) return false
+            val targetShort = if (serviceClassName.startsWith("$packageName.")) {
+                serviceClassName.removePrefix(packageName)
+            } else {
+                serviceClassName
+            }
+            return enabledServices.split(':').any { rawEntry ->
+                val entry = rawEntry.trim()
+                val slashIdx = entry.indexOf('/')
+                if (slashIdx <= 0 || slashIdx == entry.lastIndex) return@any false
+                val pkg = entry.substring(0, slashIdx)
+                val cls = entry.substring(slashIdx + 1)
+                if (pkg != packageName) return@any false
+                cls == serviceClassName || cls == targetShort ||
+                    (cls.startsWith(".") && "$pkg$cls" == serviceClassName)
+            }
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -101,19 +145,26 @@ class NethrAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
+        _runningState.value = true
         CursorOverlayController.onAccessibilityHostChanged()
         AdbInputBridge.refreshAvailabilityAsync(force = true)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (current() === this) instanceRef = null
+        if (current() === this) {
+            instanceRef = null
+            _runningState.value = false
+        }
         releaseAll()
         CursorOverlayController.onAccessibilityHostChanged()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        if (current() === this) instanceRef = null
+        if (current() === this) {
+            instanceRef = null
+            _runningState.value = false
+        }
         releaseAll()
         CursorOverlayController.onAccessibilityHostChanged()
         super.onDestroy()
