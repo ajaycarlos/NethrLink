@@ -11,10 +11,10 @@
 1. Update `<Identity Publisher="CN=..." />` in `AppxManifest.xml` to match your Partner Center Publisher ID.
 2. Pack the MSIX archive using Windows SDK `makeappx.exe`:
    ```powershell
-   makeappx.exe pack /d dist\windows\msix-staging /p NethrLink_4.0.0.0_x64.msix /o
+   makeappx.exe pack /d dist\windows\msix-staging /p NethrLink_4.5.0.0_x64.msix /o
    ```
 3. (Optional for sideloading; Partner Center re-signs Store submissions automatically):
    ```powershell
-   signtool.exe sign /fd SHA256 /a /f YourCert.pfx NethrLink_4.0.0.0_x64.msix
+   signtool.exe sign /fd SHA256 /a /f YourCert.pfx NethrLink_4.5.0.0_x64.msix
    ```
-4. Upload `NethrLink_4.0.0.0_x64.msix` (or an `msixbundle` combining `x64` and `x86` packages) in **Microsoft Partner Center -> Packages**, noting the `runFullTrust` restricted capability declaration (low-level `WH_MOUSE_LL` / `WH_KEYBOARD_LL` hooks and ADB USB integration).
+4. Upload `NethrLink_4.5.0.0_x64.msix` (or an `msixbundle` combining `x64` and `x86` packages) in **Microsoft Partner Center -> Packages**, noting the `runFullTrust` restricted capability declaration (low-level `WH_MOUSE_LL` / `WH_KEYBOARD_LL` hooks and ADB USB integration).
