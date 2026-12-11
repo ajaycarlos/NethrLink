@@ -73,6 +73,7 @@ bool WorkspaceEngine::snap_to_nearest_edge(const std::string& screen_id, double 
 
     for (const auto& other : screens_) {
         if (other.id == screen_id) continue;
+        if (!other.is_pc && !other.connected) continue;
 
         // Horizontal adjacency (Left/Right edge snapping) when Y spans overlap
         if (overlap_1d(target->y, target->y + th, other.y, other.bottom()) > -snap_threshold) {

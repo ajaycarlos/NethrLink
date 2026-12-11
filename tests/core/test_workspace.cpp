@@ -133,3 +133,33 @@ TEST_CASE("WorkspaceEngine live edge toggle sync across multi-screen layout", "[
     REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1924.0, 400.0).has_value());
     REQUIRE(ws.explain_crossing_block("pc-0", 1924.0, 400.0).find("opp_edge_disabled") != std::string::npos);
 }
+
+TEST_CASE("WorkspaceEngine snap_to_nearest_edge ignores disconnected ghost devices", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC-0", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080,
+        .connected = true
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:old-usb", .name = "Old USB", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5,
+        .connected = false
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "wifi-tab", .name = "Wi-Fi Tab", .is_pc = false,
+        .transport = TransportType::Wifi,
+        .x = 1935.0, .y = 5.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5,
+        .connected = true
+    });
+
+    REQUIRE(ws.snap_to_nearest_edge("wifi-tab", 64.0));
+    const auto* wifi = ws.find_screen("wifi-tab");
+    REQUIRE(wifi != nullptr);
+    REQUIRE(wifi->x == Catch::Approx(1920.0));
+    REQUIRE(wifi->y == Catch::Approx(0.0));
+
+    auto tr = ws.evaluate_crossing("pc-0", 1925.0, 200.0);
+    REQUIRE(tr.has_value());
+    REQUIRE(tr->target_id == "wifi-tab");
+}
