@@ -2,6 +2,7 @@ package com.nethrlink.app
 
 import com.nethrlink.app.accessibility.ScrollGestureHelper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,7 +23,7 @@ class ScrollGestureHelperTest {
         )
         assertNotNull(swipeLeft)
         assertTrue("Expected endX (${swipeLeft!!.endX}) > startX (${swipeLeft.startX})", swipeLeft.endX > swipeLeft.startX)
-        assertEquals(260f, swipeLeft.endX - swipeLeft.startX, 0.5f)
+        assertEquals(104f, swipeLeft.endX - swipeLeft.startX, 0.5f)
         assertEquals(swipeLeft.startY, swipeLeft.endY, 0.01f)
 
         // deltaX = +120 (scroll/swipe right) -> finger drags LEFT (endX < startX) so content pans left
@@ -36,7 +37,7 @@ class ScrollGestureHelperTest {
         )
         assertNotNull(swipeRight)
         assertTrue("Expected endX (${swipeRight!!.endX}) < startX (${swipeRight.startX})", swipeRight.endX < swipeRight.startX)
-        assertEquals(-260f, swipeRight.endX - swipeRight.startX, 0.5f)
+        assertEquals(-104f, swipeRight.endX - swipeRight.startX, 0.5f)
     }
 
     @Test
@@ -52,7 +53,7 @@ class ScrollGestureHelperTest {
         )
         assertNotNull(scrollUp)
         assertTrue(scrollUp!!.endY > scrollUp.startY)
-        assertEquals(320f, scrollUp.endY - scrollUp.startY, 0.5f)
+        assertEquals(128f, scrollUp.endY - scrollUp.startY, 0.5f)
 
         // deltaY = -120 (wheel down) -> finger drags UP (endY < startY) so viewport scrolls down
         val scrollDown = ScrollGestureHelper.computeSwipeSegment(
@@ -65,7 +66,87 @@ class ScrollGestureHelperTest {
         )
         assertNotNull(scrollDown)
         assertTrue(scrollDown!!.endY < scrollDown.startY)
-        assertEquals(-320f, scrollDown.endY - scrollDown.startY, 0.5f)
+        assertEquals(-128f, scrollDown.endY - scrollDown.startY, 0.5f)
+    }
+
+    @Test
+    fun fineTouchpadTicksProduceSubtleProportionateStepsAndBurstsScaleSmoothly() {
+        val subtle = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = 0,
+            deltaY = 15, // 1/8th notch
+            pxX = 400f,
+            pxY = 600f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )
+        assertNotNull(subtle)
+        assertEquals(16f, subtle!!.endY - subtle.startY, 0.5f)
+
+        val oneNotch = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = 0,
+            deltaY = 120,
+            pxX = 400f,
+            pxY = 600f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )!!
+        val threeNotches = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = 0,
+            deltaY = 360,
+            pxX = 400f,
+            pxY = 600f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )!!
+        val oneSpan = oneNotch.endY - oneNotch.startY
+        val threeSpan = threeNotches.endY - threeNotches.startY
+        assertTrue("3-notch burst ($threeSpan) should exceed 1-notch ($oneSpan)", threeSpan > oneSpan)
+        assertTrue("3-notch burst ($threeSpan) should scale sub-linearly (< ${oneSpan * 3f})", threeSpan < oneSpan * 3f)
+    }
+
+    @Test
+    fun scrollAccumulatorAccumulatesMicroTicksAndResetsOnDirectionReversal() {
+        val acc = ScrollGestureHelper.ScrollAccumulator()
+        // Tiny 1-unit delta (~1.067px) held until >= 2px threshold
+        acc.pushCanonicalDelta(0, 1)
+        assertNull(acc.consumeStep(minStepPx = 2f))
+        acc.pushCanonicalDelta(0, 2)
+        val consumed = acc.consumeStep(minStepPx = 2f)
+        assertNotNull(consumed)
+        assertTrue(consumed!!.second > 3f)
+
+        // Direction reversal discards residual opposite-direction remainder
+        acc.pushCanonicalDelta(0, 15) // +16px
+        acc.pushCanonicalDelta(0, -15) // reverses to -16px
+        val rev = acc.consumeStep(minStepPx = 1f)
+        assertNotNull(rev)
+        assertEquals(-16f, rev!!.second, 0.5f)
+    }
+
+    @Test
+    fun continuationDetectsScreenMarginAndTriggersCleanReanchor() {
+        val inside = ScrollGestureHelper.computeContinuationSegment(
+            curX = 400f,
+            curY = 600f,
+            deltaPxX = 0f,
+            deltaPxY = -40f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )
+        assertFalse(inside.outOfBounds)
+        assertNotNull(inside.segment)
+        assertEquals(560f, inside.segment!!.endY, 0.1f)
+
+        val hitMargin = ScrollGestureHelper.computeContinuationSegment(
+            curX = 400f,
+            curY = 120f,
+            deltaPxX = 0f,
+            deltaPxY = -50f, // 120 - 50 = 70 < marginY (~107.2)
+            screenWidth = 800,
+            screenHeight = 1340
+        )
+        assertTrue(hitMargin.outOfBounds)
+        assertNull(hitMargin.segment)
     }
 
     @Test
@@ -80,7 +161,7 @@ class ScrollGestureHelperTest {
             screenHeight = 1340
         )
         assertNotNull(nearRight)
-        assertEquals(260f, nearRight!!.endX - nearRight.startX, 0.5f)
+        assertEquals(104f, nearRight!!.endX - nearRight.startX, 0.5f)
         assertTrue(nearRight.endX <= 800f - 64f + 0.5f)
 
         // Cursor at bottom edge while scrolling up (finger drags down)
@@ -93,7 +174,7 @@ class ScrollGestureHelperTest {
             screenHeight = 1340
         )
         assertNotNull(nearBottom)
-        assertEquals(320f, nearBottom!!.endY - nearBottom.startY, 0.5f)
+        assertEquals(128f, nearBottom!!.endY - nearBottom.startY, 0.5f)
     }
 
     @Test
