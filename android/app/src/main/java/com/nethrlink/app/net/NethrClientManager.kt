@@ -2,6 +2,7 @@ package com.nethrlink.app.net
 
 import android.content.Context
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
@@ -71,6 +72,7 @@ internal interface PlatformBridge {
     fun deviceName(): String
     fun displayMetrics(): NethrProto.DisplayMetricsPayload
     fun log(msg: String, err: Throwable? = null)
+    fun setWifiLockEnabled(enabled: Boolean) {}
     fun openIncomingFileSink(fileName: String, mimeType: String): IncomingFileSink? = null
     fun readOutgoingFileSource(uri: Uri): OutgoingFileSource? = null
 }
@@ -80,6 +82,32 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
         runCatching {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrNull() ?: "android-${Build.MODEL}"
+    }
+
+    private val wifiLock: WifiManager.WifiLock? by lazy {
+        runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wm?.createWifiLock(mode, "NethrLink:WifiPortal")?.apply {
+                setReferenceCounted(false)
+            }
+        }.getOrNull()
+    }
+
+    override fun setWifiLockEnabled(enabled: Boolean) {
+        runCatching {
+            val lock = wifiLock ?: return@runCatching
+            if (enabled) {
+                if (!lock.isHeld) lock.acquire()
+            } else {
+                if (lock.isHeld) lock.release()
+            }
+        }
     }
 
     override fun deviceId(): String = cachedDeviceId
@@ -148,12 +176,21 @@ class NethrClientManager internal constructor(
         val generation: Long,
         val tcpSocket: Socket,
         val udpSocket: DatagramSocket,
+        val isUsb: Boolean = false,
+        @Volatile var peerHost: String = "",
+        @Volatile var peerUdpPort: Int = 55124,
         @Volatile var tcpJob: Job? = null,
         @Volatile var udpJob: Job? = null,
         @Volatile var sessionKey: ByteArray? = null,
         @Volatile var encryptionActive: Boolean = false,
         @Volatile var lastUdpSeq: Long = -1L,
         @Volatile var lastReleaseAllAtMs: Long = 0L
+    )
+
+    private data class WifiTarget(
+        val hostIp: String,
+        val tcpPort: Int,
+        val pin: String
     )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -164,6 +201,11 @@ class NethrClientManager internal constructor(
     private var usbServerJob: Job? = null
     private var discoveryJob: Job? = null
     private var pendingConnectJob: Job? = null
+    private var reconnectJob: Job? = null
+    private val manualDisconnect = AtomicBoolean(false)
+
+    @Volatile
+    private var lastWifiTarget: WifiTarget? = null
 
     @Volatile
     private var usbServerSocket: ServerSocket? = null
@@ -219,7 +261,11 @@ class NethrClientManager internal constructor(
     }
 
     fun stopAll() {
+        manualDisconnect.set(true)
+        lastWifiTarget = null
         synchronized(sessionLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
             pendingConnectJob?.cancel()
             pendingConnectJob = null
         }
@@ -232,6 +278,7 @@ class NethrClientManager internal constructor(
         usbServerSocket = null
         runCatching { discoverySocket?.close() }
         discoverySocket = null
+        bridge.setWifiLockEnabled(false)
     }
 
     fun notifyDisplayMetricsChanged() {
@@ -400,18 +447,32 @@ class NethrClientManager internal constructor(
     }
 
     fun disconnect() {
+        manualDisconnect.set(true)
+        lastWifiTarget = null
         val old: ClientSession?
         synchronized(sessionLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
             pendingConnectJob?.cancel()
             pendingConnectJob = null
             old = currentSession
             currentSession = null
         }
         closeSessionResources(old)
+        bridge.setWifiLockEnabled(false)
         notifyDisconnectedUi()
     }
 
     fun connectWifi(hostIp: String, tcpPort: Int, pin: String) {
+        manualDisconnect.set(false)
+        synchronized(sessionLock) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+        }
+        connectWifiInternal(hostIp, tcpPort, pin, isReconnect = false)
+    }
+
+    private fun connectWifiInternal(hostIp: String, tcpPort: Int, pin: String, isReconnect: Boolean) {
         val prevConnect: Job?
         val old: ClientSession?
         synchronized(sessionLock) {
@@ -421,27 +482,32 @@ class NethrClientManager internal constructor(
         }
         prevConnect?.cancel()
         closeSessionResources(old)
-        notifyDisconnectedUi("Connecting to $hostIp:$tcpPort...")
+        notifyDisconnectedUi(
+            if (isReconnect) "Reconnecting to $hostIp:$tcpPort..." else "Connecting to $hostIp:$tcpPort..."
+        )
 
         val job = scope.launch {
             var sock: Socket? = null
             try {
                 sock = Socket()
                 sock.tcpNoDelay = true
+                sock.keepAlive = true
                 sock.connect(InetSocketAddress(hostIp, tcpPort), 5000)
+                sock.soTimeout = 6500
                 if (!isActive) {
                     runCatching { sock.close() }
                     return@launch
                 }
-                val session = installNewSession(sock, coroutineContext[Job])
+                val session = installNewSession(sock, coroutineContext[Job], isUsb = false, peerHost = hostIp)
                 if (session == null) {
                     runCatching { sock.close() }
                     return@launch
                 }
+                bridge.setWifiLockEnabled(true)
                 handleTcpSession(session, isUsb = false, pin = pin, peerHost = hostIp)
             } catch (e: Throwable) {
                 runCatching { sock?.close() }
-                if (isActive) {
+                if (isActive && !manualDisconnect.get()) {
                     val userMsg = formatWifiConnectError(hostIp, tcpPort, e)
                     bridge.log(userMsg, e)
                     _uiState.value = ConnectionUiState(
@@ -454,6 +520,57 @@ class NethrClientManager internal constructor(
         }
         synchronized(sessionLock) {
             pendingConnectJob = job
+        }
+    }
+
+    private fun scheduleWifiAutoReconnect(target: WifiTarget) {
+        if (manualDisconnect.get()) return
+        synchronized(sessionLock) {
+            if (reconnectJob?.isActive == true) return
+            reconnectJob = scope.launch {
+                val delays = longArrayOf(1000L, 2000L, 4000L, 6000L, 8000L)
+                for ((idx, waitMs) in delays.withIndex()) {
+                    if (!isActive || manualDisconnect.get() || currentSession != null) return@launch
+                    _uiState.value = ConnectionUiState(
+                        connected = false,
+                        transportLabel = "Reconnecting",
+                        statusMessage = "Wi-Fi link interrupted — reconnecting (${idx + 1}/${delays.size})..."
+                    )
+                    delay(waitMs)
+                    if (!isActive || manualDisconnect.get() || currentSession != null) return@launch
+                    var sock: Socket? = null
+                    try {
+                        sock = Socket()
+                        sock.tcpNoDelay = true
+                        sock.keepAlive = true
+                        sock.connect(InetSocketAddress(target.hostIp, target.tcpPort), 4000)
+                        sock.soTimeout = 6500
+                        if (!isActive || manualDisconnect.get()) {
+                            runCatching { sock.close() }
+                            return@launch
+                        }
+                        val session = installNewSession(
+                            sock,
+                            coroutineContext[Job],
+                            isUsb = false,
+                            peerHost = target.hostIp
+                        )
+                        if (session == null) {
+                            runCatching { sock.close() }
+                            continue
+                        }
+                        bridge.setWifiLockEnabled(true)
+                        handleTcpSession(session, isUsb = false, pin = target.pin, peerHost = target.hostIp)
+                        return@launch
+                    } catch (e: Throwable) {
+                        runCatching { sock?.close() }
+                        bridge.log("Wi-Fi reconnect attempt ${idx + 1} failed: ${e.message}")
+                    }
+                }
+                if (isActive && !manualDisconnect.get() && currentSession == null) {
+                    notifyDisconnectedUi("Wi-Fi connection lost — tap Scan QR or Connect to retry")
+                }
+            }
         }
     }
 
@@ -508,8 +625,12 @@ class NethrClientManager internal constructor(
                             bridge.log("USB accept error: ${e.message}")
                             continue
                         }
-                        runCatching { client.tcpNoDelay = true }
-                        val session = installNewSession(client, null)
+                        runCatching {
+                            client.tcpNoDelay = true
+                            client.keepAlive = true
+                            client.soTimeout = 6500
+                        }
+                        val session = installNewSession(client, null, isUsb = true, peerHost = "127.0.0.1")
                         if (session == null) {
                             runCatching { client.close() }
                             continue
@@ -570,7 +691,12 @@ class NethrClientManager internal constructor(
         }
     }
 
-    private fun installNewSession(tcpSocket: Socket, existingTcpJob: Job?): ClientSession? {
+    private fun installNewSession(
+        tcpSocket: Socket,
+        existingTcpJob: Job?,
+        isUsb: Boolean = false,
+        peerHost: String = ""
+    ): ClientSession? {
         val udpSock = try {
             DatagramSocket()
         } catch (e: Throwable) {
@@ -581,6 +707,8 @@ class NethrClientManager internal constructor(
             generation = sessionGen.incrementAndGet(),
             tcpSocket = tcpSocket,
             udpSocket = udpSock,
+            isUsb = isUsb,
+            peerHost = peerHost,
             tcpJob = existingTcpJob
         )
         val old: ClientSession?
@@ -610,7 +738,7 @@ class NethrClientManager internal constructor(
         outgoingTransfers.clear()
     }
 
-    private fun cleanupSessionIfCurrent(session: ClientSession) {
+    private fun cleanupSessionIfCurrent(session: ClientSession): Boolean {
         var wasCurrent = false
         synchronized(sessionLock) {
             if (currentSession === session) {
@@ -620,8 +748,12 @@ class NethrClientManager internal constructor(
         }
         closeSessionResources(session)
         if (wasCurrent) {
+            if (!session.isUsb) {
+                bridge.setWifiLockEnabled(false)
+            }
             notifyDisconnectedUi()
         }
+        return wasCurrent
     }
 
     private fun notifyDisconnectedUi(statusMessage: String = "Waiting for PC link (USB or Wi-Fi)") {
@@ -637,6 +769,8 @@ class NethrClientManager internal constructor(
     private fun handleTcpSession(session: ClientSession, isUsb: Boolean, pin: String, peerHost: String) {
         val sock = session.tcpSocket
         val udpSock = session.udpSocket
+        var pairCompleted = false
+        var suppressReconnect = false
         try {
             if (currentSession !== session || sock.isClosed) return
 
@@ -646,6 +780,8 @@ class NethrClientManager internal constructor(
 
             var peerName = if (isUsb) "PC (USB ADB)" else peerHost
             var peerUdpPort = 55124
+            session.peerHost = peerHost
+            session.peerUdpPort = peerUdpPort
 
             val helloBytes = NethrProto.serializeHello(
                 NethrProto.HelloPayload(
@@ -660,6 +796,7 @@ class NethrClientManager internal constructor(
             }
 
             if (isUsb && currentSession === session) {
+                pairCompleted = true
                 runCatching { listener.onSessionStarted() }
                 _uiState.value = ConnectionUiState(
                     connected = true,
@@ -681,14 +818,24 @@ class NethrClientManager internal constructor(
                         if (currentSession !== session) break
                         val (pkt, consumed) = NethrProto.tryDecode(dp.data, 0, dp.length)
                         if (pkt != null && consumed > 0) {
+                            if (pkt.header.msgType == NethrProto.MsgType.HEARTBEAT) {
+                                val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
+                                NethrProto.deserializeHeartbeat(plain)?.let { ts ->
+                                    sendUdpHeartbeatAck(session, ts)
+                                }
+                                continue
+                            }
                             val seq = pkt.header.seq
                             if (seq <= session.lastUdpSeq) continue
                             session.lastUdpSeq = seq
                             val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
                             dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = true)
                         }
-                    } catch (_: Throwable) {
-                        break
+                    } catch (e: Throwable) {
+                        if (!isActive || currentSession !== session || udpSock.isClosed) {
+                            break
+                        }
+                        delay(25L)
                     }
                 }
             }
@@ -696,7 +843,12 @@ class NethrClientManager internal constructor(
             val acc = ByteArray(32768)
             var accLen = 0
             while (currentSession === session && !sock.isClosed) {
-                val n = inp.read(acc, accLen, acc.size - accLen)
+                val n = try {
+                    inp.read(acc, accLen, acc.size - accLen)
+                } catch (_: SocketTimeoutException) {
+                    bridge.log("TCP heartbeat timeout on gen=${session.generation}")
+                    break
+                }
                 if (n <= 0) break
                 accLen += n
 
@@ -714,7 +866,10 @@ class NethrClientManager internal constructor(
                         NethrProto.MsgType.HELLO -> {
                             NethrProto.deserializeHello(plain)?.let { h ->
                                 if (h.deviceName.isNotEmpty()) peerName = h.deviceName
-                                if (h.udpPort > 0) peerUdpPort = h.udpPort
+                                if (h.udpPort > 0) {
+                                    peerUdpPort = h.udpPort
+                                    session.peerUdpPort = h.udpPort
+                                }
                             }
                         }
                         NethrProto.MsgType.PAIR_CHALLENGE -> {
@@ -734,6 +889,8 @@ class NethrClientManager internal constructor(
                         }
                         NethrProto.MsgType.PAIR_OK -> {
                             session.encryptionActive = true
+                            pairCompleted = true
+                            lastWifiTarget = WifiTarget(peerHost, sock.port, pin)
                             if (currentSession === session) {
                                 runCatching { listener.onSessionStarted() }
                                 _uiState.value = ConnectionUiState(
@@ -746,18 +903,17 @@ class NethrClientManager internal constructor(
                             if (!sendDisplayMetrics(session, out)) {
                                 return
                             }
-                            val hb = NethrProto.encodePacket(
-                                NethrProto.MsgType.HEARTBEAT_ACK,
-                                txSeq.getAndIncrement(),
-                                System.nanoTime() / 1000L,
-                                NethrProto.serializeHeartbeat(0L),
-                                NethrProto.FLAG_UDP_FRAME
-                            )
-                            runCatching {
-                                udpSock.send(DatagramPacket(hb, hb.size, InetAddress.getByName(peerHost), peerUdpPort))
+                            sendUdpHeartbeatAck(session, 0L)
+                            scope.launch {
+                                delay(150L)
+                                if (currentSession === session && !udpSock.isClosed) {
+                                    sendUdpHeartbeatAck(session, 0L)
+                                }
                             }
                         }
                         NethrProto.MsgType.PAIR_FAIL -> {
+                            suppressReconnect = true
+                            lastWifiTarget = null
                             if (currentSession === session) {
                                 _uiState.value = ConnectionUiState(
                                     connected = false,
@@ -768,6 +924,8 @@ class NethrClientManager internal constructor(
                             return
                         }
                         NethrProto.MsgType.DISCONNECT -> {
+                            suppressReconnect = true
+                            lastWifiTarget = null
                             return
                         }
                         else -> dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = false)
@@ -781,7 +939,11 @@ class NethrClientManager internal constructor(
         } catch (t: Throwable) {
             bridge.log("Session gen=${session.generation} closed: ${t.message}")
         } finally {
-            cleanupSessionIfCurrent(session)
+            val wasCurrent = cleanupSessionIfCurrent(session)
+            val target = lastWifiTarget
+            if (wasCurrent && !isUsb && pairCompleted && !suppressReconnect && !manualDisconnect.get() && target != null) {
+                scheduleWifiAutoReconnect(target)
+            }
         }
     }
 
@@ -1058,6 +1220,9 @@ class NethrClientManager internal constructor(
             NethrProto.MsgType.HEARTBEAT -> {
                 NethrProto.deserializeHeartbeat(payload)?.let { ts ->
                     sendTcpPacket(session, tcpOut, NethrProto.MsgType.HEARTBEAT_ACK, NethrProto.serializeHeartbeat(ts))
+                    if (!session.isUsb && session.peerUdpPort > 0) {
+                        sendUdpHeartbeatAck(session, ts)
+                    }
                 }
             }
         }
@@ -1093,6 +1258,22 @@ class NethrClientManager internal constructor(
             }
         } catch (_: Throwable) {
             false
+        }
+    }
+
+    private fun sendUdpHeartbeatAck(session: ClientSession, tsUs: Long) {
+        if (session.peerHost.isEmpty() || session.peerUdpPort <= 0 || session.udpSocket.isClosed) return
+        val hb = NethrProto.encodePacket(
+            NethrProto.MsgType.HEARTBEAT_ACK,
+            txSeq.getAndIncrement(),
+            System.nanoTime() / 1000L,
+            NethrProto.serializeHeartbeat(tsUs),
+            NethrProto.FLAG_UDP_FRAME
+        )
+        runCatching {
+            session.udpSocket.send(
+                DatagramPacket(hb, hb.size, InetAddress.getByName(session.peerHost), session.peerUdpPort)
+            )
         }
     }
 

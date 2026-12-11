@@ -335,12 +335,16 @@ object CursorOverlayController {
                 removeOverlayInternal()
                 smoother.invalidateCommittedLayout()
             }
+            refreshDisplayBounds()
             ensureBestOverlayHost(
                 initialX = step.layoutX,
                 initialY = step.layoutY,
                 initialVisible = true
             )
             attachedThisFrame = (cursorView != null)
+            if (attachedThisFrame) {
+                cursorView?.invalidate()
+            }
         }
 
         val view = cursorView ?: return

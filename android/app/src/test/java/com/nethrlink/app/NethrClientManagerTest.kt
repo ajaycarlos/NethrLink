@@ -345,4 +345,118 @@ class NethrClientManagerTest {
             serverThread.join(1000L)
         }
     }
+
+    @Test
+    fun wifiSessionRepliesToHeartbeatAndAutoReconnectsOnUnexpectedDrop() {
+        val listener = TestListener()
+        val bridge = TestBridge()
+        val manager = NethrClientManager(
+            listener = listener,
+            bridge = bridge,
+            usbListenPort = 0,
+            enableDiscovery = false
+        )
+        val pin = "193847"
+        val nonce = ByteArray(16) { (it + 3).toByte() }
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val acceptedCount = AtomicInteger(0)
+        val hbAckSeen = AtomicInteger(0)
+
+        val serverThread = Thread {
+            try {
+                while (acceptedCount.get() < 2) {
+                    val client = server.accept()
+                    val idx = acceptedCount.incrementAndGet()
+                    client.use { c ->
+                        val out = c.getOutputStream()
+                        val inp = c.getInputStream()
+                        val hello = NethrProto.serializeHello(
+                            NethrProto.HelloPayload(55124, 0x1F, "nethrlink-desktop", "CarlosPC")
+                        )
+                        out.write(NethrProto.encodePacket(NethrProto.MsgType.HELLO, 1L, 100L, hello))
+                        val chBuf = ByteBuffer.allocate(2 + nonce.size).order(ByteOrder.BIG_ENDIAN)
+                            .putShort(nonce.size.toShort()).put(nonce).array()
+                        out.write(NethrProto.encodePacket(NethrProto.MsgType.PAIR_CHALLENGE, 2L, 101L, chBuf))
+                        out.flush()
+
+                        val acc = ByteArray(4096)
+                        var accLen = 0
+                        var authed = false
+                        var sessionKey: ByteArray? = null
+                        while (true) {
+                            val n = inp.read(acc, accLen, acc.size - accLen)
+                            if (n <= 0) break
+                            accLen += n
+                            var off = 0
+                            while (off < accLen) {
+                                val (pkt, consumed) = NethrProto.tryDecode(acc, off, accLen - off)
+                                if (consumed <= 0 || pkt == null) break
+                                off += consumed
+                                if (pkt.header.msgType == NethrProto.MsgType.PAIR_RESPONSE) {
+                                    val buf = ByteBuffer.wrap(pkt.payload).order(ByteOrder.BIG_ENDIAN)
+                                    val idLen = buf.short.toInt() and 0xFFFF
+                                    val idBytes = ByteArray(idLen)
+                                    buf.get(idBytes)
+                                    sessionKey = NethrCrypto.hkdfSha256(
+                                        nonce,
+                                        pin.toByteArray(),
+                                        "nethrlink-session-v1".toByteArray()
+                                    )
+                                    out.write(NethrProto.encodePacket(NethrProto.MsgType.PAIR_OK, 3L, 102L, ByteArray(0)))
+                                    // Send encrypted heartbeat immediately after PAIR_OK
+                                    val hbNonce = ByteArray(12).apply { this[3] = 4 }
+                                    val aad = byteArrayOf(NethrProto.MsgType.HEARTBEAT.toByte(), NethrProto.VERSION.toByte())
+                                    val encHb = NethrCrypto.aeadEncrypt(
+                                        sessionKey!!, hbNonce, aad, NethrProto.serializeHeartbeat(9999L)
+                                    )
+                                    out.write(
+                                        NethrProto.encodePacket(
+                                            NethrProto.MsgType.HEARTBEAT, 4L, 103L, encHb, NethrProto.FLAG_ENCRYPTED
+                                        )
+                                    )
+                                    out.flush()
+                                    authed = true
+                                } else if (pkt.header.msgType == NethrProto.MsgType.HEARTBEAT_ACK) {
+                                    hbAckSeen.incrementAndGet()
+                                    if (idx == 1 && authed) {
+                                        // Simulate unexpected Wi-Fi drop without DISCONNECT frame
+                                        return@use
+                                    }
+                                    if (idx == 2) {
+                                        Thread.sleep(300L)
+                                        return@Thread
+                                    }
+                                }
+                            }
+                            if (off > 0) {
+                                System.arraycopy(acc, off, acc, 0, accLen - off)
+                                accLen -= off
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }.apply { isDaemon = true; start() }
+
+        try {
+            manager.connectWifi("127.0.0.1", port, pin)
+            val deadline = System.currentTimeMillis() + 6000L
+            while (System.currentTimeMillis() < deadline && acceptedCount.get() < 2) {
+                Thread.sleep(30L)
+            }
+            assertEquals("Expected automatic Wi-Fi reconnect after unexpected drop", 2, acceptedCount.get())
+            assertTrue("Expected HEARTBEAT_ACK response", hbAckSeen.get() >= 1)
+            val connDeadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
+                Thread.sleep(20L)
+            }
+            assertTrue(manager.uiState.value.connected)
+        } finally {
+            runCatching { manager.stopAll() }
+            runCatching { server.close() }
+            serverThread.join(1000L)
+        }
+    }
 }
