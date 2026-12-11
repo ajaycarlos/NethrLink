@@ -24,3 +24,19 @@ include(CTest)
 list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 include(Catch)
 catch_discover_tests(nethrlink_core_tests)
+
+if(UNIX AND NOT APPLE)
+    add_executable(nethrlink_linux_tests
+        linux/test_single_instance.cpp
+        ${CMAKE_SOURCE_DIR}/desktop/src/platform/single_instance_linux.cpp
+    )
+    target_include_directories(nethrlink_linux_tests
+        PRIVATE
+            ${CMAKE_SOURCE_DIR}/desktop/src
+    )
+    target_link_libraries(nethrlink_linux_tests
+        PRIVATE
+            Catch2::Catch2WithMain
+    )
+    catch_discover_tests(nethrlink_linux_tests)
+endif()
