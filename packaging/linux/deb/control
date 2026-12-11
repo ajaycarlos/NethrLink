@@ -4,8 +4,8 @@ Section: utils
 Priority: optional
 Architecture: amd64
 Maintainer: NethrLink Project <support@nethrlink.app>
-Depends: libc6 (>= 2.34), libstdc++6 (>= 11), libx11-6, libxfixes3, libxtst6, libxi6, libxrandr2, libgl1
-Recommends: adb | android-tools-adb, libayatana-appindicator3-1
+Depends: libc6 (>= 2.34), libstdc++6 (>= 11), libx11-6, libxfixes3, libxtst6, libxi6, libxrandr2, libgl1, libgtk-3-0t64 | libgtk-3-0, libglib2.0-0t64 | libglib2.0-0, libayatana-appindicator3-1
+Recommends: adb | android-tools-adb
 Description: NethrLink Cross-Device Cursor & Keyboard Portal
  Seamlessly move your mouse and keyboard across Linux and Android screens
  over USB (ADB) or Wi-Fi (mDNS + encrypted TCP/UDP) with a Nether Portal UI.
