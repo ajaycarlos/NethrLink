@@ -31,11 +31,41 @@ void render_workspace_canvas(
 
     ImGui::BeginChild("WorkspaceCanvasCard", ImVec2(0, 0), true, ImGuiWindowFlags_NoScrollbar);
 
+    static float zoom = 0.20f;
+    static ImVec2 pan(110.0f, 110.0f);
+
+    // Canvas header row + zoom controls
     ImGui::PushFont(fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont());
-    ImGui::TextColored(kColTextPrimary, "2D Portal Workspace");
+    ImGui::TextColored(kColTextPrimary, "Portal Workspace");
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::TextColored(kColTextMuted, "  Drag Android tiles to any monitor edge. Cursor crosses smoothly across glowing edges.");
+    ImGui::TextColored(kColTextSecondary, "  Drag device tiles to any monitor edge to link cursor movement.");
+
+    const float right_controls_w = 210.0f;
+    float avail_header = ImGui::GetContentRegionAvail().x;
+    if (avail_header > right_controls_w) {
+        ImGui::SameLine(ImGui::GetCursorPosX() + avail_header - right_controls_w);
+    } else {
+        ImGui::SameLine();
+    }
+    if (ImGui::SmallButton(" - ")) {
+        zoom = std::clamp(zoom - 0.03f, 0.08f, 0.55f);
+    }
+    ImGui::SameLine();
+    if (fonts.mono) ImGui::PushFont(fonts.mono);
+    ImGui::TextColored(kColTextSecondary, "%3d%%", static_cast<int>(std::llround(zoom * 500.0f)));
+    if (fonts.mono) ImGui::PopFont();
+    ImGui::SameLine();
+    if (ImGui::SmallButton(" + ")) {
+        zoom = std::clamp(zoom + 0.03f, 0.08f, 0.55f);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset View")) {
+        zoom = 0.20f;
+        pan = ImVec2(110.0f, 110.0f);
+    }
+
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
 
     // Canvas viewport
     ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -45,21 +75,23 @@ void render_workspace_canvas(
     ImVec2 canvas_p1(canvas_p0.x + canvas_size.x, canvas_p0.y + canvas_size.y);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(canvas_p0, canvas_p1, col_u32(kColObsidianBg), 10.0f);
-    dl->AddRect(canvas_p0, canvas_p1, col_u32(kColObsidianBorder), 10.0f, 0, 1.5f);
+    dl->AddRectFilled(canvas_p0, canvas_p1, col_u32(kColCanvasBg), 12.0f);
+    dl->AddRect(canvas_p0, canvas_p1, col_u32(kColBorderSubtle), 12.0f, 0, 1.5f);
 
     dl->PushClipRect(canvas_p0, canvas_p1, true);
 
-    static float zoom = 0.20f;
-    static ImVec2 pan(110.0f, 120.0f);
-
-    // Subtle grid
-    const float grid_step = 48.0f;
+    // Subtle modern dot grid
+    const float grid_step = 40.0f;
     for (float gx = std::fmod(pan.x, grid_step); gx < canvas_size.x; gx += grid_step) {
-        dl->AddLine(ImVec2(canvas_p0.x + gx, canvas_p0.y), ImVec2(canvas_p0.x + gx, canvas_p1.y), IM_COL32(28, 28, 42, 110));
-    }
-    for (float gy = std::fmod(pan.y, grid_step); gy < canvas_size.y; gy += grid_step) {
-        dl->AddLine(ImVec2(canvas_p0.x, canvas_p0.y + gy), ImVec2(canvas_p1.x, canvas_p0.y + gy), IM_COL32(28, 28, 42, 110));
+        if (gx < 0.0f) continue;
+        for (float gy = std::fmod(pan.y, grid_step); gy < canvas_size.y; gy += grid_step) {
+            if (gy < 0.0f) continue;
+            dl->AddCircleFilled(
+                ImVec2(canvas_p0.x + gx, canvas_p0.y + gy),
+                1.25f,
+                IM_COL32(62, 68, 92, 115)
+            );
+        }
     }
 
     ImGui::InvisibleButton("CanvasArea", canvas_size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
@@ -86,8 +118,16 @@ void render_workspace_canvas(
         pan.y += d.y;
     }
 
-    // Draw & interact with each screen node
     auto screens_copy = workspace.screens();
+    bool has_connected_android = false;
+    for (const auto& s : screens_copy) {
+        if (!s.is_pc && s.connected) {
+            has_connected_android = true;
+            break;
+        }
+    }
+
+    // Draw & interact with each screen node
     for (const auto& s : screens_copy) {
         ImVec2 r0 = to_canvas(s.x, s.y);
         ImVec2 r1 = to_canvas(s.right(), s.bottom());
@@ -112,65 +152,83 @@ void render_workspace_canvas(
             }
         }
 
-        // Tile shadow & surface
-        ImU32 fill_col = s.is_pc
-            ? IM_COL32(22, 24, 34, 245)
-            : (s.connected ? IM_COL32(34, 18, 48, 245) : IM_COL32(22, 22, 28, 200));
-        dl->AddRectFilled(r0, r1, fill_col, 8.0f);
+        // Soft elevation shadow
+        dl->AddRectFilled(
+            ImVec2(r0.x + 2.0f, r0.y + 5.0f),
+            ImVec2(r1.x + 2.0f, r1.y + 5.0f),
+            IM_COL32(0, 0, 0, 90),
+            12.0f
+        );
 
-        // Nether Portal glow aura when active target or OS file drop hover
+        // Tile surface
+        ImU32 fill_col = s.is_pc
+            ? col_u32(kColSurface2, 0.96f)
+            : (s.connected ? IM_COL32(34, 27, 56, 245) : col_u32(kColSurface1, 0.78f));
+        dl->AddRectFilled(r0, r1, fill_col, 10.0f);
+
+        // Active portal aura / selection outline
         if (drop_highlight) {
             dl->AddRect(
                 ImVec2(r0.x - 5, r0.y - 5), ImVec2(r1.x + 5, r1.y + 5),
-                col_u32(kColActiveEmerald, 0.55f), 10.0f, 0, 7.0f
+                col_u32(kColSuccessEmerald, 0.45f), 12.0f, 0, 7.0f
             );
-            dl->AddRect(r0, r1, col_u32(kColActiveEmerald, 1.0f), 8.0f, 0, 3.0f);
+            dl->AddRect(r0, r1, col_u32(kColSuccessEmerald, 1.0f), 10.0f, 0, 2.5f);
         } else if (is_active_target) {
-            float pulse = 0.55f + 0.35f * std::sin(anim_time * 4.2f);
-            ImVec4 aura = s.is_pc ? kColActiveEmerald : kColPortalMagenta;
+            float pulse = 0.55f + 0.35f * std::sin(anim_time * 4.0f);
+            ImVec4 aura = s.is_pc ? kColSuccessEmerald : kColAccentMagenta;
             dl->AddRect(
                 ImVec2(r0.x - 4, r0.y - 4), ImVec2(r1.x + 4, r1.y + 4),
-                col_u32(aura, 0.35f * pulse), 10.0f, 0, 6.0f
+                col_u32(aura, 0.32f * pulse), 12.0f, 0, 5.5f
             );
-            dl->AddRect(r0, r1, col_u32(aura, 0.95f), 8.0f, 0, 2.5f);
+            dl->AddRect(r0, r1, col_u32(aura, 0.95f), 10.0f, 0, 2.2f);
         } else {
             dl->AddRect(
                 r0, r1,
-                is_selected ? col_u32(kColPortalMagenta) : col_u32(kColObsidianBorder),
-                8.0f, 0, is_selected ? 2.0f : 1.5f
+                is_selected ? col_u32(kColAccentVioletHover) : col_u32(kColBorderSubtle),
+                10.0f, 0, is_selected ? 2.0f : 1.5f
             );
         }
 
         // Active portal edge highlights
         auto draw_edge_strip = [&](Edge e, ImVec2 a, ImVec2 b) {
             if (!has_edge(s.active_edges, e)) return;
-            ImU32 ec = s.connected ? col_u32(kColPortalViolet, 0.85f) : IM_COL32(70, 70, 90, 120);
+            ImU32 ec = s.connected ? col_u32(kColAccentViolet, 0.9f) : IM_COL32(72, 76, 98, 120);
             if (glow.intensity > 0.01f && is_active_target && glow.edge == e) {
-                ec = col_u32(kColActiveEmerald, glow.intensity);
+                ec = col_u32(kColSuccessEmerald, glow.intensity);
             }
             dl->AddLine(a, b, ec, 3.0f);
         };
-        draw_edge_strip(Edge::Left,   ImVec2(r0.x + 1, r0.y + 8), ImVec2(r0.x + 1, r1.y - 8));
-        draw_edge_strip(Edge::Right,  ImVec2(r1.x - 1, r0.y + 8), ImVec2(r1.x - 1, r1.y - 8));
-        draw_edge_strip(Edge::Top,    ImVec2(r0.x + 8, r0.y + 1), ImVec2(r1.x - 8, r0.y + 1));
-        draw_edge_strip(Edge::Bottom, ImVec2(r0.x + 8, r1.y - 1), ImVec2(r1.x - 8, r1.y - 1));
+        draw_edge_strip(Edge::Left,   ImVec2(r0.x + 1, r0.y + 10), ImVec2(r0.x + 1, r1.y - 10));
+        draw_edge_strip(Edge::Right,  ImVec2(r1.x - 1, r0.y + 10), ImVec2(r1.x - 1, r1.y - 10));
+        draw_edge_strip(Edge::Top,    ImVec2(r0.x + 10, r0.y + 1), ImVec2(r1.x - 10, r0.y + 1));
+        draw_edge_strip(Edge::Bottom, ImVec2(r0.x + 10, r1.y - 1), ImVec2(r1.x - 10, r1.y - 1));
 
-        // Labels
-        if ((r1.x - r0.x) > 55.0f && (r1.y - r0.y) > 45.0f) {
-            dl->AddText(ImVec2(r0.x + 10, r0.y + 8), col_u32(kColTextPrimary), s.name.c_str());
+        // Labels inside tile
+        if ((r1.x - r0.x) > 60.0f && (r1.y - r0.y) > 52.0f) {
+            dl->AddText(ImVec2(r0.x + 12, r0.y + 10), col_u32(kColTextPrimary), s.name.c_str());
 
             char dim_buf[64]{};
             std::snprintf(dim_buf, sizeof(dim_buf), "%dx%d", s.oriented_width_px(), s.oriented_height_px());
             if (fonts.mono) ImGui::PushFont(fonts.mono);
-            dl->AddText(ImVec2(r0.x + 10, r0.y + 28), col_u32(kColTextMuted), dim_buf);
+            dl->AddText(ImVec2(r0.x + 12, r0.y + 30), col_u32(kColTextSecondary), dim_buf);
 
             const char* badge = drop_highlight
                 ? "DROP TO SEND"
-                : (s.is_pc ? "PC" : (s.transport == TransportType::UsbAdb ? "USB" : "WI-FI"));
-            ImU32 badge_col = (s.is_pc || drop_highlight) ? col_u32(kColActiveEmerald) : col_u32(kColPortalMagenta);
-            dl->AddText(ImVec2(r0.x + 10, r1.y - 24), badge_col, badge);
+                : (s.is_pc ? "THIS PC" : (s.transport == TransportType::UsbAdb ? "USB" : "WI-FI"));
+            ImU32 badge_col = (s.is_pc || drop_highlight) ? col_u32(kColSuccessEmerald) : col_u32(kColAccentMagenta);
+            dl->AddText(ImVec2(r0.x + 12, r1.y - 24), badge_col, badge);
             if (fonts.mono) ImGui::PopFont();
         }
+    }
+
+    if (!has_connected_android) {
+        const char* hint = "No Android screen connected yet — use 'Pair Wi-Fi' or plug in via USB.";
+        ImVec2 tsz = ImGui::CalcTextSize(hint);
+        dl->AddText(
+            ImVec2(canvas_p0.x + (canvas_size.x - tsz.x) * 0.5f, canvas_p1.y - 36.0f),
+            col_u32(kColTextMuted),
+            hint
+        );
     }
 
     // Handle active tile drag + edge snap on release
@@ -192,20 +250,20 @@ void render_workspace_canvas(
     // Live cursor marker on active screen
     if (const auto* active = workspace.find_screen(state_machine.active_screen_id())) {
         ImVec2 cur_pt = to_canvas(active->x + state_machine.cursor_x(), active->y + state_machine.cursor_y());
-        dl->AddCircleFilled(cur_pt, 6.0f, col_u32(kColActiveEmerald));
-        dl->AddCircle(cur_pt, 10.0f, col_u32(kColPortalMagenta, 0.8f), 16, 2.0f);
+        dl->AddCircleFilled(cur_pt, 5.5f, col_u32(kColSuccessEmerald));
+        dl->AddCircle(cur_pt, 10.0f, col_u32(kColAccentMagenta, 0.85f), 16, 2.0f);
     }
 
     dl->PopClipRect();
 
-    // Footer bar: selected screen edge toggles + status
-    ImGui::Spacing();
+    // Footer bar: selected screen edge toggles + actions
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
     if (auto* sel = workspace.find_screen(selected_screen_id)) {
         ImGui::TextColored(kColTextMuted, "Selected:");
         ImGui::SameLine();
         ImGui::TextColored(kColTextPrimary, "%s", sel->name.c_str());
         ImGui::SameLine();
-        ImGui::TextColored(kColTextMuted, " | Active Portal Edges:");
+        ImGui::TextColored(kColTextMuted, " | Portal Edges:");
 
         auto edge_toggle = [&](const char* label, Edge e) {
             ImGui::SameLine();
@@ -231,9 +289,13 @@ void render_workspace_canvas(
             if (ImGui::SmallButton("Snap to PC")) {
                 if (actions.on_snap_screen) actions.on_snap_screen(sel->id);
             }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Rotate")) {
+                if (actions.on_rotate_device) actions.on_rotate_device(sel->id);
+            }
         }
     } else {
-        ImGui::TextColored(kColTextMuted, "Tip: Click any monitor or Android screen to configure its active portal edges. Middle-drag to pan, scroll to zoom.");
+        ImGui::TextColored(kColTextMuted, "Click any screen tile to configure active edges. Middle-drag to pan, scroll wheel to zoom.");
     }
 
     ImGui::EndChild();
