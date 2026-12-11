@@ -12,11 +12,14 @@ import android.os.Bundle
 import android.os.IBinder
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.journeyapps.barcodescanner.ScanContract
@@ -29,6 +32,7 @@ import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.service.NethrLinkService
 import com.nethrlink.app.ui.MainScreen
 import com.nethrlink.app.ui.NethrLinkTheme
+import com.nethrlink.app.ui.OnboardingScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
@@ -113,6 +117,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -125,47 +133,76 @@ class MainActivity : ComponentActivity() {
         runCatching { bindService(svcIntent, serviceConn, Context.BIND_AUTO_CREATE) }
         handleIncomingShareIntent(intent)
 
+        val prefs = getSharedPreferences("nethrlink_prefs", Context.MODE_PRIVATE)
+        val initialOnboardingDone = prefs.getBoolean("onboarding_completed", false)
+
+        val requestOverlayFn = {
+            val i = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(i)
+        }
+        val requestA11yFn = {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        val launchQrFn = {
+            val opts = ScanOptions().apply {
+                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                setPrompt("Scan NethrLink Desktop QR Code")
+                setBeepEnabled(false)
+                setOrientationLocked(false)
+            }
+            qrLauncher.launch(opts)
+        }
+
         setContent {
             NethrLinkTheme {
+                var showOnboarding by remember { mutableStateOf(!initialOnboardingDone) }
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
                 val hosts by (linkService?.clientManager?.discoveredHosts ?: fallbackHosts).collectAsState()
                 val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
 
-                MainScreen(
-                    connectionState = connState,
-                    discoveredHosts = hosts,
-                    transfers = transfers,
-                    hasOverlayPermission = hasOverlay,
-                    hasAccessibilityPermission = hasAccessibility,
-                    onRequestOverlay = {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:$packageName")
-                        )
-                        startActivity(intent)
-                    },
-                    onRequestAccessibility = {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
-                    onScanQr = {
-                        val opts = ScanOptions().apply {
-                            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                            setPrompt("Scan NethrLink Desktop QR Code")
-                            setBeepEnabled(false)
-                            setOrientationLocked(false)
+                if (showOnboarding) {
+                    OnboardingScreen(
+                        hasOverlayPermission = hasOverlay,
+                        hasAccessibilityPermission = hasAccessibility,
+                        onRequestOverlay = requestOverlayFn,
+                        onRequestAccessibility = requestA11yFn,
+                        onScanQrAndFinish = {
+                            prefs.edit().putBoolean("onboarding_completed", true).apply()
+                            showOnboarding = false
+                            launchQrFn()
+                        },
+                        onFinish = {
+                            prefs.edit().putBoolean("onboarding_completed", true).apply()
+                            showOnboarding = false
                         }
-                        qrLauncher.launch(opts)
-                    },
-                    onConnectWifi = { ip, port, pin ->
-                        linkService?.clientManager?.connectWifi(ip, port, pin)
-                    },
-                    onDisconnect = {
-                        linkService?.clientManager?.disconnect()
-                    },
-                    onSendFiles = {
-                        filePickerLauncher.launch(arrayOf("*/*"))
-                    }
-                )
+                    )
+                } else {
+                    MainScreen(
+                        connectionState = connState,
+                        discoveredHosts = hosts,
+                        transfers = transfers,
+                        hasOverlayPermission = hasOverlay,
+                        hasAccessibilityPermission = hasAccessibility,
+                        onRequestOverlay = requestOverlayFn,
+                        onRequestAccessibility = requestA11yFn,
+                        onScanQr = launchQrFn,
+                        onConnectWifi = { ip, port, pin ->
+                            linkService?.clientManager?.connectWifi(ip, port, pin)
+                        },
+                        onDisconnect = {
+                            linkService?.clientManager?.disconnect()
+                        },
+                        onSendFiles = {
+                            filePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onOpenOnboarding = {
+                            showOnboarding = true
+                        }
+                    )
+                }
             }
         }
     }
