@@ -73,6 +73,8 @@ std::vector<InputAction> InputStateMachine::release_held_inputs_for(const std::s
     held_buttons_.clear();
     held_keys_.clear();
     held_modifiers_ = Modifiers::None;
+    scroll_rem_x_ = 0.0;
+    scroll_rem_y_ = 0.0;
     return actions;
 }
 
@@ -201,15 +203,41 @@ std::vector<InputAction> InputStateMachine::on_mouse_button(MouseButton button, 
 
 std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_dy, double step_scale) {
     if (owner_ != ControlOwner::RemoteAndroid) {
+        scroll_rem_x_ = 0.0;
+        scroll_rem_y_ = 0.0;
         return {};
     }
+    if (!std::isfinite(raw_dx)) raw_dx = 0.0;
+    if (!std::isfinite(raw_dy)) raw_dy = 0.0;
+    if (!std::isfinite(step_scale) || step_scale <= 0.0) return {};
+
+    // Clear residual fractional remainder immediately when scroll direction reverses
+    if ((raw_dx > 0.0 && scroll_rem_x_ < 0.0) || (raw_dx < 0.0 && scroll_rem_x_ > 0.0)) {
+        scroll_rem_x_ = 0.0;
+    }
+    if ((raw_dy > 0.0 && scroll_rem_y_ < 0.0) || (raw_dy < 0.0 && scroll_rem_y_ > 0.0)) {
+        scroll_rem_y_ = 0.0;
+    }
+
+    const double scaled_x = raw_dx * step_scale + scroll_rem_x_;
+    const double scaled_y = raw_dy * step_scale + scroll_rem_y_;
+    const long long trunc_x = static_cast<long long>(std::trunc(scaled_x));
+    const long long trunc_y = static_cast<long long>(std::trunc(scaled_y));
+
+    scroll_rem_x_ = scaled_x - static_cast<double>(trunc_x);
+    scroll_rem_y_ = scaled_y - static_cast<double>(trunc_y);
+
+    if (trunc_x == 0 && trunc_y == 0) {
+        return {};
+    }
+
     // Canonical scroll sign: +raw_dx = scroll viewport right, -raw_dx = scroll viewport left;
     // +raw_dy = scroll viewport up (wheel away), -raw_dy = scroll viewport down (wheel toward user).
     InputAction a;
     a.type = InputAction::Type::PointerScroll;
     a.target_device_id = active_screen_id_;
-    a.dx = static_cast<int16_t>(std::clamp(std::llround(raw_dx * step_scale), -32767LL, 32767LL));
-    a.dy = static_cast<int16_t>(std::clamp(std::llround(raw_dy * step_scale), -32767LL, 32767LL));
+    a.dx = static_cast<int16_t>(std::clamp(trunc_x, -32767LL, 32767LL));
+    a.dy = static_cast<int16_t>(std::clamp(trunc_y, -32767LL, 32767LL));
     if (const ScreenNode* cur = workspace_.find_screen(active_screen_id_)) {
         WorkspaceEngine::logical_to_device_coords(
             *cur, cursor_x_, cursor_y_, a.px_x, a.px_y, a.norm_x, a.norm_y

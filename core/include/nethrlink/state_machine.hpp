@@ -95,6 +95,8 @@ private:
     std::set<KeyCode> held_keys_;
     std::set<MouseButton> held_buttons_;
     Modifiers held_modifiers_ = Modifiers::None;
+    double scroll_rem_x_ = 0.0;
+    double scroll_rem_y_ = 0.0;
 };
 
 } // namespace nethrlink

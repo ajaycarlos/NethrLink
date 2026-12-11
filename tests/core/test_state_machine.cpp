@@ -283,6 +283,40 @@ TEST_CASE("InputStateMachine preserves canonical horizontal and vertical scroll 
     REQUIRE(down[0].dy == -120);
 }
 
+TEST_CASE("InputStateMachine accumulates sub-unit fractional scroll deltas without loss", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 300.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    // 0.004 * 120 = 0.48 units -> buffered until it crosses 1.0
+    REQUIRE(sm.on_scroll(0.0, 0.004).empty());
+    REQUIRE(sm.on_scroll(0.0, 0.004).empty()); // 0.96
+    auto third = sm.on_scroll(0.0, 0.004);     // 1.44 -> emits 1, keeps 0.44
+    REQUIRE(third.size() == 1);
+    REQUIRE(third[0].dy == 1);
+
+    // Subtle touchpad tick (1/8th notch = 15 units)
+    auto fine = sm.on_scroll(0.0, 0.125); // 15.0 + 0.44 = 15.44 -> emits 15
+    REQUIRE(fine.size() == 1);
+    REQUIRE(fine[0].dy == 15);
+
+    // Direction reversal clears positive remainder immediately
+    auto rev = sm.on_scroll(0.0, -0.125);
+    REQUIRE(rev.size() == 1);
+    REQUIRE(rev[0].dy == -15);
+}
+
 TEST_CASE("InputStateMachine forwards text keys, Shift+Enter, Space, and Backspace to Android", "[state]") {
     WorkspaceEngine ws;
     ws.upsert_screen(ScreenNode{
