@@ -96,11 +96,45 @@ bool is_nethrlink_process(pid_t pid, uid_t self_uid) {
         return false;
     }
 
+    // Ignore zombie/dead processes so we don't wait on already-exited PIDs.
+    {
+        std::ifstream stat_ifs(proc_dir + "/stat");
+        std::string stat_line;
+        if (std::getline(stat_ifs, stat_line)) {
+            size_t rparen = stat_line.rfind(')');
+            if (rparen != std::string::npos && rparen + 2 < stat_line.size()) {
+                char state = stat_line[rparen + 2];
+                if (state == 'Z' || state == 'X' || state == 'x') {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // Never target AppImage FUSE runtime daemons (e.g. NethrLink-x86_64.AppImage)
+    // or shell wrappers: killing the FUSE daemon unmounts our own/other AppDir
+    // mid-execution and triggers SIGBUS. Target only the actual nethrlink binary.
+    char exe_buf[512]{};
+    ssize_t exe_len = ::readlink((proc_dir + "/exe").c_str(), exe_buf, sizeof(exe_buf) - 1);
+    if (exe_len > 0) {
+        exe_buf[exe_len] = '\0';
+        const char* self_appimage = std::getenv("APPIMAGE");
+        if (self_appimage && self_appimage[0] != '\0' && std::strcmp(exe_buf, self_appimage) == 0) {
+            return false;
+        }
+        std::string exe_base = to_lower_ascii(basename_of(exe_buf));
+        if (exe_base.find(".appimage") != std::string::npos) {
+            return false;
+        }
+        if (exe_base == "nethrlink") {
+            return true;
+        }
+    }
+
     std::ifstream comm_ifs(proc_dir + "/comm");
     std::string comm;
     std::getline(comm_ifs, comm);
-    std::string comm_low = to_lower_ascii(comm);
-    if (comm_low == "nethrlink") {
+    if (to_lower_ascii(comm) == "nethrlink") {
         return true;
     }
 
@@ -112,25 +146,7 @@ bool is_nethrlink_process(pid_t pid, uid_t self_uid) {
     size_t first_nul = cmdline.find('\0');
     std::string argv0 = cmdline.substr(0, first_nul);
     std::string base0 = to_lower_ascii(basename_of(argv0));
-    if (base0 == "nethrlink" ||
-        (base0.find("nethrlink") != std::string::npos && base0.find(".appimage") != std::string::npos)) {
-        return true;
-    }
-
-    // Match AppImage wrapper scripts whose argv[1] is a NethrLink AppImage/AppRun
-    if (base0 == "sh" || base0 == "bash" || base0 == "apprun") {
-        if (first_nul != std::string::npos && first_nul + 1 < cmdline.size()) {
-            size_t second_nul = cmdline.find('\0', first_nul + 1);
-            std::string argv1 = cmdline.substr(first_nul + 1, second_nul - (first_nul + 1));
-            std::string base1 = to_lower_ascii(basename_of(argv1));
-            if (base1 == "nethrlink" || base1 == "apprun") {
-                if (to_lower_ascii(argv1).find("nethrlink") != std::string::npos) {
-                    return true;
-                }
-            }
-        }
-    }
-    return false;
+    return base0 == "nethrlink";
 }
 
 std::vector<pid_t> find_other_nethrlink_pids() {
