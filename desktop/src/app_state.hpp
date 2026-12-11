@@ -60,6 +60,9 @@ struct AppConfig {
     bool start_minimized = false;
     bool show_usb_assistant = false;
     bool show_pairing_modal = false;
+    bool onboarding_completed = false;
+    bool show_onboarding_modal = false;
+    bool show_releases_qr_modal = false;
 };
 
 struct PortalGlowState {
