@@ -20,15 +20,42 @@ namespace {
 
 std::string resolve_assets_dir(const char* argv0) {
     std::vector<fs::path> candidates;
-    if (argv0 && argv0[0] != '\0') {
-        fs::path exe_dir = fs::path(argv0).parent_path();
+    if (const char* env_assets = std::getenv("NETHRLINK_ASSETS_DIR")) {
+        if (env_assets[0] != '\0') {
+            candidates.emplace_back(env_assets);
+        }
+    }
+    if (const char* appdir = std::getenv("APPDIR")) {
+        if (appdir[0] != '\0') {
+            candidates.push_back(fs::path(appdir) / "usr" / "share" / "nethrlink" / "assets");
+        }
+    }
+
+    auto add_exe_relative = [&](const fs::path& exe_path) {
+        fs::path exe_dir = exe_path.parent_path();
+        if (exe_dir.empty()) return;
         candidates.push_back(exe_dir / "assets");
         candidates.push_back(exe_dir / ".." / "share" / "nethrlink" / "assets");
         candidates.push_back(exe_dir / ".." / "assets");
         candidates.push_back(exe_dir / ".." / ".." / "assets");
+    };
+
+#ifndef _WIN32
+    {
+        std::error_code ec;
+        fs::path self_exe = fs::read_symlink("/proc/self/exe", ec);
+        if (!ec && !self_exe.empty()) {
+            add_exe_relative(self_exe);
+        }
+    }
+#endif
+
+    if (argv0 && argv0[0] != '\0') {
+        add_exe_relative(fs::path(argv0));
     }
     candidates.push_back(fs::current_path() / "assets");
     candidates.push_back("/usr/share/nethrlink/assets");
+    candidates.push_back("/usr/local/share/nethrlink/assets");
 
     for (const auto& c : candidates) {
         std::error_code ec;
