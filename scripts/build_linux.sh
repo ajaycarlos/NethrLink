@@ -88,20 +88,21 @@ install -m644 assets/icons/nethrlink_256.png "${APPDIR}/nethrlink.png"
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH}"
+export LD_LIBRARY_PATH="${HERE}/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+export NETHRLINK_ASSETS_DIR="${HERE}/usr/share/nethrlink/assets"
 exec "${HERE}/usr/bin/nethrlink" "$@"
 EOF
 chmod 755 "${APPDIR}/AppRun"
 
-# Bundle non-core shared libraries into AppDir/usr/lib
+# Bundle only non-standard indicator libraries into AppDir/usr/lib so host
+# glibc, Mesa/GLX, X11, Wayland, GLib/GIO, and GTK3 modules remain ABI-compatible.
 while IFS= read -r lib; do
     base="$(basename "$lib")"
     case "$base" in
-        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*|libGL.so*|libGLX.so*|libGLdispatch.so*|libX11.so*|libxcb*|libstdc++.so*|libgcc_s.so*)
-            continue
+        libayatana-*.so*|libdbusmenu-*.so*|libappindicator*.so*)
+            cp -L "$lib" "${APPDIR}/usr/lib/" || true
             ;;
     esac
-    cp -L "$lib" "${APPDIR}/usr/lib/" || true
 done < <(ldd "$BIN_PATH" | awk '/=> \// {print $3}')
 
 APPIMAGETOOL="$(command -v appimagetool || true)"
