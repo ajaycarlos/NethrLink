@@ -46,12 +46,14 @@ private:
 
     std::string config_file_path() const;
     std::string prefs_file_path() const;
+    std::string startup_log_path() const;
     void save_layout();
     void load_layout(const std::string& only_screen_id = "");
     void save_prefs();
     void load_prefs();
     void ensure_screen_attached(const std::string& device_id);
     void log_verbose(const char* fmt, ...) const;
+    void log_startup_error(const char* fmt, ...) const;
 
     std::string assets_dir_;
     bool verbose_ = false;

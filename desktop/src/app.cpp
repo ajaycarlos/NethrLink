@@ -16,6 +16,8 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <tuple>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -48,6 +50,35 @@ void DesktopApp::log_verbose(const char* fmt, ...) const {
     va_end(args);
     std::fprintf(stderr, "\n");
     std::fflush(stderr);
+}
+
+std::string DesktopApp::startup_log_path() const {
+#ifdef _WIN32
+    const char* appdata = std::getenv("APPDATA");
+    fs::path dir = appdata ? (fs::path(appdata) / "NethrLink") : fs::current_path();
+#else
+    const char* home = std::getenv("HOME");
+    fs::path dir = home ? (fs::path(home) / ".config" / "nethrlink") : fs::current_path();
+#endif
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    return (dir / "startup.log").string();
+}
+
+void DesktopApp::log_startup_error(const char* fmt, ...) const {
+    char buf[1024]{};
+    va_list args;
+    va_start(args, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, args);
+    va_end(args);
+
+    std::fprintf(stderr, "[NethrLink][Error] %s\n", buf);
+    std::fflush(stderr);
+
+    std::ofstream ofs(startup_log_path(), std::ios::app);
+    if (ofs) {
+        ofs << "[NethrLink][Error] " << buf << "\n";
+    }
 }
 
 std::string DesktopApp::config_file_path() const {
@@ -475,6 +506,7 @@ void DesktopApp::rotate_device(const std::string& device_id) {
 
 int DesktopApp::run() {
     if (!single_instance_.acquire_or_notify_existing()) {
+        log_verbose("Another instance is active; notified existing window and exiting.");
         return 0;
     }
 
@@ -482,35 +514,60 @@ int DesktopApp::run() {
     std::signal(SIGTERM, handle_termination_signal);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+        log_startup_error("SDL_Init failed: %s (DISPLAY=%s WAYLAND_DISPLAY=%s)",
+                          SDL_GetError(),
+                          std::getenv("DISPLAY") ? std::getenv("DISPLAY") : "<unset>",
+                          std::getenv("WAYLAND_DISPLAY") ? std::getenv("WAYLAND_DISPLAY") : "<unset>");
         single_instance_.release();
         return 1;
     }
 
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
 
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-
     Uint32 win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (!window_visible_) win_flags |= SDL_WINDOW_HIDDEN;
 
-    SDL_Window* window = SDL_CreateWindow(
-        "NethrLink — Cross-Device Portal",
-        SDL_WINDOWPOS_CENTERED,
-        SDL_WINDOWPOS_CENTERED,
-        1220,
-        760,
-        win_flags
-    );
-    if (!window) {
+    auto create_gl_window = [&](bool core_profile, int major, int minor) -> std::pair<SDL_Window*, SDL_GLContext> {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,
+                            core_profile ? SDL_GL_CONTEXT_PROFILE_CORE : 0);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+
+        SDL_Window* win = SDL_CreateWindow(
+            "NethrLink — Cross-Device Portal",
+            SDL_WINDOWPOS_CENTERED,
+            SDL_WINDOWPOS_CENTERED,
+            1220,
+            760,
+            win_flags
+        );
+        if (!win) {
+            return {nullptr, nullptr};
+        }
+        SDL_GLContext ctx = SDL_GL_CreateContext(win);
+        if (!ctx) {
+            SDL_DestroyWindow(win);
+            return {nullptr, nullptr};
+        }
+        return {win, ctx};
+    };
+
+    auto [window, gl_ctx] = create_gl_window(true, 3, 0);
+    const char* glsl_version = "#version 130";
+    if (!window || !gl_ctx) {
+        log_verbose("Primary OpenGL 3.0 Core init failed (%s); trying compatibility GL 2.1 fallback", SDL_GetError());
+        std::tie(window, gl_ctx) = create_gl_window(false, 2, 1);
+        glsl_version = nullptr;
+    }
+    if (!window || !gl_ctx) {
+        log_startup_error("Failed to create SDL2 OpenGL window/context: %s", SDL_GetError());
         SDL_Quit();
+        single_instance_.release();
         return 1;
     }
 
-    SDL_GLContext gl_ctx = SDL_GL_CreateContext(window);
     SDL_GL_MakeCurrent(window, gl_ctx);
     SDL_GL_SetSwapInterval(1);
 
@@ -523,7 +580,7 @@ int DesktopApp::run() {
     ui::apply_nether_portal_theme(assets_dir_, fonts);
 
     ImGui_ImplSDL2_InitForOpenGL(window, gl_ctx);
-    ImGui_ImplOpenGL3_Init("#version 130");
+    ImGui_ImplOpenGL3_Init(glsl_version);
 
     // Initialize OS input hooks & monitors
     input_hook_ = create_platform_input_hook();
@@ -643,7 +700,9 @@ int DesktopApp::run() {
         });
     };
     tray_cbs.on_quit = [this]() { quit_requested_.store(true); };
-    tray_->initialize(tray_cbs, assets_dir_);
+    if (!tray_->initialize(tray_cbs, assets_dir_)) {
+        log_verbose("System tray initialization unavailable; continuing with main window.");
+    }
 
     // Initialize Pairing & Networking
     regenerate_pairing();
