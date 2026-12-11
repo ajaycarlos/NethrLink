@@ -34,6 +34,7 @@
 #include <linux/input.h>
 #include <thread>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 namespace nethrlink::desktop {
@@ -301,16 +302,24 @@ public:
 
         int ev = 0, err = 0;
         if (XQueryExtension(dpy_, "XInputExtension", &xi_opcode_, &ev, &err)) {
-            int major = 2, minor = 0;
+            int major = 2, minor = 2;
+            if (XIQueryVersion(dpy_, &major, &minor) != Success) {
+                major = 2;
+                minor = 0;
+            }
             if (XIQueryVersion(dpy_, &major, &minor) == Success) {
+                xi2_minor_ = minor;
                 XIEventMask mask{};
                 unsigned char mask_bytes[(XI_LASTEVENT + 7) / 8]{};
                 XISetMask(mask_bytes, XI_RawMotion);
+                XISetMask(mask_bytes, XI_DeviceChanged);
+                XISetMask(mask_bytes, XI_HierarchyChanged);
                 mask.deviceid = XIAllMasterDevices;
                 mask.mask_len = sizeof(mask_bytes);
                 mask.mask = mask_bytes;
                 XISelectEvents(dpy_, root_, &mask, 1);
                 xi2_ready_ = true;
+                refresh_xi2_scroll_devices(true);
             }
         }
 
@@ -440,14 +449,7 @@ public:
         // If remote capture is active and a grab attempt failed momentarily, retry grabbing.
         if (remote_capture_) {
             if (!pointer_grabbed_) {
-                Cursor grab_cursor = (blank_cursor_ != 0L) ? blank_cursor_ : 0L;
-                int pg = XGrabPointer(
-                    dpy_, root_, False,
-                    ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-                    GrabModeAsync, GrabModeAsync, root_, grab_cursor, CurrentTime
-                );
-                if (pg == GrabSuccess) {
-                    pointer_grabbed_ = true;
+                if (acquire_pointer_grab()) {
                     warp_remote_to_center();
                 }
             }
@@ -531,7 +533,97 @@ public:
 
             if (xi2_ready_ && ev.type == GenericEvent && ev.xcookie.extension == xi_opcode_) {
                 if (XGetEventData(dpy_, &ev.xcookie)) {
-                    if (ev.xcookie.evtype == XI_RawMotion) {
+                    if (ev.xcookie.evtype == XI_DeviceChanged || ev.xcookie.evtype == XI_HierarchyChanged) {
+                        refresh_xi2_scroll_devices(false);
+                    } else if (ev.xcookie.evtype == XI_Motion && remote_capture_ && pointer_grabbed_xi2_) {
+                        auto* xiev = static_cast<XIDeviceEvent*>(ev.xcookie.data);
+                        int rx = static_cast<int>(std::llround(xiev->root_x));
+                        int ry = static_cast<int>(std::llround(xiev->root_y));
+                        bool skip_warp_motion = false;
+                        if (warp_in_flight_ &&
+                            static_cast<long>(xiev->serial - remote_warp_serial_) >= 0) {
+                            warp_in_flight_ = false;
+                            remote_last_x_ = center_x_;
+                            remote_last_y_ = center_y_;
+                            if (rx == center_x_ && ry == center_y_) {
+                                skip_warp_motion = true;
+                            }
+                        }
+                        if (!skip_warp_motion && callbacks_.on_remote_pointer_delta) {
+                            double dx = static_cast<double>(rx - remote_last_x_);
+                            double dy = static_cast<double>(ry - remote_last_y_);
+                            remote_last_x_ = rx;
+                            remote_last_y_ = ry;
+                            if (dx != 0.0 || dy != 0.0) {
+                                accum_dx += dx;
+                                accum_dy += dy;
+                            }
+                        }
+                        // Extract smooth scroll valuators (touchpad & high-res mouse wheels)
+                        if (xiev->valuators.values && xiev->valuators.mask_len > 0) {
+                            double scroll_dx = 0.0;
+                            double scroll_dy = 0.0;
+                            int val_idx = 0;
+                            const int max_v = xiev->valuators.mask_len * 8;
+                            for (int v = 0; v < max_v; ++v) {
+                                if (!XIMaskIsSet(xiev->valuators.mask, v)) continue;
+                                double cur_val = xiev->valuators.values[val_idx++];
+                                if (!std::isfinite(cur_val)) continue;
+                                if (auto* axis = find_scroll_axis(xiev->sourceid, v)) {
+                                    if (axis->has_last) {
+                                        const double delta = cur_val - axis->last_value;
+                                        const double notches = delta / axis->increment;
+                                        if (std::abs(notches) <= 30.0) {
+                                            if (axis->scroll_type == XIScrollTypeVertical) {
+                                                scroll_dy -= notches;
+                                            } else if (axis->scroll_type == XIScrollTypeHorizontal) {
+                                                scroll_dx += notches;
+                                            }
+                                        }
+                                    }
+                                    axis->last_value = cur_val;
+                                    axis->has_last = true;
+                                }
+                            }
+                            if ((scroll_dx != 0.0 || scroll_dy != 0.0) && callbacks_.on_scroll) {
+                                flush_remote_motion();
+                                if (remote_capture_) {
+                                    callbacks_.on_scroll(scroll_dx, scroll_dy);
+                                }
+                            }
+                        }
+                    } else if ((ev.xcookie.evtype == XI_ButtonPress || ev.xcookie.evtype == XI_ButtonRelease) &&
+                               remote_capture_ && pointer_grabbed_xi2_) {
+                        auto* xiev = static_cast<XIDeviceEvent*>(ev.xcookie.data);
+                        flush_remote_motion();
+                        if (remote_capture_) {
+                            const bool down = (ev.xcookie.evtype == XI_ButtonPress);
+                            const int btn_num = xiev->detail;
+                            const bool emulated = (xiev->flags & XIPointerEmulated) != 0;
+                            if (btn_num >= 4 && btn_num <= 7) {
+                                const int stype = (btn_num == 4 || btn_num == 5)
+                                    ? XIScrollTypeVertical
+                                    : XIScrollTypeHorizontal;
+                                if (down && !(emulated && device_has_scroll_axis(xiev->sourceid, stype))) {
+                                    if (callbacks_.on_scroll) {
+                                        if (btn_num == 4) callbacks_.on_scroll(0.0, 1.0);
+                                        else if (btn_num == 5) callbacks_.on_scroll(0.0, -1.0);
+                                        else if (btn_num == 6) callbacks_.on_scroll(-1.0, 0.0);
+                                        else if (btn_num == 7) callbacks_.on_scroll(1.0, 0.0);
+                                    }
+                                }
+                            } else {
+                                MouseButton btn = MouseButton::Left;
+                                if (btn_num == 2) btn = MouseButton::Middle;
+                                else if (btn_num == 3) btn = MouseButton::Right;
+                                else if (btn_num == 8) btn = MouseButton::Back;
+                                else if (btn_num == 9) btn = MouseButton::Forward;
+                                if (callbacks_.on_mouse_button) {
+                                    callbacks_.on_mouse_button(btn, down);
+                                }
+                            }
+                        }
+                    } else if (ev.xcookie.evtype == XI_RawMotion) {
                         auto* raw = static_cast<XIRawEvent*>(ev.xcookie.data);
                         double dx = 0.0, dy = 0.0;
                         double* val = raw->valuators.values ? raw->valuators.values : raw->raw_values;
@@ -727,13 +819,8 @@ public:
             center_x_ = DisplayWidth(dpy_, scr) / 2;
             center_y_ = DisplayHeight(dpy_, scr) / 2;
 
-            Cursor grab_cursor = (blank_cursor_ != 0L) ? blank_cursor_ : 0L;
-            int pg = XGrabPointer(
-                dpy_, root_, False,
-                ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
-                GrabModeAsync, GrabModeAsync, root_, grab_cursor, CurrentTime
-            );
-            pointer_grabbed_ = (pg == GrabSuccess);
+            refresh_xi2_scroll_devices(true);
+            acquire_pointer_grab();
 
             int kg = XGrabKeyboard(
                 dpy_, root_, False,
@@ -751,8 +838,8 @@ public:
             warp_remote_to_center();
             if (verbose_) {
                 std::fprintf(stderr,
-                    "[NethrLink][Hook] Remote capture ON: XGrabPointer=%d XGrabKeyboard=%d blank_cursor=%lu center=(%d,%d)\n",
-                    pg, kg, static_cast<unsigned long>(grab_cursor), center_x_, center_y_);
+                    "[NethrLink][Hook] Remote capture ON: ptr_grab=%d(xi2=%d) XGrabKeyboard=%d center=(%d,%d)\n",
+                    pointer_grabbed_ ? 1 : 0, pointer_grabbed_xi2_ ? 1 : 0, kg, center_x_, center_y_);
             }
         } else {
             const bool had_state = remote_capture_ || pointer_grabbed_ || keyboard_grabbed_ || xfixes_hidden_;
@@ -760,9 +847,15 @@ public:
             warp_in_flight_ = false;
             if (!dpy_ || !had_state) return;
 
-            XUngrabPointer(dpy_, CurrentTime);
+            if (pointer_grabbed_xi2_ && master_pointer_id_ > 0) {
+                XIUngrabDevice(dpy_, master_pointer_id_, CurrentTime);
+            }
+            if (pointer_grabbed_ && !pointer_grabbed_xi2_) {
+                XUngrabPointer(dpy_, CurrentTime);
+            }
             XUngrabKeyboard(dpy_, CurrentTime);
             pointer_grabbed_ = false;
+            pointer_grabbed_xi2_ = false;
             keyboard_grabbed_ = false;
 
             if (xfixes_ready_ && xfixes_hidden_) {
@@ -1066,11 +1159,128 @@ private:
         }
     }
 
+    struct ScrollAxisState {
+        int source_id = 0;
+        int valuator_num = 0;
+        int scroll_type = 0;
+        double increment = 120.0;
+        double last_value = 0.0;
+        bool has_last = false;
+    };
+
+    static uint64_t make_axis_key(int source_id, int valuator_num) noexcept {
+        return (static_cast<uint64_t>(static_cast<uint32_t>(source_id)) << 32) |
+               static_cast<uint32_t>(valuator_num);
+    }
+
+    ScrollAxisState* find_scroll_axis(int source_id, int valuator_num) {
+        auto it = scroll_axes_.find(make_axis_key(source_id, valuator_num));
+        return (it != scroll_axes_.end()) ? &it->second : nullptr;
+    }
+
+    bool device_has_scroll_axis(int source_id, int scroll_type) const {
+        for (const auto& [_, ax] : scroll_axes_) {
+            if (ax.source_id == source_id && ax.scroll_type == scroll_type) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void refresh_xi2_scroll_devices(bool seed_current_values) {
+        if (!dpy_ || !xi2_ready_) return;
+        int ndevices = 0;
+        XIDeviceInfo* devs = XIQueryDevice(dpy_, XIAllDevices, &ndevices);
+        if (!devs) return;
+
+        std::unordered_map<uint64_t, ScrollAxisState> updated;
+        for (int i = 0; i < ndevices; ++i) {
+            const XIDeviceInfo& info = devs[i];
+            if (!info.enabled) continue;
+            if (info.use == XIMasterPointer) {
+                master_pointer_id_ = info.deviceid;
+                continue;
+            }
+            if (info.use != XISlavePointer) continue;
+
+            std::unordered_map<int, double> val_by_num;
+            for (int c = 0; c < info.num_classes; ++c) {
+                if (info.classes[c]->type == XIValuatorClass) {
+                    const auto* vc = reinterpret_cast<const XIValuatorClassInfo*>(info.classes[c]);
+                    val_by_num[vc->number] = vc->value;
+                }
+            }
+            for (int c = 0; c < info.num_classes; ++c) {
+                if (info.classes[c]->type != XIScrollClass) continue;
+                const auto* sc = reinterpret_cast<const XIScrollClassInfo*>(info.classes[c]);
+                if (std::abs(sc->increment) < 1e-6) continue;
+                const uint64_t key = make_axis_key(info.deviceid, sc->number);
+                ScrollAxisState st;
+                st.source_id = info.deviceid;
+                st.valuator_num = sc->number;
+                st.scroll_type = sc->scroll_type;
+                st.increment = sc->increment;
+                if (seed_current_values) {
+                    if (auto vit = val_by_num.find(sc->number); vit != val_by_num.end()) {
+                        st.last_value = vit->second;
+                        st.has_last = true;
+                    }
+                } else if (auto prev = scroll_axes_.find(key); prev != scroll_axes_.end()) {
+                    st.last_value = prev->second.last_value;
+                    st.has_last = prev->second.has_last;
+                } else if (auto vit = val_by_num.find(sc->number); vit != val_by_num.end()) {
+                    st.last_value = vit->second;
+                    st.has_last = true;
+                }
+                updated[key] = st;
+            }
+        }
+        XIFreeDeviceInfo(devs);
+        scroll_axes_ = std::move(updated);
+    }
+
+    bool acquire_pointer_grab() {
+        if (!dpy_) return false;
+        Cursor grab_cursor = (blank_cursor_ != 0L) ? blank_cursor_ : 0L;
+        if (xi2_ready_ && xi2_minor_ >= 1 && master_pointer_id_ > 0) {
+            XIEventMask mask{};
+            unsigned char mask_bytes[(XI_LASTEVENT + 7) / 8]{};
+            XISetMask(mask_bytes, XI_Motion);
+            XISetMask(mask_bytes, XI_ButtonPress);
+            XISetMask(mask_bytes, XI_ButtonRelease);
+            mask.deviceid = master_pointer_id_;
+            mask.mask_len = sizeof(mask_bytes);
+            mask.mask = mask_bytes;
+            int rc = XIGrabDevice(
+                dpy_, master_pointer_id_, root_, CurrentTime, grab_cursor,
+                XIGrabModeAsync, XIGrabModeAsync, False, &mask
+            );
+            if (rc == GrabSuccess) {
+                pointer_grabbed_ = true;
+                pointer_grabbed_xi2_ = true;
+                return true;
+            }
+        }
+        int pg = XGrabPointer(
+            dpy_, root_, False,
+            ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+            GrabModeAsync, GrabModeAsync, root_, grab_cursor, CurrentTime
+        );
+        pointer_grabbed_ = (pg == GrabSuccess);
+        pointer_grabbed_xi2_ = false;
+        return pointer_grabbed_;
+    }
+
     void drain_grabbed_events() {
         if (!dpy_) return;
         XEvent ev{};
         while (XCheckMaskEvent(dpy_, PointerMotionMask | ButtonPressMask | ButtonReleaseMask | KeyPressMask | KeyReleaseMask, &ev)) {
             // discard queued events captured prior to ungrabbing
+        }
+        while (XCheckTypedEvent(dpy_, GenericEvent, &ev)) {
+            if (XGetEventData(dpy_, &ev.xcookie)) {
+                XFreeEventData(dpy_, &ev.xcookie);
+            }
         }
     }
 
@@ -1134,9 +1344,13 @@ private:
     bool cinnamon_gestures_disabled_by_us_ = false;
 #endif
     bool xi2_ready_ = false;
+    int xi2_minor_ = 0;
+    int master_pointer_id_ = 0;
+    std::unordered_map<uint64_t, ScrollAxisState> scroll_axes_;
     bool xfixes_ready_ = false;
     bool xfixes_hidden_ = false;
     bool pointer_grabbed_ = false;
+    bool pointer_grabbed_xi2_ = false;
     bool keyboard_grabbed_ = false;
     bool is_wayland_ = false;
     bool remote_capture_ = false;
