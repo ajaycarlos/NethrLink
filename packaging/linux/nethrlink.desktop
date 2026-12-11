@@ -7,5 +7,5 @@ Exec=nethrlink
 Icon=nethrlink
 Terminal=false
 Categories=Utility;Network;
-StartupNotify=true
+StartupNotify=false
 Keywords=mouse;keyboard;android;kvm;portal;
