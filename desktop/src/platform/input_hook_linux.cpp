@@ -41,6 +41,43 @@ namespace nethrlink::desktop {
 
 namespace {
 
+struct ScopedXErrorGuard {
+    static inline int last_error_code = 0;
+    static inline unsigned char last_request_code = 0;
+    static inline unsigned char last_minor_code = 0;
+    static inline bool triggered = false;
+
+    static int handler(Display*, XErrorEvent* ev) {
+        triggered = true;
+        if (ev) {
+            last_error_code = ev->error_code;
+            last_request_code = ev->request_code;
+            last_minor_code = ev->minor_code;
+        }
+        return 0;
+    }
+
+    explicit ScopedXErrorGuard(Display* dpy) : dpy_(dpy) {
+        if (dpy_) XSync(dpy_, False);
+        triggered = false;
+        last_error_code = 0;
+        last_request_code = 0;
+        last_minor_code = 0;
+        prev_ = XSetErrorHandler(&ScopedXErrorGuard::handler);
+    }
+
+    ~ScopedXErrorGuard() {
+        if (dpy_) XSync(dpy_, False);
+        XSetErrorHandler(prev_);
+    }
+
+    bool had_error() const { return triggered; }
+
+private:
+    Display* dpy_ = nullptr;
+    int (*prev_)(Display*, XErrorEvent*) = nullptr;
+};
+
 nethrlink::KeyCode xkeysym_to_keycode(KeySym ks) {
     if (ks >= XK_a && ks <= XK_z) {
         return static_cast<nethrlink::KeyCode>(static_cast<uint16_t>(nethrlink::KeyCode::A) + (ks - XK_a));
@@ -309,17 +346,47 @@ public:
             }
             if (XIQueryVersion(dpy_, &major, &minor) == Success) {
                 xi2_minor_ = minor;
-                XIEventMask mask{};
-                unsigned char mask_bytes[(XI_LASTEVENT + 7) / 8]{};
-                XISetMask(mask_bytes, XI_RawMotion);
-                XISetMask(mask_bytes, XI_DeviceChanged);
-                XISetMask(mask_bytes, XI_HierarchyChanged);
-                mask.deviceid = XIAllMasterDevices;
-                mask.mask_len = sizeof(mask_bytes);
-                mask.mask = mask_bytes;
-                XISelectEvents(dpy_, root_, &mask, 1);
-                xi2_ready_ = true;
-                refresh_xi2_scroll_devices(true);
+                XIEventMask masks[2]{};
+                unsigned char master_mask_bytes[(XI_LASTEVENT + 7) / 8]{};
+                unsigned char all_mask_bytes[(XI_LASTEVENT + 7) / 8]{};
+                XISetMask(master_mask_bytes, XI_RawMotion);
+                XISetMask(master_mask_bytes, XI_DeviceChanged);
+                masks[0].deviceid = XIAllMasterDevices;
+                masks[0].mask_len = sizeof(master_mask_bytes);
+                masks[0].mask = master_mask_bytes;
+
+                // XI_HierarchyChanged is only valid when selected on XIAllDevices.
+                XISetMask(all_mask_bytes, XI_HierarchyChanged);
+                masks[1].deviceid = XIAllDevices;
+                masks[1].mask_len = sizeof(all_mask_bytes);
+                masks[1].mask = all_mask_bytes;
+
+                ScopedXErrorGuard xi_guard(dpy_);
+                XISelectEvents(dpy_, root_, masks, 2);
+                XSync(dpy_, False);
+                if (!xi_guard.had_error()) {
+                    xi2_ready_ = true;
+                    refresh_xi2_scroll_devices(true);
+                } else {
+                    std::fprintf(stderr,
+                        "[NethrLink][Hook] XISelectEvents failed (req=%u minor=%u err=%d); retrying minimal XI2 mask\n",
+                        static_cast<unsigned>(ScopedXErrorGuard::last_request_code),
+                        static_cast<unsigned>(ScopedXErrorGuard::last_minor_code),
+                        ScopedXErrorGuard::last_error_code);
+                    ScopedXErrorGuard fallback_guard(dpy_);
+                    unsigned char min_mask_bytes[(XI_LASTEVENT + 7) / 8]{};
+                    XISetMask(min_mask_bytes, XI_RawMotion);
+                    XIEventMask min_mask{};
+                    min_mask.deviceid = XIAllMasterDevices;
+                    min_mask.mask_len = sizeof(min_mask_bytes);
+                    min_mask.mask = min_mask_bytes;
+                    XISelectEvents(dpy_, root_, &min_mask, 1);
+                    XSync(dpy_, False);
+                    if (!fallback_guard.had_error()) {
+                        xi2_ready_ = true;
+                        refresh_xi2_scroll_devices(true);
+                    }
+                }
             }
         }
 
