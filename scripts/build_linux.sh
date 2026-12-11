@@ -16,17 +16,17 @@ else
     rm -f "${DIST_DIR}/"*.deb "${DIST_DIR}/"*.AppImage "${DIST_DIR}/"*.tar.gz
 fi
 
-echo "==> [1/5] Generating assets..."
+echo "==> [1/6] Generating assets..."
 python3 scripts/generate_assets.py
 
-echo "==> [2/5] Configuring & building Linux desktop + CTest..."
+echo "==> [2/6] Configuring & building Linux desktop + CTest..."
 cmake -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DNETHRLINK_BUILD_DESKTOP=ON -DNETHRLINK_BUILD_TESTS=ON
 cmake --build "$BUILD_DIR" -j"$(nproc)"
 ctest --test-dir "$BUILD_DIR" --output-on-failure
 
 BIN_PATH="${BUILD_DIR}/desktop/nethrlink"
 
-echo "==> [3/5] Building Debian package (.deb)..."
+echo "==> [3/6] Building Debian package (.deb)..."
 DEB_ROOT="${ROOT_DIR}/packaging/linux/deb/pkg"
 rm -rf "$DEB_ROOT"
 mkdir -p \
@@ -52,7 +52,7 @@ done
 
 dpkg-deb --build --root-owner-group "$DEB_ROOT" "${DIST_DIR}/nethrlink_${VERSION}_amd64.deb"
 
-echo "==> [4/5] Building portable tarball (.tar.gz)..."
+echo "==> [4/6] Building portable tarball (.tar.gz)..."
 TAR_STAGING="${ROOT_DIR}/packaging/linux/tarball/staging/NethrLink-${VERSION}-linux-x86_64"
 rm -rf "${ROOT_DIR}/packaging/linux/tarball/staging"
 mkdir -p \
@@ -75,7 +75,7 @@ tar -C "${ROOT_DIR}/packaging/linux/tarball/staging" -czf \
     "${DIST_DIR}/NethrLink-${VERSION}-linux-x86_64.tar.gz" \
     "NethrLink-${VERSION}-linux-x86_64"
 
-echo "==> [5/5] Building AppImage..."
+echo "==> [5/6] Building AppImage..."
 APPDIR="${ROOT_DIR}/packaging/linux/appimage/AppDir"
 rm -rf "$APPDIR"
 mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/nethrlink/assets"
@@ -116,6 +116,84 @@ if [ -z "$APPIMAGETOOL" ]; then
     ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "${DIST_DIR}/NethrLink-x86_64.AppImage"
 else
     ARCH=x86_64 "$APPIMAGETOOL" "$APPDIR" "${DIST_DIR}/NethrLink-x86_64.AppImage"
+fi
+
+echo "==> [6/6] Verifying Linux packages & startup..."
+DEB_PATH="${DIST_DIR}/nethrlink_${VERSION}_amd64.deb"
+APPIMAGE_PATH="${DIST_DIR}/NethrLink-x86_64.AppImage"
+
+if ldd "$BIN_PATH" | grep -q "not found"; then
+    echo "ERROR: Unresolved shared library in $BIN_PATH:" >&2
+    ldd "$BIN_PATH" | grep "not found" >&2
+    exit 1
+fi
+
+if command -v desktop-file-validate >/dev/null 2>&1; then
+    desktop-file-validate packaging/linux/nethrlink.desktop
+fi
+
+DEB_DEPENDS="$(dpkg-deb -f "$DEB_PATH" Depends)"
+for req in libayatana-appindicator3-1 libgtk-3 libglib2.0 libgl1 libx11-6; do
+    if ! printf '%s' "$DEB_DEPENDS" | grep -q "$req"; then
+        echo "ERROR: .deb Depends missing required package '$req': $DEB_DEPENDS" >&2
+        exit 1
+    fi
+done
+
+VERIFY_TMP="$(mktemp -d)"
+trap 'rm -rf "$VERIFY_TMP"' EXIT
+
+dpkg-deb -x "$DEB_PATH" "${VERIFY_TMP}/deb-extract"
+test -x "${VERIFY_TMP}/deb-extract/usr/bin/nethrlink"
+test -f "${VERIFY_TMP}/deb-extract/usr/share/nethrlink/assets/fonts/Inter-Regular.ttf"
+test -f "${VERIFY_TMP}/deb-extract/usr/share/applications/nethrlink.desktop"
+if ldd "${VERIFY_TMP}/deb-extract/usr/bin/nethrlink" | grep -q "not found"; then
+    echo "ERROR: Unresolved shared library in extracted .deb binary" >&2
+    exit 1
+fi
+
+(
+    cd "${VERIFY_TMP}"
+    "$APPIMAGE_PATH" --appimage-extract >/dev/null
+    test -x squashfs-root/AppRun
+    test -x squashfs-root/usr/bin/nethrlink
+    test -f squashfs-root/usr/share/nethrlink/assets/fonts/Inter-Regular.ttf
+    if LD_LIBRARY_PATH="${PWD}/squashfs-root/usr/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}" \
+        ldd squashfs-root/usr/bin/nethrlink | grep -q "not found"; then
+        echo "ERROR: Unresolved shared library in extracted AppImage" >&2
+        exit 1
+    fi
+)
+
+smoke_launch() {
+    local label="$1"
+    shift
+    local log_file="${VERIFY_TMP}/smoke-${label}.log"
+    local rc=0
+    set +e
+    timeout 2s "$@" >"$log_file" 2>&1
+    rc=$?
+    set -e
+    if [ "$rc" -ne 124 ]; then
+        echo "ERROR: Smoke launch '$label' exited prematurely (rc=$rc):" >&2
+        cat "$log_file" >&2
+        exit 1
+    fi
+    if grep -qE "X Error of failed request|Bus error|Segmentation fault" "$log_file"; then
+        echo "ERROR: Smoke launch '$label' logged fatal error:" >&2
+        cat "$log_file" >&2
+        exit 1
+    fi
+    echo "  [OK] $label stayed running cleanly"
+}
+
+if [ "${NETHRLINK_SKIP_SMOKE:-0}" != "1" ] && [ -n "${DISPLAY:-}" ]; then
+    smoke_launch "deb-extracted" env NETHRLINK_ASSETS_DIR="${VERIFY_TMP}/deb-extract/usr/share/nethrlink/assets" \
+        "${VERIFY_TMP}/deb-extract/usr/bin/nethrlink" --verbose
+    smoke_launch "appimage-extract-and-run" "$APPIMAGE_PATH" --appimage-extract-and-run --verbose
+    if [ -e /dev/fuse ] && [ -r /dev/fuse ] && [ -w /dev/fuse ]; then
+        smoke_launch "appimage-fuse" "$APPIMAGE_PATH" --verbose
+    fi
 fi
 
 echo "==> Linux build & packaging complete:"
