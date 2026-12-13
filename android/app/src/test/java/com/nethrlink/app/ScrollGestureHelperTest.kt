@@ -309,4 +309,65 @@ class ScrollGestureHelperTest {
         )
         assertTrue("Reanchor Y ($reanchorY) should shift away from top margin for generous runway", reanchorY > 500f)
     }
+
+    @Test
+    fun momentumPhysicsEngineGlidesContinuouslyAndDecaysExponentially() {
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+
+        // Single discrete wheel notch down (-120) -> immediate response + sustained kinetic glide
+        engine.pushImpulse(deltaX = 0, deltaY = -120, nowMs = 1000L, isDiscreteWheel = true)
+        assertTrue(engine.isActive())
+
+        var totalDy = 0f
+        var activeFrames = 0
+        var prevSpeed = Float.MAX_VALUE
+        for (frame in 1..60) {
+            val step = engine.step(0.016667f)
+            assertTrue("All glide steps must remain negative (downward), got ${step.dyPx}", step.dyPx <= 0f)
+            totalDy += step.dyPx
+            val speed = kotlin.math.abs(step.velocityY)
+            assertTrue("Velocity must decay monotonically ($speed <= $prevSpeed)", speed <= prevSpeed + 0.01f)
+            prevSpeed = speed
+            if (step.active) {
+                activeFrames++
+            } else {
+                break
+            }
+        }
+        assertTrue("Expected smooth multi-frame glide (>= 15 frames), got $activeFrames", activeFrames >= 15)
+        assertTrue("Expected substantial total scroll (> 140px), got $totalDy", totalDy < -140f)
+        assertFalse(engine.isActive())
+    }
+
+    @Test
+    fun momentumPhysicsEngineReversesInstantlyAndStopsOnInterrupt() {
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+        var t = 2000L
+        repeat(4) {
+            engine.pushImpulse(0, -120, t, isDiscreteWheel = true)
+            t += 45L
+        }
+        val (_, downVel) = engine.currentVelocityPxPerSec()
+        assertTrue("Expected strong downward velocity, got $downVel", downVel < -500f)
+
+        // Opposite direction impulse immediately cancels prior downward momentum
+        engine.pushImpulse(0, 120, t + 20L, isDiscreteWheel = true)
+        val (_, upVel) = engine.currentVelocityPxPerSec()
+        assertTrue("Expected positive upward velocity immediately on reversal, got $upVel", upVel > 0f)
+
+        // Click / releaseAll interrupt stops physics dead
+        engine.stop()
+        assertFalse(engine.isActive())
+        val step = engine.step(0.016667f)
+        assertEquals(0f, step.dyPx, 0.001f)
+        assertFalse(step.active)
+    }
+
+    @Test
+    fun pxToMouseNotchesPreservesCanonicalAxisSigns() {
+        // Finger drag down (+156px) -> wheel up (+1.0 vScroll); finger drag left (-128px) -> scroll right (+1.0 hScroll)
+        val (hScroll, vScroll) = ScrollGestureHelper.pxToMouseNotches(-128f, 156f, isDiscreteWheel = true)
+        assertEquals(1.0f, hScroll, 0.01f)
+        assertEquals(1.0f, vScroll, 0.01f)
+    }
 }
