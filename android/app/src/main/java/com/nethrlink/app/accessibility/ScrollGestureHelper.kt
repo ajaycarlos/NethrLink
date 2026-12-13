@@ -42,6 +42,190 @@ object ScrollGestureHelper {
         val remainingDy: Float
     )
 
+    /**
+     * Physics-based kinetic scroll integrator inspired by Momentum Mouse (`inertia_logic.c`)
+     * and AOSP `OverScroller`. Accumulates incoming wheel/touchpad impulses into continuous
+     * pixel velocity and integrates exact analytical exponential friction decay so scrolling
+     * glides seamlessly without abrupt mid-gesture stops.
+     */
+    class MomentumPhysicsEngine(
+        private val wheelFriction: Float = 4.2f,
+        private val touchpadFriction: Float = 3.2f,
+        private val maxVelocityPxPerSec: Float = 4800f,
+        private val stopThresholdPxPerSec: Float = 48f
+    ) {
+        data class PhysicsStep(
+            val dxPx: Float,
+            val dyPx: Float,
+            val velocityX: Float,
+            val velocityY: Float,
+            val active: Boolean
+        )
+
+        private var velX = 0f
+        private var velY = 0f
+        private var pendingDirectX = 0f
+        private var pendingDirectY = 0f
+        private var lastInputMs = 0L
+        private var lastSignX = 0
+        private var lastSignY = 0
+        private var consecutiveCount = 0
+        private var discreteMode = false
+        private var active = false
+
+        fun isActive(): Boolean = active || abs(pendingDirectX) >= 0.25f || abs(pendingDirectY) >= 0.25f
+
+        fun currentVelocityPxPerSec(): Pair<Float, Float> = Pair(velX, velY)
+
+        fun pushImpulse(
+            deltaX: Int,
+            deltaY: Int,
+            nowMs: Long,
+            isDiscreteWheel: Boolean
+        ) {
+            if (deltaX == 0 && deltaY == 0) return
+            val pxPerNotchX = if (isDiscreteWheel) WHEEL_HORIZONTAL_PX_PER_NOTCH else HORIZONTAL_SWIPE_PX_PER_NOTCH
+            val pxPerNotchY = if (isDiscreteWheel) WHEEL_VERTICAL_PX_PER_NOTCH else VERTICAL_SWIPE_PX_PER_NOTCH
+            val baseDx = -(deltaX.toFloat() / NOTCH_UNITS) * pxPerNotchX
+            val baseDy = (deltaY.toFloat() / NOTCH_UNITS) * pxPerNotchY
+            pushPixelImpulse(baseDx, baseDy, nowMs, isDiscreteWheel)
+        }
+
+        fun pushPixelImpulse(
+            baseDx: Float,
+            baseDy: Float,
+            nowMs: Long,
+            isDiscreteWheel: Boolean
+        ) {
+            if (!baseDx.isFinite() || !baseDy.isFinite()) return
+            if (baseDx == 0f && baseDy == 0f) return
+
+            val revX = (baseDx > 0f && velX < 0f) || (baseDx < 0f && velX > 0f)
+            val revY = (baseDy > 0f && velY < 0f) || (baseDy < 0f && velY > 0f)
+            if (revX) {
+                velX = 0f
+                pendingDirectX = 0f
+            }
+            if (revY) {
+                velY = 0f
+                pendingDirectY = 0f
+            }
+            if (revX || revY) {
+                consecutiveCount = 0
+            }
+
+            val signX = if (baseDx > 0f) 1 else if (baseDx < 0f) -1 else 0
+            val signY = if (baseDy > 0f) 1 else if (baseDy < 0f) -1 else 0
+            val dtMs = if (lastInputMs > 0L && nowMs >= lastInputMs) (nowMs - lastInputMs) else Long.MAX_VALUE
+            if (dtMs <= 240L && signX == lastSignX && signY == lastSignY) {
+                consecutiveCount = (consecutiveCount + 1).coerceAtMost(10)
+            } else {
+                consecutiveCount = 1
+            }
+            lastSignX = signX
+            lastSignY = signY
+
+            if (isDiscreteWheel) {
+                val burstMult = (1.0f + (consecutiveCount - 1) * 0.18f).coerceAtMost(2.25f)
+                pendingDirectX += baseDx * 0.42f * burstMult
+                pendingDirectY += baseDy * 0.42f * burstMult
+                val impulseVx = baseDx * 3.6f * burstMult
+                val impulseVy = baseDy * 3.6f * burstMult
+                velX += impulseVx * 0.72f
+                velY += impulseVy * 0.72f
+            } else {
+                val dtSec = if (lastInputMs > 0L && nowMs > lastInputMs && dtMs <= 220L) {
+                    (dtMs.coerceIn(8L, 80L)).toFloat() / 1000f
+                } else {
+                    0.024f
+                }
+                val instVx = baseDx / dtSec
+                val instVy = baseDy / dtSec
+                val instSpeed = hypot(instVx.toDouble(), instVy.toDouble()).toFloat()
+                val gain = if (instSpeed <= 350f) {
+                    1.0f
+                } else if (instSpeed <= 3500f) {
+                    val t = ((instSpeed - 350f) / 3150f).coerceIn(0f, 1f)
+                    val smooth = t * t * (3f - 2f * t)
+                    1.0f + smooth * 1.25f
+                } else {
+                    2.25f
+                }
+                pendingDirectX += baseDx * gain
+                pendingDirectY += baseDy * gain
+
+                if (dtMs > 220L) {
+                    val cap = 450f
+                    val scale = if (instSpeed > cap && instSpeed > 0f) cap / instSpeed else 1f
+                    velX = instVx * scale
+                    velY = instVy * scale
+                } else {
+                    velX = velX * 0.30f + instVx * gain * 0.70f
+                    velY = velY * 0.30f + instVy * gain * 0.70f
+                }
+            }
+
+            val speed = hypot(velX.toDouble(), velY.toDouble()).toFloat()
+            if (speed > maxVelocityPxPerSec && speed > 0f) {
+                val s = maxVelocityPxPerSec / speed
+                velX *= s
+                velY *= s
+            }
+
+            lastInputMs = nowMs
+            discreteMode = isDiscreteWheel
+            active = hypot(velX.toDouble(), velY.toDouble()).toFloat() >= stopThresholdPxPerSec
+        }
+
+        fun step(dtSec: Float): PhysicsStep {
+            val dt = if (dtSec.isFinite()) dtSec.coerceIn(0.001f, 0.05f) else 0.016667f
+            val directX = pendingDirectX
+            val directY = pendingDirectY
+            pendingDirectX = 0f
+            pendingDirectY = 0f
+
+            if (!active) {
+                return PhysicsStep(directX, directY, 0f, 0f, active = false)
+            }
+
+            val friction = if (discreteMode) wheelFriction else touchpadFriction
+            val decay = exp((-friction * dt).toDouble()).toFloat()
+            val integralFactor = if (friction > 1e-4f) (1f - decay) / friction else dt
+
+            val glideDx = velX * integralFactor
+            val glideDy = velY * integralFactor
+
+            velX *= decay
+            velY *= decay
+
+            if (hypot(velX.toDouble(), velY.toDouble()).toFloat() < stopThresholdPxPerSec) {
+                velX = 0f
+                velY = 0f
+                active = false
+            }
+
+            return PhysicsStep(
+                dxPx = directX + glideDx,
+                dyPx = directY + glideDy,
+                velocityX = velX,
+                velocityY = velY,
+                active = active
+            )
+        }
+
+        fun stop() {
+            velX = 0f
+            velY = 0f
+            pendingDirectX = 0f
+            pendingDirectY = 0f
+            lastInputMs = 0L
+            lastSignX = 0
+            lastSignY = 0
+            consecutiveCount = 0
+            active = false
+        }
+    }
+
     class ScrollAccumulator {
         private var remPxX = 0f
         private var remPxY = 0f
@@ -336,6 +520,14 @@ object ScrollGestureHelper {
     private const val MIN_FLING_EXIT_SPEED_PX_PER_MS = 0.32f
     private const val MAX_RELEASE_SPEED_PX_PER_MS = 7.5f
     private const val RELEASE_STROKE_DURATION_MS = 24L
+
+    fun pxToMouseNotches(dxPx: Float, dyPx: Float, isDiscreteWheel: Boolean): Pair<Float, Float> {
+        val pxPerNotchX = if (isDiscreteWheel) WHEEL_HORIZONTAL_PX_PER_NOTCH else HORIZONTAL_SWIPE_PX_PER_NOTCH
+        val pxPerNotchY = if (isDiscreteWheel) WHEEL_VERTICAL_PX_PER_NOTCH else VERTICAL_SWIPE_PX_PER_NOTCH
+        val hScroll = if (dxPx.isFinite() && pxPerNotchX > 0f) -dxPx / pxPerNotchX else 0f
+        val vScroll = if (dyPx.isFinite() && pxPerNotchY > 0f) dyPx / pxPerNotchY else 0f
+        return Pair(hScroll, vScroll)
+    }
 
     fun scaleAxisPx(units: Int, pxPerNotch: Float): Float {
         if (units == 0) return 0f
