@@ -69,4 +69,14 @@ class AdbInputBridgeTest {
         assertEquals(1, shiftEnterUp.size)
         assertTrue(shiftEnterUp[0].startsWith("KEY UP ${KeyEvent.KEYCODE_ENTER} "))
     }
+
+    @Test
+    fun buildsScrollCommandsAndFiltersZeroOrNonFiniteDeltas() {
+        val scrollCmd = AdbInputBridge.buildScrollCommand(400f, 670f, -0.5f, 1.25f)
+        assertEquals("SCROLL 400.0 670.0 -0.5000 1.2500", scrollCmd)
+
+        assertEquals(null, AdbInputBridge.buildScrollCommand(400f, 670f, 0f, 0f))
+        assertEquals(null, AdbInputBridge.buildScrollCommand(Float.NaN, 670f, 0f, 1f))
+        assertEquals(null, AdbInputBridge.buildScrollCommand(400f, 670f, 0f, Float.POSITIVE_INFINITY))
+    }
 }
