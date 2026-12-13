@@ -96,18 +96,20 @@ class NethrAccessibilityService : AccessibilityService() {
     private var altTabCycleActive = false
 
     private val scrollAccumulator = ScrollGestureHelper.ScrollAccumulator()
+    private val scrollVelocityTracker = ScrollGestureHelper.ScrollVelocityTracker()
     private var scrollGestureEpoch = 0L
     private var activeScrollStroke: GestureDescription.StrokeDescription? = null
     private var scrollStrokeInFlight = false
-    private var pendingScrollSettle = false
+    private var pendingScrollRelease = false
     private var pendingScrollReanchor = false
+    private var scrollIsDiscreteWheel = false
     private var scrollCurX = 0f
     private var scrollCurY = 0f
     private var lastScrollAnchorX = 0f
     private var lastScrollAnchorY = 0f
     private var scrollStrokeStartedAtMs = 0L
     private val scrollSettleRunnable = Runnable {
-        finishScrollStrokeWithHold(reanchorAfter = false)
+        releaseScrollGesture()
     }
 
     private data class SetTextOutcome(
@@ -274,19 +276,32 @@ class NethrAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun handleScroll(deltaX: Int, deltaY: Int, pxX: Float, pxY: Float) {
+    fun handleScroll(deltaX: Int, deltaY: Int, pxX: Float, pxY: Float, flags: Int = 0) {
         if (!isRunning() || dragActive) return
         if (!pxX.isFinite() || !pxY.isFinite()) return
         if (deltaX == 0 && deltaY == 0) return
 
+        val nowMs = SystemClock.elapsedRealtime()
+        val isDiscreteWheel = (flags and NethrProto.SCROLL_FLAG_DISCRETE_WHEEL) != 0
+        scrollIsDiscreteWheel = isDiscreteWheel
         lastScrollAnchorX = clampScreenX(pxX)
         lastScrollAnchorY = clampScreenY(pxY)
-        scrollAccumulator.pushCanonicalDelta(deltaX, deltaY)
-        pendingScrollSettle = false
+
+        scrollVelocityTracker.recordCanonicalSample(deltaX, deltaY, nowMs, isDiscreteWheel)
+        val gain = if (isDiscreteWheel) {
+            scrollVelocityTracker.wheelStepGain()
+        } else {
+            scrollVelocityTracker.touchpadAccelerationGain()
+        }
+        scrollAccumulator.pushSmoothDelta(deltaX, deltaY, gain = gain, isDiscreteWheel = isDiscreteWheel)
+        pendingScrollRelease = false
         pendingScrollReanchor = false
 
         mainHandler.removeCallbacks(scrollSettleRunnable)
-        mainHandler.postDelayed(scrollSettleRunnable, 115L)
+        mainHandler.postDelayed(
+            scrollSettleRunnable,
+            scrollVelocityTracker.computeIdleTimeoutMs(isDiscreteWheel)
+        )
 
         if (!scrollStrokeInFlight) {
             pumpScrollGesture()
@@ -297,10 +312,12 @@ class NethrAccessibilityService : AccessibilityService() {
         scrollGestureEpoch++
         mainHandler.removeCallbacks(scrollSettleRunnable)
         scrollAccumulator.reset()
+        scrollVelocityTracker.reset()
         activeScrollStroke = null
         scrollStrokeInFlight = false
-        pendingScrollSettle = false
+        pendingScrollRelease = false
         pendingScrollReanchor = false
+        scrollIsDiscreteWheel = false
     }
 
     private fun pumpScrollGesture() {
@@ -312,7 +329,7 @@ class NethrAccessibilityService : AccessibilityService() {
         if (existing != null &&
             (SystemClock.elapsedRealtime() - scrollStrokeStartedAtMs) > 12000L
         ) {
-            finishScrollStrokeWithHold(reanchorAfter = true)
+            releaseScrollGesture(reanchorAfter = true)
             return
         }
 
@@ -323,14 +340,23 @@ class NethrAccessibilityService : AccessibilityService() {
 
         val seg: ScrollGestureHelper.SwipeSegment
         val isContinuation: Boolean
+        var willContinue = true
+        var reanchorAfterThisStroke = false
+
         if (existing == null) {
             isContinuation = false
             val (bx, by) = ScrollGestureHelper.applyTouchSlopBreakin(rawDx, rawDy)
+            val (anchorX, anchorY) = if (pendingScrollReanchor) {
+                ScrollGestureHelper.computeReanchorAnchor(lastScrollAnchorX, lastScrollAnchorY, rawDx, rawDy, sw, sh)
+            } else {
+                Pair(lastScrollAnchorX, lastScrollAnchorY)
+            }
+            pendingScrollReanchor = false
             seg = ScrollGestureHelper.computeSwipeSegmentFromPx(
                 rawDx = bx,
                 rawDy = by,
-                pxX = lastScrollAnchorX,
-                pxY = lastScrollAnchorY,
+                pxX = anchorX,
+                pxY = anchorY,
                 screenWidth = sw,
                 screenHeight = sh
             ) ?: return
@@ -345,35 +371,61 @@ class NethrAccessibilityService : AccessibilityService() {
                 screenHeight = sh
             )
             if (cont.outOfBounds) {
-                scrollAccumulator.pushPixelDelta(rawDx, rawDy)
-                finishScrollStrokeWithHold(reanchorAfter = true)
-                return
+                val clipped = ScrollGestureHelper.computeBoundaryClippedStep(
+                    curX = scrollCurX,
+                    curY = scrollCurY,
+                    deltaPxX = rawDx,
+                    deltaPxY = rawDy,
+                    screenWidth = sw,
+                    screenHeight = sh
+                )
+                scrollAccumulator.pushPixelDelta(clipped.remainingDx, clipped.remainingDy)
+                if (clipped.clippedSegment != null) {
+                    seg = clipped.clippedSegment
+                    isContinuation = true
+                    willContinue = false
+                    reanchorAfterThisStroke = true
+                } else {
+                    releaseScrollGesture(reanchorAfter = true)
+                    return
+                }
+            } else {
+                seg = cont.segment ?: return
+                isContinuation = true
             }
-            seg = cont.segment ?: return
-            isContinuation = true
         }
 
         val dist = kotlin.math.hypot(
             (seg.endX - seg.startX).toDouble(),
             (seg.endY - seg.startY).toDouble()
         ).toFloat()
-        val durationMs = ScrollGestureHelper.computeStrokeDurationMs(dist, isContinuation)
+        val targetSpeed = scrollVelocityTracker.computeTargetSwipeSpeedPxPerMs(scrollIsDiscreteWheel)
+        val durationMs = ScrollGestureHelper.computeStrokeDurationMs(
+            distancePx = dist,
+            isContinuation = isContinuation,
+            targetSpeedPxPerMs = targetSpeed,
+            isDiscreteWheel = scrollIsDiscreteWheel
+        )
         val path = Path().apply {
             moveTo(seg.startX, seg.startY)
             lineTo(seg.endX, seg.endY)
         }
         val stroke = if (existing == null) {
-            GestureDescription.StrokeDescription(path, 0L, durationMs, true)
+            GestureDescription.StrokeDescription(path, 0L, durationMs, willContinue)
         } else {
-            runCatching { existing.continueStroke(path, 0L, durationMs, true) }.getOrNull()
+            runCatching { existing.continueStroke(path, 0L, durationMs, willContinue) }.getOrNull()
                 ?: run {
                     activeScrollStroke = null
-                    GestureDescription.StrokeDescription(path, 0L, durationMs, true)
+                    GestureDescription.StrokeDescription(path, 0L, durationMs, willContinue)
                 }
         }
 
         val epoch = scrollGestureEpoch
         scrollStrokeInFlight = true
+        if (!willContinue) {
+            activeScrollStroke = null
+            pendingScrollReanchor = reanchorAfterThisStroke
+        }
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         val ok = runCatching {
             dispatchGesture(
@@ -382,13 +434,16 @@ class NethrAccessibilityService : AccessibilityService() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
                         if (epoch != scrollGestureEpoch) return
                         scrollStrokeInFlight = false
-                        activeScrollStroke = stroke
+                        activeScrollStroke = if (willContinue) stroke else null
                         scrollCurX = seg.endX
                         scrollCurY = seg.endY
-                        if (pendingScrollSettle) {
-                            finishScrollStrokeWithHold(reanchorAfter = pendingScrollReanchor)
-                        } else if (scrollAccumulator.hasPending(1f)) {
+                        if (scrollAccumulator.hasPending(1f)) {
+                            pendingScrollRelease = false
                             pumpScrollGesture()
+                        } else if (pendingScrollRelease) {
+                            releaseScrollGesture(reanchorAfter = pendingScrollReanchor)
+                        } else {
+                            pendingScrollReanchor = false
                         }
                     }
 
@@ -396,7 +451,7 @@ class NethrAccessibilityService : AccessibilityService() {
                         if (epoch != scrollGestureEpoch) return
                         scrollStrokeInFlight = false
                         activeScrollStroke = null
-                        pendingScrollSettle = false
+                        pendingScrollRelease = false
                         pendingScrollReanchor = false
                     }
                 },
@@ -407,36 +462,56 @@ class NethrAccessibilityService : AccessibilityService() {
         if (!ok) {
             scrollStrokeInFlight = false
             activeScrollStroke = null
-            pendingScrollSettle = false
+            pendingScrollRelease = false
             pendingScrollReanchor = false
         }
     }
 
-    private fun finishScrollStrokeWithHold(reanchorAfter: Boolean = false) {
+    private fun releaseScrollGesture(reanchorAfter: Boolean = false) {
         val active = activeScrollStroke ?: return
         if (scrollStrokeInFlight) {
-            pendingScrollSettle = true
+            pendingScrollRelease = true
             pendingScrollReanchor = pendingScrollReanchor || reanchorAfter
             return
         }
-        val epoch = scrollGestureEpoch
-        val holdPath = Path().apply {
-            moveTo(scrollCurX, scrollCurY)
-            lineTo(scrollCurX, scrollCurY)
-        }
-        val holdStroke = runCatching { active.continueStroke(holdPath, 0L, 32L, false) }.getOrNull()
-        if (holdStroke == null) {
+        val sw = resources.displayMetrics.widthPixels
+        val sh = resources.displayMetrics.heightPixels
+        val nowMs = SystemClock.elapsedRealtime()
+        val (vx, vy) = scrollVelocityTracker.computeReleaseVelocity(nowMs, scrollIsDiscreteWheel)
+        val release = ScrollGestureHelper.computeKineticReleaseSegment(
+            curX = scrollCurX,
+            curY = scrollCurY,
+            vxPxPerMs = vx,
+            vyPxPerMs = vy,
+            screenWidth = sw,
+            screenHeight = sh
+        ) ?: run {
             activeScrollStroke = null
-            pendingScrollSettle = false
+            pendingScrollRelease = false
+            pendingScrollReanchor = false
+            return
+        }
+
+        val epoch = scrollGestureEpoch
+        val releasePath = Path().apply {
+            moveTo(release.segment.startX, release.segment.startY)
+            lineTo(release.segment.endX, release.segment.endY)
+        }
+        val releaseStroke = runCatching {
+            active.continueStroke(releasePath, 0L, release.durationMs, false)
+        }.getOrNull()
+        if (releaseStroke == null) {
+            activeScrollStroke = null
+            pendingScrollRelease = false
             pendingScrollReanchor = false
             return
         }
         scrollStrokeInFlight = true
         activeScrollStroke = null
-        pendingScrollSettle = false
+        pendingScrollRelease = false
         val shouldReanchor = reanchorAfter || pendingScrollReanchor
-        pendingScrollReanchor = false
-        val gesture = GestureDescription.Builder().addStroke(holdStroke).build()
+        pendingScrollReanchor = shouldReanchor
+        val gesture = GestureDescription.Builder().addStroke(releaseStroke).build()
         val ok = runCatching {
             dispatchGesture(
                 gesture,
@@ -444,8 +519,12 @@ class NethrAccessibilityService : AccessibilityService() {
                     override fun onCompleted(gestureDescription: GestureDescription?) {
                         if (epoch != scrollGestureEpoch) return
                         scrollStrokeInFlight = false
-                        if (shouldReanchor && scrollAccumulator.hasPending(1f)) {
+                        scrollCurX = release.segment.endX
+                        scrollCurY = release.segment.endY
+                        if (scrollAccumulator.hasPending(1f)) {
                             pumpScrollGesture()
+                        } else {
+                            pendingScrollReanchor = false
                         }
                     }
 
@@ -453,6 +532,7 @@ class NethrAccessibilityService : AccessibilityService() {
                         if (epoch != scrollGestureEpoch) return
                         scrollStrokeInFlight = false
                         activeScrollStroke = null
+                        pendingScrollReanchor = false
                     }
                 },
                 null
@@ -461,6 +541,7 @@ class NethrAccessibilityService : AccessibilityService() {
         if (!ok) {
             scrollStrokeInFlight = false
             activeScrollStroke = null
+            pendingScrollReanchor = false
         }
     }
 
