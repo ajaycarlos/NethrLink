@@ -183,4 +183,130 @@ class ScrollGestureHelperTest {
         assertNull(ScrollGestureHelper.computeSwipeSegment(120, 0, Float.NaN, 600f, 800, 1340))
         assertNull(ScrollGestureHelper.computeSwipeSegment(0, -120, 400f, Float.POSITIVE_INFINITY, 800, 1340))
     }
+
+    @Test
+    fun slowTouchpadScrollMaintainsUnitGainAndStopsCleanlyWithoutFling() {
+        val tracker = ScrollGestureHelper.ScrollVelocityTracker()
+        var t = 1000L
+        repeat(6) {
+            // Very slow 4 canonical units (~4.27px) every 20ms => ~0.21 px/ms
+            tracker.recordCanonicalSample(deltaX = 0, deltaY = -4, nowMs = t, isDiscreteWheel = false)
+            t += 20L
+        }
+        assertEquals(1.0f, tracker.touchpadAccelerationGain(), 0.01f)
+        val (vx, vy) = tracker.computeReleaseVelocity(nowMs = t + 45L, isDiscreteWheel = false)
+        val release = ScrollGestureHelper.computeKineticReleaseSegment(
+            curX = 400f,
+            curY = 700f,
+            vxPxPerMs = vx,
+            vyPxPerMs = vy,
+            screenWidth = 800,
+            screenHeight = 1340
+        )
+        assertNotNull(release)
+        assertEquals(0f, release!!.exitSpeedPxPerMs, 0.001f)
+        assertEquals(release.segment.startY, release.segment.endY, 0.01f)
+    }
+
+    @Test
+    fun fastTouchpadFlickAcceleratesAndReleasesWithKineticMomentum() {
+        val tracker = ScrollGestureHelper.ScrollVelocityTracker()
+        var t = 2000L
+        repeat(6) {
+            // Brisk flick: -45 canonical units (~48 base px) every 12ms => ~4.0 px/ms
+            tracker.recordCanonicalSample(deltaX = 0, deltaY = -45, nowMs = t, isDiscreteWheel = false)
+            t += 12L
+        }
+        assertTrue("Expected acceleration gain > 1.8x, was ${tracker.touchpadAccelerationGain()}", tracker.touchpadAccelerationGain() > 1.8f)
+
+        // Finger lifts 58ms after last sample
+        val (vx, vy) = tracker.computeReleaseVelocity(nowMs = t + 46L, isDiscreteWheel = false)
+        assertTrue("Expected strong negative vy exit velocity, was $vy", vy < -2.0f)
+
+        val release = ScrollGestureHelper.computeKineticReleaseSegment(
+            curX = 400f,
+            curY = 700f,
+            vxPxPerMs = vx,
+            vyPxPerMs = vy,
+            screenWidth = 800,
+            screenHeight = 1340
+        )
+        assertNotNull(release)
+        assertTrue("Expected moving release segment (endY < startY)", release!!.segment.endY < release.segment.startY)
+        assertTrue("Expected high kinetic exit speed (> 2.0 px/ms), was ${release.exitSpeedPxPerMs}", release.exitSpeedPxPerMs > 2.0f)
+    }
+
+    @Test
+    fun directionReversalImmediatelyResetsVelocityAndAccumulator() {
+        val tracker = ScrollGestureHelper.ScrollVelocityTracker()
+        val acc = ScrollGestureHelper.ScrollAccumulator()
+        var t = 3000L
+        repeat(5) {
+            tracker.recordCanonicalSample(0, -40, t, isDiscreteWheel = false)
+            acc.pushSmoothDelta(0, -40, gain = tracker.touchpadAccelerationGain(), isDiscreteWheel = false)
+            t += 12L
+        }
+        // Sudden reversal upward
+        tracker.recordCanonicalSample(0, 30, t, isDiscreteWheel = false)
+        acc.pushSmoothDelta(0, 30, gain = tracker.touchpadAccelerationGain(), isDiscreteWheel = false)
+
+        val (_, vy) = tracker.computeReleaseVelocity(nowMs = t + 20L, isDiscreteWheel = false)
+        assertTrue("Expected positive vy after reversal, was $vy", vy > 0f)
+        val step = acc.consumeStep(minStepPx = 1f)
+        assertNotNull(step)
+        assertTrue("Expected positive accumulated dy after reversal, was ${step!!.second}", step.second > 0f)
+    }
+
+    @Test
+    fun mouseWheelStepsAreResponsiveAndAccelerateOnRapidSpins() {
+        val tracker = ScrollGestureHelper.ScrollVelocityTracker()
+        val acc = ScrollGestureHelper.ScrollAccumulator()
+
+        // Single discrete wheel notch
+        tracker.recordCanonicalSample(0, -120, nowMs = 5000L, isDiscreteWheel = true)
+        assertEquals(1.0f, tracker.wheelStepGain(), 0.01f)
+        acc.pushSmoothDelta(0, -120, gain = tracker.wheelStepGain(), isDiscreteWheel = true)
+        val singleStep = acc.consumeStep(minStepPx = 1f)!!
+        assertEquals(-156f, singleStep.second, 0.5f)
+        val singleDur = ScrollGestureHelper.computeStrokeDurationMs(
+            distancePx = 156f,
+            isContinuation = false,
+            targetSpeedPxPerMs = tracker.computeTargetSwipeSpeedPxPerMs(isDiscreteWheel = true),
+            isDiscreteWheel = true
+        )
+        assertTrue("Mouse wheel stroke duration ($singleDur ms) should feel snappy (<= 64ms)", singleDur <= 64L)
+
+        // Rapid multi-notch wheel spin
+        tracker.recordCanonicalSample(0, -120, nowMs = 5060L, isDiscreteWheel = true)
+        tracker.recordCanonicalSample(0, -120, nowMs = 5120L, isDiscreteWheel = true)
+        tracker.recordCanonicalSample(0, -120, nowMs = 5180L, isDiscreteWheel = true)
+        assertTrue("Rapid wheel spin gain should exceed 1.5x, was ${tracker.wheelStepGain()}", tracker.wheelStepGain() > 1.5f)
+        val (_, vy) = tracker.computeReleaseVelocity(nowMs = 5230L, isDiscreteWheel = true)
+        assertTrue("Rapid wheel spin should release with smooth coast velocity, was $vy", vy < -1.2f)
+    }
+
+    @Test
+    fun boundaryClippedStepAndReanchorPreserveMomentumNearScreenMargins() {
+        val clip = ScrollGestureHelper.computeBoundaryClippedStep(
+            curX = 400f,
+            curY = 140f,
+            deltaPxX = 0f,
+            deltaPxY = -120f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )
+        assertNotNull(clip.clippedSegment)
+        assertTrue("Clipped segment should stop cleanly at safe minY", clip.clippedSegment!!.endY >= 107f)
+        assertTrue("Remaining dy should be preserved for post-reanchor continuation", clip.remainingDy < -50f)
+
+        val (_, reanchorY) = ScrollGestureHelper.computeReanchorAnchor(
+            anchorX = 400f,
+            anchorY = 150f,
+            dirDx = 0f,
+            dirDy = -120f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )
+        assertTrue("Reanchor Y ($reanchorY) should shift away from top margin for generous runway", reanchorY > 500f)
+    }
 }
