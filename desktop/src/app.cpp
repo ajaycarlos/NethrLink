@@ -449,6 +449,9 @@ void DesktopApp::connect_adb_device(const std::string& device_id) {
                 }
                 bool fwd = adb_.forward_device(serial, local_port, 55123);
                 bool tcp_ok = fwd && net_.connect_adb_forwarded(serial, name, local_port);
+                if (tcp_ok) {
+                    std::thread([this, serial]() { adb_.ensure_input_daemon(serial); }).detach();
+                }
                 log_verbose("ADB connect thread %s: forward=%s tcp=%s", device_id.c_str(), fwd ? "ok" : "fail", tcp_ok ? "ok" : "fail");
                 if (!tcp_ok) {
                     if (fwd) {

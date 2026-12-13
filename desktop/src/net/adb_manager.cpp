@@ -241,6 +241,17 @@ bool AdbManager::remove_forward(const std::string& serial, uint16_t local_port) 
     return code == 0;
 }
 
+void AdbManager::ensure_input_daemon(const std::string& serial) {
+    int code = -1;
+    // Launch NethrInputDaemon detached under ADB shell (port 55129); if already bound it exits immediately.
+    std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
+        " shell \"pkg=\\$(pm path com.nethrlink.app 2>/dev/null | head -n1 | cut -d: -f2); "
+        "if [ -n \\\"\\$pkg\\\" ]; then "
+        "CLASSPATH=\\\"\\$pkg\\\" nohup app_process / com.nethrlink.app.accessibility.NethrInputDaemon "
+        "</dev/null >/dev/null 2>&1 & fi\"";
+    run_command_capture(cmd, code, &running_);
+}
+
 std::vector<ManagedDevice> AdbManager::query_devices() {
     int code = -1;
     std::string output = run_command_capture(quote_path(adb_path_) + " devices -l", code, &running_);

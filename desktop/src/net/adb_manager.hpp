@@ -22,6 +22,7 @@ public:
     bool adb_available() const noexcept { return adb_available_.load(); }
     bool forward_device(const std::string& serial, uint16_t local_port, uint16_t remote_port = 55123);
     bool remove_forward(const std::string& serial, uint16_t local_port);
+    void ensure_input_daemon(const std::string& serial);
     void trigger_scan_now();
 
     static std::string find_adb_binary();
