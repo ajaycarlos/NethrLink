@@ -151,6 +151,7 @@ public:
         monitors_ = enumerate_monitors();
         g_instance = this;
 
+        init_raw_input_window();
         mouse_hook_ = SetWindowsHookExW(WH_MOUSE_LL, &Win32InputHook::mouse_proc, nullptr, 0);
         kbd_hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, &Win32InputHook::kbd_proc, nullptr, 0);
         return mouse_hook_ != nullptr && kbd_hook_ != nullptr;
@@ -158,6 +159,7 @@ public:
 
     void shutdown() override {
         set_remote_capture(false);
+        shutdown_raw_input_window();
         if (mouse_hook_) {
             UnhookWindowsHookEx(mouse_hook_);
             mouse_hook_ = nullptr;
@@ -223,11 +225,18 @@ public:
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        flush_accumulated_motion();
+        flush_accumulated_scroll();
     }
 
     void set_remote_capture(bool capture) override {
         if (remote_capture_ == capture) return;
         remote_capture_ = capture;
+        accum_dx_ = 0.0;
+        accum_dy_ = 0.0;
+        accum_scroll_dx_ = 0.0;
+        accum_scroll_dy_ = 0.0;
+        has_accum_scroll_ = false;
         if (capture) {
             anchor_x_ = GetSystemMetrics(SM_CXSCREEN) / 2;
             anchor_y_ = GetSystemMetrics(SM_CYSCREEN) / 2;
@@ -379,10 +388,109 @@ public:
     }
 
     std::string backend_name() const override {
-        return "Win32 Low-Level Hooks (Win7/10/11)";
+        return raw_input_ready_ ? "Win32 RawInput + LL Hooks (Win7/10/11)" : "Win32 Low-Level Hooks (Win7/10/11)";
     }
 
 private:
+    void init_raw_input_window() {
+        HINSTANCE hinst = GetModuleHandleW(nullptr);
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = &Win32InputHook::raw_wnd_proc;
+        wc.hInstance = hinst;
+        wc.lpszClassName = L"NethrLinkRawInputMsgWin";
+        RegisterClassW(&wc);
+
+        raw_hwnd_ = CreateWindowExW(
+            0, L"NethrLinkRawInputMsgWin", L"NethrLinkRawInput",
+            0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, hinst, nullptr
+        );
+        if (!raw_hwnd_) return;
+
+        RAWINPUTDEVICE rid{};
+        rid.usUsagePage = 0x01; // HID_USAGE_PAGE_GENERIC
+        rid.usUsage = 0x02;     // HID_USAGE_GENERIC_MOUSE
+        rid.dwFlags = RIDEV_INPUTSINK;
+        rid.hwndTarget = raw_hwnd_;
+        raw_input_ready_ = (RegisterRawInputDevices(&rid, 1, sizeof(rid)) == TRUE);
+    }
+
+    void shutdown_raw_input_window() {
+        if (raw_input_ready_) {
+            RAWINPUTDEVICE rid{};
+            rid.usUsagePage = 0x01;
+            rid.usUsage = 0x02;
+            rid.dwFlags = RIDEV_REMOVE;
+            rid.hwndTarget = nullptr;
+            RegisterRawInputDevices(&rid, 1, sizeof(rid));
+            raw_input_ready_ = false;
+        }
+        if (raw_hwnd_) {
+            DestroyWindow(raw_hwnd_);
+            raw_hwnd_ = nullptr;
+        }
+    }
+
+    void flush_accumulated_motion() {
+        if (!remote_capture_ || !callbacks_.on_remote_pointer_delta) {
+            accum_dx_ = 0.0;
+            accum_dy_ = 0.0;
+            return;
+        }
+        if (accum_dx_ != 0.0 || accum_dy_ != 0.0) {
+            double dx = accum_dx_;
+            double dy = accum_dy_;
+            accum_dx_ = 0.0;
+            accum_dy_ = 0.0;
+            callbacks_.on_remote_pointer_delta(dx, dy);
+        }
+    }
+
+    void flush_accumulated_scroll() {
+        if (!has_accum_scroll_) return;
+        double sdx = accum_scroll_dx_;
+        double sdy = accum_scroll_dy_;
+        bool sdisc = accum_scroll_discrete_;
+        accum_scroll_dx_ = 0.0;
+        accum_scroll_dy_ = 0.0;
+        accum_scroll_discrete_ = false;
+        has_accum_scroll_ = false;
+        if (remote_capture_ && callbacks_.on_scroll && (sdx != 0.0 || sdy != 0.0)) {
+            callbacks_.on_scroll(sdx, sdy, sdisc);
+        }
+    }
+
+    void push_accumulated_scroll(double sdx, double sdy, bool discrete) {
+        if (sdx == 0.0 && sdy == 0.0) return;
+        if (has_accum_scroll_ && accum_scroll_discrete_ != discrete) {
+            flush_accumulated_scroll();
+        }
+        accum_scroll_dx_ += sdx;
+        accum_scroll_dy_ += sdy;
+        accum_scroll_discrete_ = discrete;
+        has_accum_scroll_ = true;
+    }
+
+    static LRESULT CALLBACK raw_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+        if (msg == WM_INPUT && g_instance && g_instance->remote_capture_) {
+            UINT size = 0;
+            GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
+            if (size > 0 && size <= 256) {
+                uint8_t buf[256]{};
+                if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, buf, &size, sizeof(RAWINPUTHEADER)) == size) {
+                    const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
+                    if (raw->header.dwType == RIM_TYPEMOUSE) {
+                        const RAWMOUSE& m = raw->data.mouse;
+                        if ((m.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && (m.lLastX != 0 || m.lLastY != 0)) {
+                            g_instance->accum_dx_ += static_cast<double>(m.lLastX);
+                            g_instance->accum_dy_ += static_cast<double>(m.lLastY);
+                            g_instance->saw_raw_motion_ = true;
+                        }
+                    }
+                }
+            }
+        }
+        return DefWindowProcW(hwnd, msg, wparam, lparam);
+    }
     const ScreenNode* find_monitor_at(double px, double py) const {
         for (const auto& m : monitors_) {
             double mx0 = m.x * m.dpi_scale;
@@ -413,31 +521,48 @@ private:
                 } else {
                     switch (wparam) {
                         case WM_MOUSEMOVE: {
-                            double dx = static_cast<double>(info->pt.x - g_instance->anchor_x_);
-                            double dy = static_cast<double>(info->pt.y - g_instance->anchor_y_);
-                            if ((dx != 0.0 || dy != 0.0) && g_instance->callbacks_.on_remote_pointer_delta) {
-                                g_instance->callbacks_.on_remote_pointer_delta(dx, dy);
-                                SetCursorPos(g_instance->anchor_x_, g_instance->anchor_y_);
+                            if (g_instance->raw_input_ready_ && g_instance->saw_raw_motion_) {
+                                // Raw Input (WM_INPUT) provides unaccelerated hardware deltas; keep OS cursor near center without per-event SetCursorPos stalls.
+                                if (std::abs(info->pt.x - g_instance->anchor_x_) > 120 ||
+                                    std::abs(info->pt.y - g_instance->anchor_y_) > 120) {
+                                    SetCursorPos(g_instance->anchor_x_, g_instance->anchor_y_);
+                                }
+                            } else {
+                                double dx = static_cast<double>(info->pt.x - g_instance->anchor_x_);
+                                double dy = static_cast<double>(info->pt.y - g_instance->anchor_y_);
+                                if (dx != 0.0 || dy != 0.0) {
+                                    g_instance->accum_dx_ += dx;
+                                    g_instance->accum_dy_ += dy;
+                                    SetCursorPos(g_instance->anchor_x_, g_instance->anchor_y_);
+                                }
                             }
                             return 1;
                         }
                         case WM_LBUTTONDOWN:
                         case WM_LBUTTONUP:
+                            g_instance->flush_accumulated_motion();
+                            g_instance->flush_accumulated_scroll();
                             if (g_instance->callbacks_.on_mouse_button)
                                 g_instance->callbacks_.on_mouse_button(MouseButton::Left, wparam == WM_LBUTTONDOWN);
                             return 1;
                         case WM_RBUTTONDOWN:
                         case WM_RBUTTONUP:
+                            g_instance->flush_accumulated_motion();
+                            g_instance->flush_accumulated_scroll();
                             if (g_instance->callbacks_.on_mouse_button)
                                 g_instance->callbacks_.on_mouse_button(MouseButton::Right, wparam == WM_RBUTTONDOWN);
                             return 1;
                         case WM_MBUTTONDOWN:
                         case WM_MBUTTONUP:
+                            g_instance->flush_accumulated_motion();
+                            g_instance->flush_accumulated_scroll();
                             if (g_instance->callbacks_.on_mouse_button)
                                 g_instance->callbacks_.on_mouse_button(MouseButton::Middle, wparam == WM_MBUTTONDOWN);
                             return 1;
                         case WM_XBUTTONDOWN:
                         case WM_XBUTTONUP: {
+                            g_instance->flush_accumulated_motion();
+                            g_instance->flush_accumulated_scroll();
                             WORD xb = HIWORD(info->mouseData);
                             MouseButton btn = (xb == XBUTTON2) ? MouseButton::Forward : MouseButton::Back;
                             if (g_instance->callbacks_.on_mouse_button)
@@ -446,18 +571,18 @@ private:
                         }
                         case WM_MOUSEWHEEL: {
                             // Win32 WM_MOUSEWHEEL > 0 = wheel up (scroll viewport up -> +dy)
+                            g_instance->flush_accumulated_motion();
                             short wheel = static_cast<short>(HIWORD(info->mouseData));
                             const bool discrete = (wheel % 120) == 0;
-                            if (g_instance->callbacks_.on_scroll)
-                                g_instance->callbacks_.on_scroll(0.0, static_cast<double>(wheel) / 120.0, discrete);
+                            g_instance->push_accumulated_scroll(0.0, static_cast<double>(wheel) / 120.0, discrete);
                             return 1;
                         }
                         case WM_MOUSEHWHEEL: {
                             // Win32 WM_MOUSEHWHEEL > 0 = tilt/scroll right (+dx); < 0 = tilt/scroll left (-dx)
+                            g_instance->flush_accumulated_motion();
                             short wheel = static_cast<short>(HIWORD(info->mouseData));
                             const bool discrete = (wheel % 120) == 0;
-                            if (g_instance->callbacks_.on_scroll)
-                                g_instance->callbacks_.on_scroll(static_cast<double>(wheel) / 120.0, 0.0, discrete);
+                            g_instance->push_accumulated_scroll(static_cast<double>(wheel) / 120.0, 0.0, discrete);
                             return 1;
                         }
                         default:
@@ -516,6 +641,15 @@ private:
     HookCallbacks callbacks_;
     HHOOK mouse_hook_ = nullptr;
     HHOOK kbd_hook_ = nullptr;
+    HWND raw_hwnd_ = nullptr;
+    bool raw_input_ready_ = false;
+    bool saw_raw_motion_ = false;
+    double accum_dx_ = 0.0;
+    double accum_dy_ = 0.0;
+    double accum_scroll_dx_ = 0.0;
+    double accum_scroll_dy_ = 0.0;
+    bool accum_scroll_discrete_ = false;
+    bool has_accum_scroll_ = false;
     bool remote_capture_ = false;
     int anchor_x_ = 500;
     int anchor_y_ = 500;
