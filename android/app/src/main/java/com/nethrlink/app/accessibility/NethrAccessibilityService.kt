@@ -18,6 +18,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
+import android.view.Choreographer
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -96,11 +97,10 @@ class NethrAccessibilityService : AccessibilityService() {
     private var altTabCycleActive = false
 
     private val scrollAccumulator = ScrollGestureHelper.ScrollAccumulator()
-    private val scrollVelocityTracker = ScrollGestureHelper.ScrollVelocityTracker()
+    private val momentumEngine = ScrollGestureHelper.MomentumPhysicsEngine()
     private var scrollGestureEpoch = 0L
     private var activeScrollStroke: GestureDescription.StrokeDescription? = null
     private var scrollStrokeInFlight = false
-    private var pendingScrollRelease = false
     private var pendingScrollReanchor = false
     private var scrollIsDiscreteWheel = false
     private var scrollCurX = 0f
@@ -108,8 +108,12 @@ class NethrAccessibilityService : AccessibilityService() {
     private var lastScrollAnchorX = 0f
     private var lastScrollAnchorY = 0f
     private var scrollStrokeStartedAtMs = 0L
-    private val scrollSettleRunnable = Runnable {
-        releaseScrollGesture()
+    private var scrollLastPumpNs = 0L
+    private var adbScrollFrameScheduled = false
+    private var adbLastScrollFrameNs = 0L
+    private val adbScrollFrameCallback = Choreographer.FrameCallback { frameTimeNs ->
+        adbScrollFrameScheduled = false
+        stepAdbScrollFrame(frameTimeNs)
     }
 
     private data class SetTextOutcome(
@@ -287,35 +291,87 @@ class NethrAccessibilityService : AccessibilityService() {
         lastScrollAnchorX = clampScreenX(pxX)
         lastScrollAnchorY = clampScreenY(pxY)
 
-        scrollVelocityTracker.recordCanonicalSample(deltaX, deltaY, nowMs, isDiscreteWheel)
-        val gain = if (isDiscreteWheel) {
-            scrollVelocityTracker.wheelStepGain()
-        } else {
-            scrollVelocityTracker.touchpadAccelerationGain()
-        }
-        scrollAccumulator.pushSmoothDelta(deltaX, deltaY, gain = gain, isDiscreteWheel = isDiscreteWheel)
-        pendingScrollRelease = false
-        pendingScrollReanchor = false
+        momentumEngine.pushImpulse(deltaX, deltaY, nowMs, isDiscreteWheel)
 
-        mainHandler.removeCallbacks(scrollSettleRunnable)
-        mainHandler.postDelayed(
-            scrollSettleRunnable,
-            scrollVelocityTracker.computeIdleTimeoutMs(isDiscreteWheel)
-        )
+        if (activeScrollStroke == null && !scrollStrokeInFlight && AdbInputBridge.isBridgeActiveCached()) {
+            scheduleAdbScrollFrame()
+            return
+        }
 
         if (!scrollStrokeInFlight) {
             pumpScrollGesture()
         }
     }
 
+    private fun scheduleAdbScrollFrame() {
+        if (!isRunning() || adbScrollFrameScheduled) return
+        adbScrollFrameScheduled = true
+        Choreographer.getInstance().postFrameCallback(adbScrollFrameCallback)
+    }
+
+    private fun stepAdbScrollFrame(frameTimeNs: Long) {
+        if (!isRunning() || dragActive) {
+            adbLastScrollFrameNs = 0L
+            return
+        }
+        val dtSec = if (adbLastScrollFrameNs <= 0L || frameTimeNs <= adbLastScrollFrameNs) {
+            0.016667f
+        } else {
+            ((frameTimeNs - adbLastScrollFrameNs) / 1_000_000_000.0).toFloat().coerceIn(0.001f, 0.05f)
+        }
+        adbLastScrollFrameNs = frameTimeNs
+
+        val phys = momentumEngine.step(dtSec)
+        val (hScroll, vScroll) = ScrollGestureHelper.pxToMouseNotches(
+            phys.dxPx,
+            phys.dyPx,
+            scrollIsDiscreteWheel
+        )
+        val epoch = scrollGestureEpoch
+        val dispatched = AdbInputBridge.dispatchScroll(
+            lastScrollAnchorX,
+            lastScrollAnchorY,
+            hScroll,
+            vScroll
+        ) {
+            mainHandler.post {
+                if (epoch != scrollGestureEpoch || !isRunning()) return@post
+                adbScrollFrameScheduled = false
+                adbLastScrollFrameNs = 0L
+                scrollAccumulator.pushPixelDelta(phys.dxPx, phys.dyPx)
+                if (!scrollStrokeInFlight) {
+                    pumpScrollGesture()
+                }
+            }
+        }
+        if (!dispatched) {
+            adbLastScrollFrameNs = 0L
+            scrollAccumulator.pushPixelDelta(phys.dxPx, phys.dyPx)
+            if (!scrollStrokeInFlight) {
+                pumpScrollGesture()
+            }
+            return
+        }
+
+        if (phys.active) {
+            scheduleAdbScrollFrame()
+        } else {
+            adbLastScrollFrameNs = 0L
+        }
+    }
+
     private fun cancelActiveScrollGesture() {
         scrollGestureEpoch++
-        mainHandler.removeCallbacks(scrollSettleRunnable)
+        if (adbScrollFrameScheduled) {
+            runCatching { Choreographer.getInstance().removeFrameCallback(adbScrollFrameCallback) }
+            adbScrollFrameScheduled = false
+        }
+        adbLastScrollFrameNs = 0L
+        scrollLastPumpNs = 0L
+        momentumEngine.stop()
         scrollAccumulator.reset()
-        scrollVelocityTracker.reset()
         activeScrollStroke = null
         scrollStrokeInFlight = false
-        pendingScrollRelease = false
         pendingScrollReanchor = false
         scrollIsDiscreteWheel = false
     }
@@ -329,18 +385,37 @@ class NethrAccessibilityService : AccessibilityService() {
         if (existing != null &&
             (SystemClock.elapsedRealtime() - scrollStrokeStartedAtMs) > 12000L
         ) {
-            releaseScrollGesture(reanchorAfter = true)
+            releaseScrollGesture(reanchorAfter = true, preserveMomentum = true)
             return
         }
 
-        val minStep = if (existing == null) 1.5f else 1.0f
-        val step = scrollAccumulator.consumeStep(minStepPx = minStep) ?: return
+        val nowNs = System.nanoTime()
+        val dtSec = if (existing == null || scrollLastPumpNs <= 0L || nowNs <= scrollLastPumpNs) {
+            0.020f
+        } else {
+            ((nowNs - scrollLastPumpNs) / 1_000_000_000.0).toFloat().coerceIn(0.016f, 0.032f)
+        }
+        scrollLastPumpNs = nowNs
+
+        val phys = momentumEngine.step(dtSec)
+        scrollAccumulator.pushPixelDelta(phys.dxPx, phys.dyPx)
+
+        val minStep = if (existing == null) 1.2f else 0.4f
+        val step = scrollAccumulator.consumeStep(minStepPx = minStep)
+        if (step == null) {
+            if (existing != null && !phys.active) {
+                releaseScrollGesture(reanchorAfter = false, preserveMomentum = false)
+            } else if (!phys.active) {
+                scrollLastPumpNs = 0L
+            }
+            return
+        }
         val rawDx = step.first
         val rawDy = step.second
 
         val seg: ScrollGestureHelper.SwipeSegment
         val isContinuation: Boolean
-        var willContinue = true
+        var willContinue = phys.active || scrollAccumulator.hasPending(0.4f)
         var reanchorAfterThisStroke = false
 
         if (existing == null) {
@@ -386,7 +461,7 @@ class NethrAccessibilityService : AccessibilityService() {
                     willContinue = false
                     reanchorAfterThisStroke = true
                 } else {
-                    releaseScrollGesture(reanchorAfter = true)
+                    releaseScrollGesture(reanchorAfter = true, preserveMomentum = true)
                     return
                 }
             } else {
@@ -399,13 +474,20 @@ class NethrAccessibilityService : AccessibilityService() {
             (seg.endX - seg.startX).toDouble(),
             (seg.endY - seg.startY).toDouble()
         ).toFloat()
-        val targetSpeed = scrollVelocityTracker.computeTargetSwipeSpeedPxPerMs(scrollIsDiscreteWheel)
-        val durationMs = ScrollGestureHelper.computeStrokeDurationMs(
-            distancePx = dist,
-            isContinuation = isContinuation,
-            targetSpeedPxPerMs = targetSpeed,
-            isDiscreteWheel = scrollIsDiscreteWheel
-        )
+        val targetSpeedPxPerMs = kotlin.math.hypot(
+            phys.velocityX.toDouble(),
+            phys.velocityY.toDouble()
+        ).toFloat() / 1000f
+        val durationMs = if (isContinuation) {
+            (dtSec * 1000f).toLong().coerceIn(16L, 26L)
+        } else {
+            ScrollGestureHelper.computeStrokeDurationMs(
+                distancePx = dist,
+                isContinuation = false,
+                targetSpeedPxPerMs = targetSpeedPxPerMs,
+                isDiscreteWheel = scrollIsDiscreteWheel
+            ).coerceIn(18L, 36L)
+        }
         val path = Path().apply {
             moveTo(seg.startX, seg.startY)
             lineTo(seg.endX, seg.endY)
@@ -437,13 +519,13 @@ class NethrAccessibilityService : AccessibilityService() {
                         activeScrollStroke = if (willContinue) stroke else null
                         scrollCurX = seg.endX
                         scrollCurY = seg.endY
-                        if (scrollAccumulator.hasPending(1f)) {
-                            pendingScrollRelease = false
+                        if (momentumEngine.isActive() || scrollAccumulator.hasPending(0.4f)) {
                             pumpScrollGesture()
-                        } else if (pendingScrollRelease) {
-                            releaseScrollGesture(reanchorAfter = pendingScrollReanchor)
+                        } else if (activeScrollStroke != null) {
+                            releaseScrollGesture(reanchorAfter = false, preserveMomentum = false)
                         } else {
                             pendingScrollReanchor = false
+                            scrollLastPumpNs = 0L
                         }
                     }
 
@@ -451,44 +533,47 @@ class NethrAccessibilityService : AccessibilityService() {
                         if (epoch != scrollGestureEpoch) return
                         scrollStrokeInFlight = false
                         activeScrollStroke = null
-                        pendingScrollRelease = false
                         pendingScrollReanchor = false
+                        scrollLastPumpNs = 0L
+                        momentumEngine.stop()
                     }
                 },
-                null
+                mainHandler
             )
         }.getOrDefault(false)
 
         if (!ok) {
             scrollStrokeInFlight = false
             activeScrollStroke = null
-            pendingScrollRelease = false
             pendingScrollReanchor = false
+            scrollLastPumpNs = 0L
+            momentumEngine.stop()
         }
     }
 
-    private fun releaseScrollGesture(reanchorAfter: Boolean = false) {
+    private fun releaseScrollGesture(reanchorAfter: Boolean = false, preserveMomentum: Boolean = false) {
         val active = activeScrollStroke ?: return
         if (scrollStrokeInFlight) {
-            pendingScrollRelease = true
             pendingScrollReanchor = pendingScrollReanchor || reanchorAfter
             return
         }
         val sw = resources.displayMetrics.widthPixels
         val sh = resources.displayMetrics.heightPixels
-        val nowMs = SystemClock.elapsedRealtime()
-        val (vx, vy) = scrollVelocityTracker.computeReleaseVelocity(nowMs, scrollIsDiscreteWheel)
+        val (vxPxPerSec, vyPxPerSec) = momentumEngine.currentVelocityPxPerSec()
         val release = ScrollGestureHelper.computeKineticReleaseSegment(
             curX = scrollCurX,
             curY = scrollCurY,
-            vxPxPerMs = vx,
-            vyPxPerMs = vy,
+            vxPxPerMs = vxPxPerSec / 1000f,
+            vyPxPerMs = vyPxPerSec / 1000f,
             screenWidth = sw,
             screenHeight = sh
         ) ?: run {
             activeScrollStroke = null
-            pendingScrollRelease = false
             pendingScrollReanchor = false
+            if (!preserveMomentum) {
+                momentumEngine.stop()
+                scrollLastPumpNs = 0L
+            }
             return
         }
 
@@ -502,13 +587,15 @@ class NethrAccessibilityService : AccessibilityService() {
         }.getOrNull()
         if (releaseStroke == null) {
             activeScrollStroke = null
-            pendingScrollRelease = false
             pendingScrollReanchor = false
+            if (!preserveMomentum) {
+                momentumEngine.stop()
+                scrollLastPumpNs = 0L
+            }
             return
         }
         scrollStrokeInFlight = true
         activeScrollStroke = null
-        pendingScrollRelease = false
         val shouldReanchor = reanchorAfter || pendingScrollReanchor
         pendingScrollReanchor = shouldReanchor
         val gesture = GestureDescription.Builder().addStroke(releaseStroke).build()
@@ -521,10 +608,11 @@ class NethrAccessibilityService : AccessibilityService() {
                         scrollStrokeInFlight = false
                         scrollCurX = release.segment.endX
                         scrollCurY = release.segment.endY
-                        if (scrollAccumulator.hasPending(1f)) {
+                        if (momentumEngine.isActive() || scrollAccumulator.hasPending(0.4f)) {
                             pumpScrollGesture()
                         } else {
                             pendingScrollReanchor = false
+                            scrollLastPumpNs = 0L
                         }
                     }
 
@@ -533,15 +621,19 @@ class NethrAccessibilityService : AccessibilityService() {
                         scrollStrokeInFlight = false
                         activeScrollStroke = null
                         pendingScrollReanchor = false
+                        scrollLastPumpNs = 0L
+                        momentumEngine.stop()
                     }
                 },
-                null
+                mainHandler
             )
         }.getOrDefault(false)
         if (!ok) {
             scrollStrokeInFlight = false
             activeScrollStroke = null
             pendingScrollReanchor = false
+            scrollLastPumpNs = 0L
+            momentumEngine.stop()
         }
     }
 
