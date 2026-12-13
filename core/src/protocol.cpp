@@ -280,15 +280,22 @@ std::vector<uint8_t> serialize(const PointerScrollPayload& p) {
     write_i16(out, p.delta_y);
     write_u16(out, p.norm_x);
     write_u16(out, p.norm_y);
+    write_u8(out, p.flags);
     return out;
 }
 
 bool deserialize(std::span<const uint8_t> data, PointerScrollPayload& out) {
     Reader r{data};
-    return r.read_i16(out.delta_x) &&
-           r.read_i16(out.delta_y) &&
-           r.read_u16(out.norm_x) &&
-           r.read_u16(out.norm_y);
+    if (!r.read_i16(out.delta_x) ||
+        !r.read_i16(out.delta_y) ||
+        !r.read_u16(out.norm_x) ||
+        !r.read_u16(out.norm_y)) {
+        return false;
+    }
+    if (!r.read_u8(out.flags)) {
+        out.flags = 0;
+    }
+    return true;
 }
 
 std::vector<uint8_t> serialize(const KeyEventPayload& p) {
