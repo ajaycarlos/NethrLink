@@ -91,11 +91,14 @@ object NethrProto {
         val normY: Int
     )
 
+    const val SCROLL_FLAG_DISCRETE_WHEEL = 0x01
+
     data class PointerScrollPayload(
         val deltaX: Int,
         val deltaY: Int,
         val normX: Int,
-        val normY: Int
+        val normY: Int,
+        val flags: Int = 0
     )
 
     data class KeyEventPayload(
@@ -279,7 +282,8 @@ object NethrProto {
             deltaX = buf.short.toInt(),
             deltaY = buf.short.toInt(),
             normX = buf.short.toInt() and 0xFFFF,
-            normY = buf.short.toInt() and 0xFFFF
+            normY = buf.short.toInt() and 0xFFFF,
+            flags = if (payload.size >= 9) (buf.get().toInt() and 0xFF) else 0
         )
     }
 
