@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -165,6 +166,51 @@ object AdbInputBridge {
                         onFallback()
                     }
                     return@execute
+                }
+            }
+        }
+        return true
+    }
+
+    internal fun buildScrollCommand(pxX: Float, pxY: Float, hScrollNotches: Float, vScrollNotches: Float): String? {
+        if (!pxX.isFinite() || !pxY.isFinite() || !hScrollNotches.isFinite() || !vScrollNotches.isFinite()) {
+            return null
+        }
+        if (kotlin.math.abs(hScrollNotches) < 1e-4f && kotlin.math.abs(vScrollNotches) < 1e-4f) {
+            return null
+        }
+        return String.format(
+            Locale.US,
+            "SCROLL %.1f %.1f %.4f %.4f",
+            pxX,
+            pxY,
+            hScrollNotches,
+            vScrollNotches
+        )
+    }
+
+    /**
+     * Dispatches a native `MotionEvent.ACTION_SCROLL` (`AXIS_VSCROLL` / `AXIS_HSCROLL`) command
+     * over the ADB shell bridge if active. Returns true if queued for bridge delivery.
+     */
+    fun dispatchScroll(
+        pxX: Float,
+        pxY: Float,
+        hScrollNotches: Float,
+        vScrollNotches: Float,
+        onFallback: () -> Unit
+    ): Boolean {
+        if (!isBridgeActiveCached()) return false
+        val cmd = buildScrollCommand(pxX, pxY, hScrollNotches, vScrollNotches) ?: return true
+
+        val epoch = sessionEpoch.get()
+        executor.execute {
+            if (epoch != sessionEpoch.get()) return@execute
+            if (!sendLineSync(cmd)) {
+                Log.w(TAG, "Bridge scroll command failed ($cmd); falling back to Accessibility")
+                bridgeActive.set(false)
+                if (epoch == sessionEpoch.get()) {
+                    onFallback()
                 }
             }
         }
