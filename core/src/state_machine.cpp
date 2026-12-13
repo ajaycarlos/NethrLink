@@ -201,7 +201,7 @@ std::vector<InputAction> InputStateMachine::on_mouse_button(MouseButton button, 
     return {a};
 }
 
-std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_dy, double step_scale) {
+std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_dy, double step_scale, bool discrete_wheel) {
     if (owner_ != ControlOwner::RemoteAndroid) {
         scroll_rem_x_ = 0.0;
         scroll_rem_y_ = 0.0;
@@ -238,6 +238,7 @@ std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_
     a.target_device_id = active_screen_id_;
     a.dx = static_cast<int16_t>(std::clamp(trunc_x, -32767LL, 32767LL));
     a.dy = static_cast<int16_t>(std::clamp(trunc_y, -32767LL, 32767LL));
+    a.discrete_wheel = discrete_wheel;
     if (const ScreenNode* cur = workspace_.find_screen(active_screen_id_)) {
         WorkspaceEngine::logical_to_device_coords(
             *cur, cursor_x_, cursor_y_, a.px_x, a.px_y, a.norm_x, a.norm_y

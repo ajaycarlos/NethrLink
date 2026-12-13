@@ -45,6 +45,7 @@ struct InputAction {
     bool pressed = false;
     uint32_t unicode_cp = 0;
     bool reliable = false;
+    bool discrete_wheel = false;
 };
 
 class InputStateMachine {
@@ -68,7 +69,7 @@ public:
     std::vector<InputAction> on_local_pointer_abs(const std::string& pc_screen_id, double local_x, double local_y);
 
     std::vector<InputAction> on_mouse_button(MouseButton button, bool pressed);
-    std::vector<InputAction> on_scroll(double raw_dx, double raw_dy, double step_scale = 120.0);
+    std::vector<InputAction> on_scroll(double raw_dx, double raw_dy, double step_scale = 120.0, bool discrete_wheel = false);
     std::vector<InputAction> on_key_event(KeyCode key, bool pressed, uint32_t unicode_cp = 0);
 
     // Immediately force-reclaim control back to PC, releasing all held keys/buttons on remote.
