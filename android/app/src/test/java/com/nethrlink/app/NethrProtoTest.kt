@@ -97,4 +97,24 @@ class NethrProtoTest {
         assertEquals(NethrProto.FileAckStatus.COMPLETED, decAck!!.status)
         assertEquals("Saved", decAck.message)
     }
+
+    @Test
+    fun pointerScrollDecodesLegacyAndDiscreteWheelFlags() {
+        val legacy = byteArrayOf(
+            0x00, 0x00,             // deltaX = 0
+            0xFF.toByte(), 0x88.toByte(), // deltaY = -120
+            0x80.toByte(), 0x00,    // normX = 32768
+            0x40, 0x00              // normY = 16384
+        )
+        val decLegacy = NethrProto.deserializePointerScroll(legacy)
+        assertNotNull(decLegacy)
+        assertEquals(-120, decLegacy!!.deltaY)
+        assertEquals(0, decLegacy.flags)
+
+        val flagged = legacy + byteArrayOf(NethrProto.SCROLL_FLAG_DISCRETE_WHEEL.toByte())
+        val decFlagged = NethrProto.deserializePointerScroll(flagged)
+        assertNotNull(decFlagged)
+        assertEquals(-120, decFlagged!!.deltaY)
+        assertEquals(NethrProto.SCROLL_FLAG_DISCRETE_WHEEL, decFlagged.flags)
+    }
 }
