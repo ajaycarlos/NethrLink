@@ -14,7 +14,7 @@ struct HookCallbacks {
     std::function<void(const std::string& screen_id, double local_x, double local_y)> on_local_pointer_abs;
     std::function<void(double dx, double dy)> on_remote_pointer_delta;
     std::function<void(MouseButton button, bool pressed)> on_mouse_button;
-    std::function<void(double dx, double dy)> on_scroll;
+    std::function<void(double dx, double dy, bool discrete_wheel)> on_scroll;
     std::function<void(KeyCode key, bool pressed, uint32_t unicode_cp)> on_key_event;
     std::function<void()> on_panic_hotkey;
 };

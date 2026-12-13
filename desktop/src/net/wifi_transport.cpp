@@ -703,6 +703,7 @@ void NetTransportServer::send_input_action(const InputAction& action) {
                 .delta_y = action.dy,
                 .norm_x = action.norm_x,
                 .norm_y = action.norm_y,
+                .flags = action.discrete_wheel ? proto::PointerScrollPayload::kFlagDiscreteWheel : uint8_t{0},
             };
             auto bytes = proto::serialize(p);
             if (!udp_ready || !send_udp_packet(sess, proto::MsgType::PointerScroll, bytes)) {

@@ -621,8 +621,8 @@ int DesktopApp::run() {
     hook_cbs.on_mouse_button = [this](MouseButton b, bool down) {
         handle_input_actions(state_machine_.on_mouse_button(b, down));
     };
-    hook_cbs.on_scroll = [this](double dx, double dy) {
-        handle_input_actions(state_machine_.on_scroll(dx, dy));
+    hook_cbs.on_scroll = [this](double dx, double dy, bool discrete_wheel) {
+        handle_input_actions(state_machine_.on_scroll(dx, dy, 120.0, discrete_wheel));
     };
     hook_cbs.on_key_event = [this](KeyCode k, bool down, uint32_t uc) {
         if (down && state_machine_.owner() == ControlOwner::RemoteAndroid &&
