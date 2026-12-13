@@ -247,8 +247,8 @@ void AdbManager::ensure_input_daemon(const std::string& serial) {
     std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
         " shell \"pkg=\\$(pm path com.nethrlink.app 2>/dev/null | head -n1 | cut -d: -f2); "
         "if [ -n \\\"\\$pkg\\\" ]; then "
-        "CLASSPATH=\\\"\\$pkg\\\" nohup app_process / com.nethrlink.app.accessibility.NethrInputDaemon "
-        "</dev/null >/dev/null 2>&1 & fi\"";
+        "CLASSPATH=\\\"\\$pkg\\\" setsid app_process / com.nethrlink.app.accessibility.NethrInputDaemon "
+        "</dev/null >/dev/null 2>&1 & sleep 0.3; fi\"";
     run_command_capture(cmd, code, &running_);
 }
 
