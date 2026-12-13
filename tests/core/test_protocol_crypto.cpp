@@ -186,3 +186,30 @@ TEST_CASE("NethrProto file transfer packets and Sha256Stream round-trip cleanly"
     REQUIRE(decoded_ack.status == proto::FileAckStatus::Completed);
     REQUIRE(decoded_ack.message == "Saved");
 }
+
+TEST_CASE("PointerScrollPayload round-trips discrete wheel flag and decodes legacy 8-byte frames", "[protocol]") {
+    proto::PointerScrollPayload wheel{
+        .delta_x = 0,
+        .delta_y = -120,
+        .norm_x = 32768,
+        .norm_y = 40000,
+        .flags = proto::PointerScrollPayload::kFlagDiscreteWheel,
+    };
+    auto bytes = proto::serialize(wheel);
+    REQUIRE(bytes.size() == 9);
+
+    proto::PointerScrollPayload decoded_wheel;
+    REQUIRE(proto::deserialize(bytes, decoded_wheel));
+    REQUIRE(decoded_wheel.delta_x == 0);
+    REQUIRE(decoded_wheel.delta_y == -120);
+    REQUIRE(decoded_wheel.norm_x == 32768);
+    REQUIRE(decoded_wheel.norm_y == 40000);
+    REQUIRE(decoded_wheel.flags == proto::PointerScrollPayload::kFlagDiscreteWheel);
+
+    // Legacy 8-byte payload without flags byte defaults flags to 0
+    std::vector<uint8_t> legacy(bytes.begin(), bytes.begin() + 8);
+    proto::PointerScrollPayload decoded_legacy;
+    REQUIRE(proto::deserialize(legacy, decoded_legacy));
+    REQUIRE(decoded_legacy.delta_y == -120);
+    REQUIRE(decoded_legacy.flags == 0);
+}

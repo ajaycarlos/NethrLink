@@ -317,6 +317,33 @@ TEST_CASE("InputStateMachine accumulates sub-unit fractional scroll deltas witho
     REQUIRE(rev[0].dy == -15);
 }
 
+TEST_CASE("InputStateMachine distinguishes discrete wheel notches from smooth touchpad scroll", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 300.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    auto smooth = sm.on_scroll(0.0, -0.25, 120.0, false);
+    REQUIRE(smooth.size() == 1);
+    REQUIRE(smooth[0].dy == -30);
+    REQUIRE_FALSE(smooth[0].discrete_wheel);
+
+    auto wheel = sm.on_scroll(0.0, -1.0, 120.0, true);
+    REQUIRE(wheel.size() == 1);
+    REQUIRE(wheel[0].dy == -120);
+    REQUIRE(wheel[0].discrete_wheel);
+}
+
 TEST_CASE("InputStateMachine forwards text keys, Shift+Enter, Space, and Backspace to Android", "[state]") {
     WorkspaceEngine ws;
     ws.upsert_screen(ScreenNode{
