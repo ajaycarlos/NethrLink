@@ -60,6 +60,20 @@ void set_fd_cloexec(intptr_t sock) {
 #endif
 }
 
+#ifndef _WIN32
+#include <netinet/ip.h>
+#endif
+
+void set_low_delay_tos(intptr_t sock) {
+    if (sock < 0) return;
+    int tos = 0x10; // IPTOS_LOWDELAY
+#ifdef _WIN32
+    setsockopt(static_cast<SOCKET>(sock), IPPROTO_IP, IP_TOS, reinterpret_cast<const char*>(&tos), sizeof(tos));
+#else
+    setsockopt(static_cast<int>(sock), IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+#endif
+}
+
 void enable_tcp_keepalive(intptr_t sock) {
     if (sock < 0) return;
     int ka = 1;
@@ -491,6 +505,7 @@ bool NetTransportServer::start(const PairingState& pairing, const NetCallbacks& 
     udp_sock_ = static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, 0));
     if (udp_sock_ >= 0) {
         set_fd_cloexec(udp_sock_);
+        set_low_delay_tos(udp_sock_);
         int opt = 1;
         setsockopt(static_cast<int>(udp_sock_), SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
         sockaddr_in udp_addr{};
@@ -567,6 +582,7 @@ bool NetTransportServer::connect_adb_forwarded(const std::string& serial, const 
 
     int nodelay = 1;
     setsockopt(static_cast<int>(sock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+    set_low_delay_tos(sock);
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -1033,6 +1049,7 @@ void NetTransportServer::accept_loop() {
 
         int nodelay = 1;
         setsockopt(static_cast<int>(csock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+        set_low_delay_tos(csock);
         enable_tcp_keepalive(csock);
 
         auto session = std::make_shared<PeerSession>();
