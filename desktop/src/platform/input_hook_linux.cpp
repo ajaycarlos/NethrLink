@@ -21,6 +21,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -565,6 +566,10 @@ public:
 
         double accum_dx = 0.0;
         double accum_dy = 0.0;
+        double accum_scroll_dx = 0.0;
+        double accum_scroll_dy = 0.0;
+        bool accum_scroll_discrete = false;
+        bool has_accum_scroll = false;
         auto flush_remote_motion = [&]() {
             if (!remote_capture_ || !callbacks_.on_remote_pointer_delta) {
                 accum_dx = 0.0;
@@ -578,6 +583,29 @@ public:
                 accum_dy = 0.0;
                 callbacks_.on_remote_pointer_delta(dx, dy);
             }
+        };
+        auto flush_remote_scroll = [&]() {
+            if (!has_accum_scroll) return;
+            double sdx = accum_scroll_dx;
+            double sdy = accum_scroll_dy;
+            bool sdisc = accum_scroll_discrete;
+            accum_scroll_dx = 0.0;
+            accum_scroll_dy = 0.0;
+            accum_scroll_discrete = false;
+            has_accum_scroll = false;
+            if (remote_capture_ && callbacks_.on_scroll && (sdx != 0.0 || sdy != 0.0)) {
+                callbacks_.on_scroll(sdx, sdy, sdisc);
+            }
+        };
+        auto push_remote_scroll = [&](double sdx, double sdy, bool discrete) {
+            if (sdx == 0.0 && sdy == 0.0) return;
+            if (has_accum_scroll && accum_scroll_discrete != discrete) {
+                flush_remote_scroll();
+            }
+            accum_scroll_dx += sdx;
+            accum_scroll_dy += sdy;
+            accum_scroll_discrete = discrete;
+            has_accum_scroll = true;
         };
 
         const bool capture_at_start = remote_capture_;
@@ -630,6 +658,7 @@ public:
                         if (xiev->valuators.values && xiev->valuators.mask_len > 0) {
                             double scroll_dx = 0.0;
                             double scroll_dy = 0.0;
+                            bool any_touchpad_axis = false;
                             int val_idx = 0;
                             const int max_v = xiev->valuators.mask_len * 8;
                             for (int v = 0; v < max_v; ++v) {
@@ -646,6 +675,9 @@ public:
                                             } else if (axis->scroll_type == XIScrollTypeHorizontal) {
                                                 scroll_dx += notches;
                                             }
+                                            if (axis->is_touchpad) {
+                                                any_touchpad_axis = true;
+                                            }
                                         }
                                     }
                                     axis->last_value = cur_val;
@@ -655,7 +687,12 @@ public:
                             if ((scroll_dx != 0.0 || scroll_dy != 0.0) && callbacks_.on_scroll) {
                                 flush_remote_motion();
                                 if (remote_capture_) {
-                                    callbacks_.on_scroll(scroll_dx, scroll_dy);
+                                    const bool exact_notch_x = (scroll_dx == 0.0) ||
+                                        (std::abs(scroll_dx - std::round(scroll_dx)) < 1e-4 && std::abs(scroll_dx) >= 1.0);
+                                    const bool exact_notch_y = (scroll_dy == 0.0) ||
+                                        (std::abs(scroll_dy - std::round(scroll_dy)) < 1e-4 && std::abs(scroll_dy) >= 1.0);
+                                    const bool discrete = !any_touchpad_axis && exact_notch_x && exact_notch_y;
+                                    push_remote_scroll(scroll_dx, scroll_dy, discrete);
                                 }
                             }
                         }
@@ -672,14 +709,13 @@ public:
                                     ? XIScrollTypeVertical
                                     : XIScrollTypeHorizontal;
                                 if (down && !(emulated && device_has_scroll_axis(xiev->sourceid, stype))) {
-                                    if (callbacks_.on_scroll) {
-                                        if (btn_num == 4) callbacks_.on_scroll(0.0, 1.0);
-                                        else if (btn_num == 5) callbacks_.on_scroll(0.0, -1.0);
-                                        else if (btn_num == 6) callbacks_.on_scroll(-1.0, 0.0);
-                                        else if (btn_num == 7) callbacks_.on_scroll(1.0, 0.0);
-                                    }
+                                    if (btn_num == 4) push_remote_scroll(0.0, 1.0, true);
+                                    else if (btn_num == 5) push_remote_scroll(0.0, -1.0, true);
+                                    else if (btn_num == 6) push_remote_scroll(-1.0, 0.0, true);
+                                    else if (btn_num == 7) push_remote_scroll(1.0, 0.0, true);
                                 }
                             } else {
+                                flush_remote_scroll();
                                 MouseButton btn = MouseButton::Left;
                                 if (btn_num == 2) btn = MouseButton::Middle;
                                 else if (btn_num == 3) btn = MouseButton::Right;
@@ -767,17 +803,18 @@ public:
                     bool down = (ev.type == ButtonPress);
                     if (ev.xbutton.button == 4 && down) {
                         // X11 Button 4 = wheel up (scroll viewport up -> +dy)
-                        if (callbacks_.on_scroll) callbacks_.on_scroll(0.0, 1.0);
+                        push_remote_scroll(0.0, 1.0, true);
                     } else if (ev.xbutton.button == 5 && down) {
                         // X11 Button 5 = wheel down (scroll viewport down -> -dy)
-                        if (callbacks_.on_scroll) callbacks_.on_scroll(0.0, -1.0);
+                        push_remote_scroll(0.0, -1.0, true);
                     } else if (ev.xbutton.button == 6 && down) {
                         // X11 Button 6 = horizontal scroll left (viewport left / pan content right -> -dx)
-                        if (callbacks_.on_scroll) callbacks_.on_scroll(-1.0, 0.0);
+                        push_remote_scroll(-1.0, 0.0, true);
                     } else if (ev.xbutton.button == 7 && down) {
                         // X11 Button 7 = horizontal scroll right (viewport right / pan content left -> +dx)
-                        if (callbacks_.on_scroll) callbacks_.on_scroll(1.0, 0.0);
+                        push_remote_scroll(1.0, 0.0, true);
                     } else {
+                        flush_remote_scroll();
                         MouseButton btn = MouseButton::Left;
                         if (ev.xbutton.button == 2) btn = MouseButton::Middle;
                         else if (ev.xbutton.button == 3) btn = MouseButton::Right;
@@ -790,6 +827,7 @@ public:
                 case KeyPress:
                 case KeyRelease: {
                     flush_remote_motion();
+                    flush_remote_scroll();
                     if (!remote_capture_) break;
                     bool down = (ev.type == KeyPress);
                     KeySym base_ks = XLookupKeysym(&ev.xkey, 0);
@@ -865,6 +903,7 @@ public:
         }
 
         flush_remote_motion();
+        flush_remote_scroll();
 
         // Keep the grabbed pointer away from root screen boundaries so relative deltas never clamp.
         if (remote_capture_ && pointer_grabbed_ && !warp_in_flight_ &&
@@ -1233,6 +1272,7 @@ private:
         double increment = 120.0;
         double last_value = 0.0;
         bool has_last = false;
+        bool is_touchpad = false;
     };
 
     static uint64_t make_axis_key(int source_id, int valuator_num) noexcept {
@@ -1271,10 +1311,30 @@ private:
             if (info.use != XISlavePointer) continue;
 
             std::unordered_map<int, double> val_by_num;
+            bool is_touchpad_dev = false;
+            if (info.name) {
+                std::string lower_name(info.name);
+                std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(),
+                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                if (lower_name.find("touchpad") != std::string::npos ||
+                    lower_name.find("trackpad") != std::string::npos ||
+                    lower_name.find("synaptics") != std::string::npos ||
+                    lower_name.find("trackpoint") != std::string::npos ||
+                    lower_name.find("bcm5974") != std::string::npos) {
+                    is_touchpad_dev = true;
+                }
+            }
             for (int c = 0; c < info.num_classes; ++c) {
                 if (info.classes[c]->type == XIValuatorClass) {
                     const auto* vc = reinterpret_cast<const XIValuatorClassInfo*>(info.classes[c]);
                     val_by_num[vc->number] = vc->value;
+#ifdef XITouchClass
+                } else if (info.classes[c]->type == XITouchClass) {
+                    const auto* tc = reinterpret_cast<const XITouchClassInfo*>(info.classes[c]);
+                    if (tc->mode == XIDependentTouch) {
+                        is_touchpad_dev = true;
+                    }
+#endif
                 }
             }
             for (int c = 0; c < info.num_classes; ++c) {
@@ -1287,6 +1347,7 @@ private:
                 st.valuator_num = sc->number;
                 st.scroll_type = sc->scroll_type;
                 st.increment = sc->increment;
+                st.is_touchpad = is_touchpad_dev;
                 if (seed_current_values) {
                     if (auto vit = val_by_num.find(sc->number); vit != val_by_num.end()) {
                         st.last_value = vit->second;
