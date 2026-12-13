@@ -59,6 +59,9 @@ interface InputDispatchListener {
     fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int)
     /** Canonical scroll deltas (120 = 1 notch): deltaX < 0 scrolls left (content right), deltaY > 0 scrolls up (content down). */
     fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int)
+    fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int, flags: Int) {
+        onPointerScroll(deltaX, deltaY, normX, normY)
+    }
     fun onKeyEvent(ev: NethrProto.KeyEventPayload)
     fun onTextUtf8(text: String) {}
     fun onReleaseAll()
@@ -993,7 +996,7 @@ class NethrClientManager internal constructor(
             }
             NethrProto.MsgType.POINTER_SCROLL -> {
                 NethrProto.deserializePointerScroll(payload)?.let {
-                    runCatching { listener.onPointerScroll(it.deltaX, it.deltaY, it.normX, it.normY) }
+                    runCatching { listener.onPointerScroll(it.deltaX, it.deltaY, it.normX, it.normY, it.flags) }
                 }
             }
             NethrProto.MsgType.KEY_EVENT -> {

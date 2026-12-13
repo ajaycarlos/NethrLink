@@ -241,11 +241,15 @@ class NethrLinkService : Service(), InputDispatchListener {
 
     /** Forwards canonical desktop scroll deltas (`deltaX`, `deltaY`) to Android touch gesture dispatch. */
     override fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int) {
+        onPointerScroll(deltaX, deltaY, normX, normY, 0)
+    }
+
+    override fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int, flags: Int) {
         val epoch = inputEpoch.get()
         mainHandler.post {
             if (isServiceDestroyed || epoch != inputEpoch.get()) return@post
             val (px, py) = CursorOverlayController.normToPx(normX, normY)
-            NethrAccessibilityService.current()?.handleScroll(deltaX, deltaY, px, py)
+            NethrAccessibilityService.current()?.handleScroll(deltaX, deltaY, px, py, flags)
         }
     }
 
