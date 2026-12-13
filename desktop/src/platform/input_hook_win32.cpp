@@ -447,15 +447,17 @@ private:
                         case WM_MOUSEWHEEL: {
                             // Win32 WM_MOUSEWHEEL > 0 = wheel up (scroll viewport up -> +dy)
                             short wheel = static_cast<short>(HIWORD(info->mouseData));
+                            const bool discrete = (wheel % 120) == 0;
                             if (g_instance->callbacks_.on_scroll)
-                                g_instance->callbacks_.on_scroll(0.0, static_cast<double>(wheel) / 120.0);
+                                g_instance->callbacks_.on_scroll(0.0, static_cast<double>(wheel) / 120.0, discrete);
                             return 1;
                         }
                         case WM_MOUSEHWHEEL: {
                             // Win32 WM_MOUSEHWHEEL > 0 = tilt/scroll right (+dx); < 0 = tilt/scroll left (-dx)
                             short wheel = static_cast<short>(HIWORD(info->mouseData));
+                            const bool discrete = (wheel % 120) == 0;
                             if (g_instance->callbacks_.on_scroll)
-                                g_instance->callbacks_.on_scroll(static_cast<double>(wheel) / 120.0, 0.0);
+                                g_instance->callbacks_.on_scroll(static_cast<double>(wheel) / 120.0, 0.0, discrete);
                             return 1;
                         }
                         default:
