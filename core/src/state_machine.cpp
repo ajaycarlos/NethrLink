@@ -36,6 +36,8 @@ void InputStateMachine::sync_local_cursor(const std::string& pc_screen_id, doubl
         cursor_y_ = local_y;
         last_pc_x_ = local_x;
         last_pc_y_ = local_y;
+        pointer_rem_x_ = 0.0;
+        pointer_rem_y_ = 0.0;
     }
 }
 
@@ -73,6 +75,8 @@ std::vector<InputAction> InputStateMachine::release_held_inputs_for(const std::s
     held_buttons_.clear();
     held_keys_.clear();
     held_modifiers_ = Modifiers::None;
+    pointer_rem_x_ = 0.0;
+    pointer_rem_y_ = 0.0;
     scroll_rem_x_ = 0.0;
     scroll_rem_y_ = 0.0;
     return actions;
@@ -148,8 +152,14 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
         WorkspaceEngine::logical_to_device_coords(
             *cur, cursor_x_, cursor_y_, mv.px_x, mv.px_y, mv.norm_x, mv.norm_y
         );
-        mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
-        mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
+        const double total_dx = (std::isfinite(dx) ? dx : 0.0) + pointer_rem_x_;
+        const double total_dy = (std::isfinite(dy) ? dy : 0.0) + pointer_rem_y_;
+        const long long round_dx = std::llround(total_dx);
+        const long long round_dy = std::llround(total_dy);
+        pointer_rem_x_ = total_dx - static_cast<double>(round_dx);
+        pointer_rem_y_ = total_dy - static_cast<double>(round_dy);
+        mv.dx = static_cast<int16_t>(std::clamp(round_dx, -32767LL, 32767LL));
+        mv.dy = static_cast<int16_t>(std::clamp(round_dy, -32767LL, 32767LL));
         actions.push_back(mv);
     }
 
@@ -334,6 +344,64 @@ std::vector<InputAction> InputStateMachine::on_device_disconnected(
         return trigger_panic_reclaim(fallback_pc_screen_id);
     }
     return {};
+}
+
+PointerCoalescer::PointerCoalescer(uint64_t interval_us) noexcept
+    : interval_us_(interval_us) {}
+
+void PointerCoalescer::set_interval_us(uint64_t interval_us) noexcept {
+    interval_us_ = interval_us;
+}
+
+void PointerCoalescer::push_delta(double dx, double dy, uint64_t now_us) noexcept {
+    const double sdx = std::isfinite(dx) ? dx : 0.0;
+    const double sdy = std::isfinite(dy) ? dy : 0.0;
+    if (sdx == 0.0 && sdy == 0.0) return;
+    accum_dx_ += sdx;
+    accum_dy_ += sdy;
+    if (!pending_) {
+        pending_ = true;
+        first_pending_us_ = now_us;
+    }
+}
+
+bool PointerCoalescer::should_flush(uint64_t now_us) const noexcept {
+    if (!pending_) return false;
+    if (interval_us_ == 0 || last_flush_us_ == 0) return true;
+    return (now_us >= last_flush_us_) && ((now_us - last_flush_us_) >= interval_us_);
+}
+
+bool PointerCoalescer::flush(double& out_dx, double& out_dy, uint64_t now_us) noexcept {
+    if (!pending_) {
+        out_dx = 0.0;
+        out_dy = 0.0;
+        return false;
+    }
+    out_dx = accum_dx_;
+    out_dy = accum_dy_;
+    accum_dx_ = 0.0;
+    accum_dy_ = 0.0;
+    pending_ = false;
+    first_pending_us_ = 0;
+    last_flush_us_ = now_us;
+    return out_dx != 0.0 || out_dy != 0.0;
+}
+
+bool PointerCoalescer::flush_if_due(double& out_dx, double& out_dy, uint64_t now_us) noexcept {
+    if (!should_flush(now_us)) {
+        out_dx = 0.0;
+        out_dy = 0.0;
+        return false;
+    }
+    return flush(out_dx, out_dy, now_us);
+}
+
+void PointerCoalescer::reset() noexcept {
+    accum_dx_ = 0.0;
+    accum_dy_ = 0.0;
+    first_pending_us_ = 0;
+    last_flush_us_ = 0;
+    pending_ = false;
 }
 
 } // namespace nethrlink
