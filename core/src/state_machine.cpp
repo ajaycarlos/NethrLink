@@ -36,6 +36,8 @@ void InputStateMachine::sync_local_cursor(const std::string& pc_screen_id, doubl
         cursor_y_ = local_y;
         last_pc_x_ = local_x;
         last_pc_y_ = local_y;
+        pointer_rem_x_ = 0.0;
+        pointer_rem_y_ = 0.0;
     }
 }
 
@@ -73,6 +75,8 @@ std::vector<InputAction> InputStateMachine::release_held_inputs_for(const std::s
     held_buttons_.clear();
     held_keys_.clear();
     held_modifiers_ = Modifiers::None;
+    pointer_rem_x_ = 0.0;
+    pointer_rem_y_ = 0.0;
     scroll_rem_x_ = 0.0;
     scroll_rem_y_ = 0.0;
     return actions;
@@ -80,6 +84,8 @@ std::vector<InputAction> InputStateMachine::release_held_inputs_for(const std::s
 
 std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double dy) {
     std::vector<InputAction> actions;
+    if (!std::isfinite(dx)) dx = 0.0;
+    if (!std::isfinite(dy)) dy = 0.0;
     const ScreenNode* cur = workspace_.find_screen(active_screen_id_);
     if (!cur) return actions;
 
@@ -101,8 +107,37 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
 
             owner_ = target->is_pc ? ControlOwner::LocalPc : ControlOwner::RemoteAndroid;
             active_screen_id_ = target->id;
-            cursor_x_ = tr->target_logical_x;
-            cursor_y_ = tr->target_logical_y;
+            pointer_rem_x_ = 0.0;
+            pointer_rem_y_ = 0.0;
+
+            double entry_x = tr->target_logical_x;
+            double entry_y = tr->target_logical_y;
+            if (!target->is_pc && cur->is_pc) {
+                // Apply a small entry inset on RemoteAndroid to prevent 1-2px hand-tremor bounce-back.
+                const double tw = target->logical_width();
+                const double th = target->logical_height();
+                const double inset_x = std::min(4.0, tw * 0.25);
+                const double inset_y = std::min(4.0, th * 0.25);
+                if (tr->crossed_edge == Edge::Right) {
+                    entry_x = std::clamp(std::max(entry_x, inset_x), 0.0, std::max(0.0, tw - 0.001));
+                } else if (tr->crossed_edge == Edge::Left) {
+                    entry_x = std::clamp(std::min(entry_x, tw - inset_x), 0.0, std::max(0.0, tw - 0.001));
+                } else if (tr->crossed_edge == Edge::Bottom) {
+                    entry_y = std::clamp(std::max(entry_y, inset_y), 0.0, std::max(0.0, th - 0.001));
+                } else if (tr->crossed_edge == Edge::Top) {
+                    entry_y = std::clamp(std::min(entry_y, th - inset_y), 0.0, std::max(0.0, th - 0.001));
+                }
+            }
+            cursor_x_ = entry_x;
+            cursor_y_ = entry_y;
+
+            int entry_px_x = tr->target_px_x;
+            int entry_px_y = tr->target_px_y;
+            uint16_t entry_norm_x = tr->norm_x;
+            uint16_t entry_norm_y = tr->norm_y;
+            WorkspaceEngine::logical_to_device_coords(
+                *target, cursor_x_, cursor_y_, entry_px_x, entry_px_y, entry_norm_x, entry_norm_y
+            );
 
             InputAction sw;
             sw.type = InputAction::Type::SwitchTarget;
@@ -110,10 +145,10 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
             sw.crossed_edge = tr->crossed_edge;
             sw.logical_x = cursor_x_;
             sw.logical_y = cursor_y_;
-            sw.px_x = tr->target_px_x;
-            sw.px_y = tr->target_px_y;
-            sw.norm_x = tr->norm_x;
-            sw.norm_y = tr->norm_y;
+            sw.px_x = entry_px_x;
+            sw.px_y = entry_px_y;
+            sw.norm_x = entry_norm_x;
+            sw.norm_y = entry_norm_y;
             actions.push_back(sw);
 
             if (!target->is_pc) {
@@ -122,10 +157,10 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
                 mv.target_device_id = target->id;
                 mv.logical_x = cursor_x_;
                 mv.logical_y = cursor_y_;
-                mv.px_x = tr->target_px_x;
-                mv.px_y = tr->target_px_y;
-                mv.norm_x = tr->norm_x;
-                mv.norm_y = tr->norm_y;
+                mv.px_x = entry_px_x;
+                mv.px_y = entry_px_y;
+                mv.norm_x = entry_norm_x;
+                mv.norm_y = entry_norm_y;
                 mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
                 mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
                 mv.reliable = true;
@@ -139,7 +174,7 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
     cursor_x_ = std::clamp(nx, 0.0, std::max(0.0, cur->logical_width() - 0.001));
     cursor_y_ = std::clamp(ny, 0.0, std::max(0.0, cur->logical_height() - 0.001));
 
-    if (owner_ == ControlOwner::RemoteAndroid) {
+    if (owner_ == ControlOwner::RemoteAndroid && (dx != 0.0 || dy != 0.0)) {
         InputAction mv;
         mv.type = InputAction::Type::PointerMove;
         mv.target_device_id = cur->id;
@@ -148,8 +183,20 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
         WorkspaceEngine::logical_to_device_coords(
             *cur, cursor_x_, cursor_y_, mv.px_x, mv.px_y, mv.norm_x, mv.norm_y
         );
-        mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
-        mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
+        if ((dx > 0.0 && pointer_rem_x_ < 0.0) || (dx < 0.0 && pointer_rem_x_ > 0.0)) {
+            pointer_rem_x_ = 0.0;
+        }
+        if ((dy > 0.0 && pointer_rem_y_ < 0.0) || (dy < 0.0 && pointer_rem_y_ > 0.0)) {
+            pointer_rem_y_ = 0.0;
+        }
+        const double total_dx = dx + pointer_rem_x_;
+        const double total_dy = dy + pointer_rem_y_;
+        const long long round_dx = std::llround(total_dx);
+        const long long round_dy = std::llround(total_dy);
+        pointer_rem_x_ = total_dx - static_cast<double>(round_dx);
+        pointer_rem_y_ = total_dy - static_cast<double>(round_dy);
+        mv.dx = static_cast<int16_t>(std::clamp(round_dx, -32767LL, 32767LL));
+        mv.dy = static_cast<int16_t>(std::clamp(round_dy, -32767LL, 32767LL));
         actions.push_back(mv);
     }
 
@@ -311,6 +358,10 @@ std::vector<InputAction> InputStateMachine::trigger_panic_reclaim(const std::str
         actions.insert(actions.end(), rel.begin(), rel.end());
     }
     owner_ = ControlOwner::LocalPc;
+    pointer_rem_x_ = 0.0;
+    pointer_rem_y_ = 0.0;
+    scroll_rem_x_ = 0.0;
+    scroll_rem_y_ = 0.0;
     active_screen_id_ = !last_pc_screen_id_.empty() ? last_pc_screen_id_ : fallback_pc_screen_id;
     if (const ScreenNode* pc = workspace_.find_screen(active_screen_id_)) {
         cursor_x_ = std::clamp(last_pc_x_, 0.0, std::max(0.0, pc->logical_width() - 1.0));
