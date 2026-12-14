@@ -149,4 +149,30 @@ class CursorMotionSmootherTest {
         assertTrue(fRapid.visible)
         assertTrue("Rapid re-entry must still emit layoutChanged", fRapid.layoutChanged)
     }
+
+    @Test
+    fun snapToTargetAlignsVisualHotspotImmediatelyAndHandlesRotationBounds() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+
+        smoother.updateTarget(10000, 10000, true)
+        smoother.stepFrame(1_000_000_000L)
+
+        // Move target slightly and snap immediately for a click
+        smoother.updateTarget(12000, 14000, true)
+        val snapped = smoother.snapToTarget(12500, 14500)!!
+        assertTrue(snapped.visible)
+        assertFalse(snapped.keepAnimating)
+        val (expectedX, expectedY) = smoother.normToPx(12500, 14500)
+        assertEquals(expectedX, snapped.pxX, 0.01f)
+        assertEquals(expectedY, snapped.pxY, 0.01f)
+
+        // Rotate display to landscape (1340x800) while cursor is near bottom of portrait
+        smoother.updateTarget(60000, 65000, true)
+        smoother.stepFrame(1_016_666_666L)
+        smoother.setDisplayMetrics(1340, 800, 1.33125f)
+        val (rx, ry) = smoother.currentRenderPx()
+        assertTrue("Expected clamped renderPxY <= 799f after rotation, got $ry", ry <= 799f)
+        assertTrue("Expected renderPxX in bounds, got $rx", rx in 0f..1339f)
+    }
 }
