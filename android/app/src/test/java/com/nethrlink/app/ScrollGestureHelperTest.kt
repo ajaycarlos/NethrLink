@@ -370,4 +370,46 @@ class ScrollGestureHelperTest {
         assertEquals(1.0f, hScroll, 0.01f)
         assertEquals(1.0f, vScroll, 0.01f)
     }
+
+    @Test
+    fun isolatedTouchpadMicroNudgeHasZeroRunawayCoastAndRespectsEdgeMargins() {
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+        // Single tiny isolated touchpad nudge after idle -> 1:1 direct step with zero coast velocity
+        engine.pushImpulse(deltaX = 0, deltaY = -10, nowMs = 5000L, isDiscreteWheel = false)
+        assertEquals(Pair(0f, 0f), engine.currentVelocityPxPerSec())
+        val step = engine.step(0.016667f)
+        assertTrue("Direct nudge should move ~10.67px downward", step.dyPx in -11.5f..-10.0f)
+        assertFalse("Isolated micro-nudge must not launch kinetic coast", step.active)
+        assertFalse(engine.isActive())
+
+        // Sustained fast touchpad flick builds kinetic momentum
+        var t = 6000L
+        repeat(5) {
+            engine.pushImpulse(deltaX = 0, deltaY = -60, nowMs = t, isDiscreteWheel = false)
+            t += 12L
+        }
+        assertTrue("Fast sustained swipe should activate momentum", engine.isActive())
+        val (_, vy) = engine.currentVelocityPxPerSec()
+        assertTrue("Expected high negative velocity, got $vy", vy < -1000f)
+
+        // Horizontal swipe near left/right edge clears >= 72px system edge-back gesture zone
+        val leftEdge = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = -120,
+            deltaY = 0,
+            pxX = 10f,
+            pxY = 600f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )!!
+        assertTrue("Horizontal swipe startX (${leftEdge.startX}) must clear 72px edge zone", leftEdge.startX >= 72f)
+        val rightEdge = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = 120,
+            deltaY = 0,
+            pxX = 795f,
+            pxY = 600f,
+            screenWidth = 800,
+            screenHeight = 1340
+        )!!
+        assertTrue("Horizontal swipe startX (${rightEdge.startX}) must clear 72px right edge zone", rightEdge.startX <= 800f - 72f)
+    }
 }
