@@ -1,5 +1,5 @@
 Package: nethrlink
-Version: 6.0.0
+Version: 6.5.0
 Section: utils
 Priority: optional
 Architecture: amd64
