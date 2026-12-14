@@ -163,3 +163,35 @@ TEST_CASE("WorkspaceEngine snap_to_nearest_edge ignores disconnected ghost devic
     REQUIRE(tr.has_value());
     REQUIRE(tr->target_id == "wifi-tab");
 }
+
+TEST_CASE("WorkspaceEngine maps SM-X115 portrait and landscape coordinates accurately", "[workspace]") {
+    WorkspaceEngine ws;
+    ScreenNode pc{
+        .id = "pc-0", .name = "PC-0", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    };
+    ScreenNode tab{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 213.0 / 160.0
+    };
+    ws.upsert_screen(pc);
+    ws.upsert_screen(tab);
+
+    int px = 0, py = 0;
+    uint16_t nx = 0, ny = 0;
+    WorkspaceEngine::logical_to_device_coords(tab, tab.logical_width(), tab.logical_height(), px, py, nx, ny);
+    REQUIRE(px == 799);
+    REQUIRE(py == 1339);
+    REQUIRE(nx == 65535);
+    REQUIRE(ny == 65535);
+
+    // Rotate tablet to landscape (1340x800 reported directly)
+    tab.width_px = 1340;
+    tab.height_px = 800;
+    ws.upsert_screen(tab);
+    WorkspaceEngine::logical_to_device_coords(tab, tab.logical_width() * 0.5, tab.logical_height() * 0.5, px, py, nx, ny);
+    REQUIRE(px == 670);
+    REQUIRE(py == 400);
+    REQUIRE(nx == 32768);
+    REQUIRE(ny == 32768);
+}
