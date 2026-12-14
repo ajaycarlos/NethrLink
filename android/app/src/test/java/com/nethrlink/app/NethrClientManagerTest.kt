@@ -30,6 +30,8 @@ class NethrClientManagerTest {
     private class TestListener : InputDispatchListener {
         val releases = AtomicInteger(0)
         val cursorEvents = AtomicInteger(0)
+        val scrollEvents = CopyOnWriteArrayList<Triple<Int, Int, Int>>()
+        val buttonEvents = CopyOnWriteArrayList<Pair<Int, Boolean>>()
 
         val sessionStarts = AtomicInteger(0)
         val receivedFiles = CopyOnWriteArrayList<String>()
@@ -38,8 +40,15 @@ class NethrClientManagerTest {
             cursorEvents.incrementAndGet()
         }
 
-        override fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int) = Unit
-        override fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int) = Unit
+        override fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int) {
+            buttonEvents.add(Pair(button, pressed))
+        }
+        override fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int) {
+            scrollEvents.add(Triple(deltaX, deltaY, 0))
+        }
+        override fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int, flags: Int) {
+            scrollEvents.add(Triple(deltaX, deltaY, flags))
+        }
         override fun onKeyEvent(ev: NethrProto.KeyEventPayload) = Unit
         override fun onReleaseAll() {
             releases.incrementAndGet()
@@ -457,6 +466,61 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
             runCatching { server.close() }
             serverThread.join(1000L)
+        }
+    }
+
+    @Test
+    fun usbSessionDispatchesPointerButtonsAnd2DScrollFlagsAccurately() {
+        val listener = TestListener()
+        val manager = NethrClientManager(
+            listener = listener,
+            bridge = TestBridge(),
+            usbListenPort = 0,
+            enableDiscovery = false
+        )
+        try {
+            manager.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(20L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val scrollPayload = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
+                    .putShort((-120).toShort())
+                    .putShort(240.toShort())
+                    .putShort(32768.toShort())
+                    .putShort(32768.toShort())
+                    .put(NethrProto.SCROLL_FLAG_DISCRETE_WHEEL.toByte())
+                    .array()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_SCROLL, 1L, 1000L, scrollPayload))
+
+                val btnPayload = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                    .put(1.toByte())
+                    .put(1.toByte())
+                    .putShort(16000.toShort())
+                    .putShort(24000.toShort())
+                    .array()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_BUTTON, 2L, 1001L, btnPayload))
+                out.flush()
+
+                val rxDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < rxDeadline &&
+                    (listener.scrollEvents.isEmpty() || listener.buttonEvents.isEmpty())
+                ) {
+                    Thread.sleep(20L)
+                }
+                assertEquals(1, listener.scrollEvents.size)
+                assertEquals(Triple(-120, 240, NethrProto.SCROLL_FLAG_DISCRETE_WHEEL), listener.scrollEvents[0])
+                assertEquals(listOf(Pair(1, true)), listener.buttonEvents.toList())
+            }
+        } finally {
+            runCatching { manager.stopAll() }
         }
     }
 }
