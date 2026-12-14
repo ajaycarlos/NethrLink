@@ -33,7 +33,6 @@ private:
     void drain_ui_tasks();
 
     void handle_input_actions(const std::vector<InputAction>& actions);
-    void flush_coalesced_pointer(bool force = true);
     void connect_adb_device(const std::string& device_id);
     void disconnect_device(const std::string& device_id);
     void rotate_device(const std::string& device_id);
@@ -62,7 +61,6 @@ private:
     AppConfig config_;
     WorkspaceEngine workspace_;
     InputStateMachine state_machine_;
-    PointerCoalescer pointer_coalescer_{4000ULL};
     PortalGlowState portal_glow_;
     PairingState pairing_;
     FirewallStatus firewall_status_;

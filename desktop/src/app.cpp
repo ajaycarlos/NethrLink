@@ -338,28 +338,11 @@ void DesktopApp::poll_clipboard_changes() {
     }
 }
 
-void DesktopApp::flush_coalesced_pointer(bool force) {
-    if (!pointer_coalescer_.has_pending()) return;
-    const uint64_t now_us = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()
-        ).count()
-    );
-    double dx = 0.0, dy = 0.0;
-    const bool flushed = force
-        ? pointer_coalescer_.flush(dx, dy, now_us)
-        : pointer_coalescer_.flush_if_due(dx, dy, now_us);
-    if (flushed) {
-        handle_input_actions(state_machine_.on_pointer_delta(dx, dy));
-    }
-}
-
 void DesktopApp::handle_input_actions(const std::vector<InputAction>& actions) {
     for (const auto& a : actions) {
         switch (a.type) {
             case InputAction::Type::SwitchTarget: {
                 bool remote = !a.target_device_id.empty();
-                pointer_coalescer_.reset();
                 input_hook_->set_remote_capture(remote);
                 portal_glow_.intensity = 1.0f;
                 portal_glow_.edge = (a.crossed_edge != Edge::None) ? a.crossed_edge : Edge::Right;
@@ -391,7 +374,6 @@ void DesktopApp::handle_input_actions(const std::vector<InputAction>& actions) {
                 break;
             }
             case InputAction::Type::PanicReclaim: {
-                pointer_coalescer_.reset();
                 input_hook_->set_remote_capture(false);
                 log_verbose(
                     "Panic reclaim -> LocalPc (screen=%s packets=%llu)",
@@ -637,24 +619,15 @@ int DesktopApp::run() {
         handle_input_actions(state_machine_.on_local_pointer_abs(sid, lx, ly));
     };
     hook_cbs.on_remote_pointer_delta = [this](double dx, double dy) {
-        const uint64_t now_us = static_cast<uint64_t>(
-            std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()
-            ).count()
-        );
-        pointer_coalescer_.push_delta(dx, dy, now_us);
-        flush_coalesced_pointer(false);
+        handle_input_actions(state_machine_.on_pointer_delta(dx, dy));
     };
     hook_cbs.on_mouse_button = [this](MouseButton b, bool down) {
-        flush_coalesced_pointer(true);
         handle_input_actions(state_machine_.on_mouse_button(b, down));
     };
     hook_cbs.on_scroll = [this](double dx, double dy, bool discrete_wheel) {
-        flush_coalesced_pointer(true);
         handle_input_actions(state_machine_.on_scroll(dx, dy, 120.0, discrete_wheel));
     };
     hook_cbs.on_key_event = [this](KeyCode k, bool down, uint32_t uc) {
-        flush_coalesced_pointer(true);
         if (down && state_machine_.owner() == ControlOwner::RemoteAndroid &&
             k == KeyCode::V &&
             has_modifier(state_machine_.held_modifiers(), Modifiers::Ctrl) &&
@@ -671,7 +644,6 @@ int DesktopApp::run() {
         handle_input_actions(state_machine_.on_key_event(k, down, uc));
     };
     hook_cbs.on_panic_hotkey = [this]() {
-        pointer_coalescer_.reset();
         auto pc_id = workspace_.screens().empty() ? std::string("pc-0") : workspace_.screens().front().id;
         handle_input_actions(state_machine_.trigger_panic_reclaim(pc_id));
     };
@@ -1130,7 +1102,6 @@ int DesktopApp::run() {
         }
 
         input_hook_->poll_events();
-        flush_coalesced_pointer(false);
         tray_->poll_events();
         drain_ui_tasks();
         poll_clipboard_changes();
@@ -1245,12 +1216,12 @@ int DesktopApp::run() {
             }
             if (remote_active) {
                 Uint64 elapsed = SDL_GetTicks64() - frame_start;
-                if (elapsed < 2) {
-                    SDL_Delay(static_cast<Uint32>(2 - elapsed));
+                if (elapsed < 4) {
+                    SDL_Delay(static_cast<Uint32>(4 - elapsed));
                 }
             }
         } else {
-            SDL_Delay(remote_active ? 2 : 8);
+            SDL_Delay(remote_active ? 4 : 8);
         }
     }
 
