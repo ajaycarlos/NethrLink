@@ -154,11 +154,11 @@ object ScrollGestureHelper {
                 pendingDirectX += baseDx * gain
                 pendingDirectY += baseDy * gain
 
-                if (dtMs > 220L) {
-                    val cap = 450f
-                    val scale = if (instSpeed > cap && instSpeed > 0f) cap / instSpeed else 1f
-                    velX = instVx * scale
-                    velY = instVy * scale
+                // Isolated micro-nudges or slow precision positioning (< 240 px/s) apply 1:1
+                // without injecting runaway kinetic coast velocity.
+                if (dtMs > 220L || consecutiveCount < 2 || instSpeed < 240f) {
+                    velX = 0f
+                    velY = 0f
                 } else {
                     velX = velX * 0.30f + instVx * gain * 0.70f
                     velY = velY * 0.30f + instVy * gain * 0.70f
@@ -774,7 +774,8 @@ object ScrollGestureHelper {
     private data class Bounds(val minX: Float, val maxX: Float, val minY: Float, val maxY: Float)
 
     private fun safeBounds(screenWidth: Int, screenHeight: Int): Bounds {
-        val marginX = (screenWidth * 0.08f).coerceIn(48f, 96f).coerceAtMost(screenWidth / 3f)
+        // Keep horizontal swipes clear of Android back-gesture edges and Samsung Edge Panel handles.
+        val marginX = (screenWidth * 0.09f).coerceIn(72f, 120f).coerceAtMost(screenWidth / 3f)
         val marginY = (screenHeight * 0.08f).coerceIn(64f, 140f).coerceAtMost(screenHeight / 3f)
         val minX = marginX
         val maxX = (screenWidth - marginX).coerceAtLeast(minX + 1f)
