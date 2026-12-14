@@ -383,3 +383,71 @@ TEST_CASE("InputStateMachine forwards text keys, Shift+Enter, Space, and Backspa
     REQUIRE(bs[0].key == KeyCode::Backspace);
     REQUIRE(bs[0].modifiers == Modifiers::None);
 }
+
+TEST_CASE("InputStateMachine accumulates subpixel pointer deltas and resists edge-entry tremor", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.5, 400.0);
+
+    // Cross into Android with a tiny 1.0px step -> entry inset places cursor >= 4.0 inside
+    auto enter = sm.on_pointer_delta(1.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE(sm.cursor_x() >= 4.0);
+
+    // A tiny -1.0px hand tremor does not immediately bounce back to PC
+    auto jitter = sm.on_pointer_delta(-1.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE(jitter.size() == 1);
+    REQUIRE(jitter[0].type == InputAction::Type::PointerMove);
+
+    // Subpixel deltas accumulate without loss across ticks
+    int sum_dx = 0;
+    for (int i = 0; i < 5; ++i) {
+        auto mv = sm.on_pointer_delta(0.4, 0.0);
+        REQUIRE(mv.size() == 1);
+        sum_dx += mv[0].dx;
+    }
+    REQUIRE(sum_dx == 2);
+
+    // Zero delta produces no redundant PointerMove
+    REQUIRE(sm.on_pointer_delta(0.0, 0.0).empty());
+
+    // Intentional leftward flick leaves back to PC
+    sm.on_pointer_delta(-10.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+}
+
+TEST_CASE("InputStateMachine clears horizontal and vertical scroll remainders independently on reversal", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 300.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    // Accumulate horizontal + vertical sub-unit remainders
+    REQUIRE(sm.on_scroll(0.004, 0.004).empty());
+    REQUIRE(sm.on_scroll(0.004, 0.004).empty());
+    // Reverse X only while continuing Y: X remainder clears, Y remainder completes 1 unit
+    auto mix = sm.on_scroll(-0.002, 0.004);
+    REQUIRE(mix.size() == 1);
+    REQUIRE(mix[0].dx == 0);
+    REQUIRE(mix[0].dy == 1);
+}
