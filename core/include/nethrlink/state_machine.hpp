@@ -96,38 +96,8 @@ private:
     std::set<KeyCode> held_keys_;
     std::set<MouseButton> held_buttons_;
     Modifiers held_modifiers_ = Modifiers::None;
-    double pointer_rem_x_ = 0.0;
-    double pointer_rem_y_ = 0.0;
     double scroll_rem_x_ = 0.0;
     double scroll_rem_y_ = 0.0;
-};
-
-/**
- * Coalesces high-frequency relative pointer motion deltas (e.g., 1000Hz+ gaming mice)
- * into a steady network tick (default 4ms / 250Hz) while preserving zero-latency
- * initial response and sub-pixel accuracy.
- */
-class PointerCoalescer {
-public:
-    explicit PointerCoalescer(uint64_t interval_us = 4000ULL) noexcept;
-
-    void set_interval_us(uint64_t interval_us) noexcept;
-    uint64_t interval_us() const noexcept { return interval_us_; }
-
-    void push_delta(double dx, double dy, uint64_t now_us) noexcept;
-    bool has_pending() const noexcept { return pending_; }
-    bool should_flush(uint64_t now_us) const noexcept;
-    bool flush(double& out_dx, double& out_dy, uint64_t now_us) noexcept;
-    bool flush_if_due(double& out_dx, double& out_dy, uint64_t now_us) noexcept;
-    void reset() noexcept;
-
-private:
-    uint64_t interval_us_ = 4000ULL;
-    double accum_dx_ = 0.0;
-    double accum_dy_ = 0.0;
-    uint64_t first_pending_us_ = 0;
-    uint64_t last_flush_us_ = 0;
-    bool pending_ = false;
 };
 
 } // namespace nethrlink
