@@ -632,22 +632,21 @@ public:
                         refresh_xi2_scroll_devices(false);
                     } else if (ev.xcookie.evtype == XI_Motion && remote_capture_ && pointer_grabbed_xi2_) {
                         auto* xiev = static_cast<XIDeviceEvent*>(ev.xcookie.data);
-                        const double rx = std::isfinite(xiev->root_x) ? xiev->root_x : remote_last_x_;
-                        const double ry = std::isfinite(xiev->root_y) ? xiev->root_y : remote_last_y_;
+                        int rx = static_cast<int>(std::llround(xiev->root_x));
+                        int ry = static_cast<int>(std::llround(xiev->root_y));
                         bool skip_warp_motion = false;
                         if (warp_in_flight_ &&
                             static_cast<long>(xiev->serial - remote_warp_serial_) >= 0) {
                             warp_in_flight_ = false;
-                            remote_last_x_ = static_cast<double>(center_x_);
-                            remote_last_y_ = static_cast<double>(center_y_);
-                            if (std::abs(rx - static_cast<double>(center_x_)) < 0.5 &&
-                                std::abs(ry - static_cast<double>(center_y_)) < 0.5) {
+                            remote_last_x_ = center_x_;
+                            remote_last_y_ = center_y_;
+                            if (rx == center_x_ && ry == center_y_) {
                                 skip_warp_motion = true;
                             }
                         }
                         if (!skip_warp_motion && callbacks_.on_remote_pointer_delta) {
-                            const double dx = rx - remote_last_x_;
-                            const double dy = ry - remote_last_y_;
+                            double dx = static_cast<double>(rx - remote_last_x_);
+                            double dy = static_cast<double>(ry - remote_last_y_);
                             remote_last_x_ = rx;
                             remote_last_y_ = ry;
                             if (dx != 0.0 || dy != 0.0) {
@@ -908,8 +907,7 @@ public:
 
         // Keep the grabbed pointer away from root screen boundaries so relative deltas never clamp.
         if (remote_capture_ && pointer_grabbed_ && !warp_in_flight_ &&
-            (std::abs(remote_last_x_ - static_cast<double>(center_x_)) > 120.0 ||
-             std::abs(remote_last_y_ - static_cast<double>(center_y_)) > 120.0)) {
+            (std::abs(remote_last_x_ - center_x_) > 120 || std::abs(remote_last_y_ - center_y_) > 120)) {
             remote_warp_serial_ = NextRequest(dpy_);
             warp_in_flight_ = true;
             XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, center_x_, center_y_);
@@ -1252,8 +1250,8 @@ private:
         if (!dpy_) return;
         set_warp_cooldown(40);
         warp_in_flight_ = false;
-        remote_last_x_ = static_cast<double>(center_x_);
-        remote_last_y_ = static_cast<double>(center_y_);
+        remote_last_x_ = center_x_;
+        remote_last_y_ = center_y_;
         XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, center_x_, center_y_);
         XSync(dpy_, False);
         drain_motion_events();
@@ -1442,18 +1440,13 @@ private:
 
     void poll_evdev_fallback() {
         struct input_event ev{};
-        double accum_x = 0.0;
-        double accum_y = 0.0;
         for (int fd : evdev_fds_) {
             while (::read(fd, &ev, sizeof(ev)) == static_cast<ssize_t>(sizeof(ev))) {
-                if (ev.type == EV_REL && remote_capture_) {
-                    if (ev.code == REL_X) accum_x += static_cast<double>(ev.value);
-                    else if (ev.code == REL_Y) accum_y += static_cast<double>(ev.value);
+                if (ev.type == EV_REL && remote_capture_ && callbacks_.on_remote_pointer_delta) {
+                    if (ev.code == REL_X) callbacks_.on_remote_pointer_delta(ev.value, 0.0);
+                    else if (ev.code == REL_Y) callbacks_.on_remote_pointer_delta(0.0, ev.value);
                 }
             }
-        }
-        if ((accum_x != 0.0 || accum_y != 0.0) && remote_capture_ && callbacks_.on_remote_pointer_delta) {
-            callbacks_.on_remote_pointer_delta(accum_x, accum_y);
         }
     }
 
@@ -1495,8 +1488,8 @@ private:
     std::chrono::steady_clock::time_point warp_ignore_until_{};
     int last_q_x_ = 0;
     int last_q_y_ = 0;
-    double remote_last_x_ = 960.0;
-    double remote_last_y_ = 540.0;
+    int remote_last_x_ = 960;
+    int remote_last_y_ = 540;
     int center_x_ = 960;
     int center_y_ = 540;
     std::vector<ScreenNode> monitors_;
