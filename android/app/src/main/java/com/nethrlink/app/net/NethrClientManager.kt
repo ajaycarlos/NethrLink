@@ -6,10 +6,9 @@ import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
-import android.util.DisplayMetrics
 import android.util.Log
-import android.view.WindowManager
 import com.nethrlink.app.crypto.NethrCrypto
+import com.nethrlink.app.overlay.DisplayBoundsHelper
 import com.nethrlink.app.proto.NethrProto
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -118,32 +117,16 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
     override fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}"
 
     override fun displayMetrics(): NethrProto.DisplayMetricsPayload {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        var width = 1080
-        var height = 2400
-        var dpi = context.resources.displayMetrics.densityDpi.takeIf { it > 0 } ?: 320
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
-            val bounds = wm.currentWindowMetrics.bounds
-            if (bounds.width() > 0) width = bounds.width()
-            if (bounds.height() > 0) height = bounds.height()
-        } else {
-            val dm = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            wm?.defaultDisplay?.getRealMetrics(dm)
-            if (dm.widthPixels > 0) width = dm.widthPixels
-            if (dm.heightPixels > 0) height = dm.heightPixels
-            if (dm.densityDpi > 0) dpi = dm.densityDpi
-        }
-
+        val bounds = DisplayBoundsHelper.getRealDisplayBounds(context)
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val battery = runCatching {
             bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100)
         }.getOrNull() ?: 100
 
         return NethrProto.DisplayMetricsPayload(
-            widthPx = width,
-            heightPx = height,
-            densityDpi = dpi,
+            widthPx = bounds.widthPx,
+            heightPx = bounds.heightPx,
+            densityDpi = bounds.densityDpi,
             orientation = 0,
             batteryPct = battery,
             active = 1
