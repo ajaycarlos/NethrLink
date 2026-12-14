@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
-import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Choreographer
 import android.view.Gravity
@@ -46,6 +45,7 @@ object CursorOverlayController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val smoother = CursorMotionSmoother()
     private val mainDispatchPending = AtomicBoolean(false)
+    private val immediateDispatchPending = AtomicBoolean(false)
     private val frameScheduled = AtomicBoolean(false)
     private val lifecycleGen = AtomicLong(0L)
 
@@ -132,10 +132,14 @@ object CursorOverlayController {
     private val mainDispatchRunnable = Runnable {
         mainDispatchPending.set(false)
         if (!serviceActive) return@Runnable
-        mainChoreographer?.removeFrameCallback(frameCallback)
-        mainHandler.removeCallbacks(frameWatchdogRunnable)
-        frameScheduled.set(false)
-        onVSyncFrame(System.nanoTime())
+        if (immediateDispatchPending.getAndSet(false) || cursorView == null || !smoother.isTargetVisible()) {
+            mainChoreographer?.removeFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            frameScheduled.set(false)
+            onVSyncFrame(System.nanoTime())
+        } else {
+            scheduleNextChoreographerFrameOnMain()
+        }
     }
 
     fun initialize(context: Context) {
@@ -250,10 +254,23 @@ object CursorOverlayController {
                     }
                 }
             }
+            if (smoother.isTargetVisible()) {
+                smoother.invalidateCommittedLayout()
+                onVSyncFrame(System.nanoTime())
+            }
         }
     }
 
     fun normToPx(normX: Int, normY: Int): Pair<Float, Float> = smoother.normToPx(normX, normY)
+
+    fun snapTo(normX: Int, normY: Int): Pair<Float, Float> {
+        if (!serviceActive || Looper.myLooper() != Looper.getMainLooper()) {
+            return smoother.normToPx(normX, normY)
+        }
+        val snapped = smoother.snapToTarget(normX, normY) ?: return smoother.normToPx(normX, normY)
+        applyVisibleFrame(snapped)
+        return Pair(snapped.pxX, snapped.pxY)
+    }
 
     fun updateCursorTarget(normX: Int, normY: Int, visible: Boolean) {
         if (!serviceActive) return
@@ -273,7 +290,7 @@ object CursorOverlayController {
             mainHandler.removeCallbacks(verifyVisibilityRunnable)
             mainHandler.postDelayed(verifyVisibilityRunnable, 90L)
         }
-        requestMainCursorDispatch()
+        requestMainCursorDispatch(immediate = enteredRemote || !visible || cursorView == null)
     }
 
     fun attachIfPermitted() {
@@ -284,15 +301,22 @@ object CursorOverlayController {
         }
     }
 
-    private fun requestMainCursorDispatch() {
+    private fun requestMainCursorDispatch(immediate: Boolean = false) {
         if (!serviceActive) return
+        if (immediate) {
+            immediateDispatchPending.set(true)
+        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            mainDispatchPending.set(false)
-            mainChoreographer?.removeFrameCallback(frameCallback)
-            mainHandler.removeCallbacks(frameWatchdogRunnable)
-            frameScheduled.set(false)
-            onVSyncFrame(System.nanoTime())
-        } else if (mainDispatchPending.compareAndSet(false, true)) {
+            if (immediate || immediateDispatchPending.getAndSet(false) || cursorView == null || !smoother.isTargetVisible()) {
+                mainDispatchPending.set(false)
+                mainChoreographer?.removeFrameCallback(frameCallback)
+                mainHandler.removeCallbacks(frameWatchdogRunnable)
+                frameScheduled.set(false)
+                onVSyncFrame(System.nanoTime())
+            } else {
+                scheduleNextChoreographerFrameOnMain()
+            }
+        } else if ((immediate || !frameScheduled.get()) && mainDispatchPending.compareAndSet(false, true)) {
             mainHandler.post(mainDispatchRunnable)
         }
     }
@@ -329,7 +353,6 @@ object CursorOverlayController {
         val needsFreshAttach = !isViewHealthyOrAttaching(currentView) ||
             shouldUpgradeToAccessibilityHost()
 
-        var attachedThisFrame = false
         if (needsFreshAttach) {
             if (currentView != null) {
                 removeOverlayInternal()
@@ -341,12 +364,24 @@ object CursorOverlayController {
                 initialY = step.layoutY,
                 initialVisible = true
             )
-            attachedThisFrame = (cursorView != null)
-            if (attachedThisFrame) {
+            if (cursorView != null) {
                 cursorView?.invalidate()
             }
         }
 
+        applyVisibleFrame(step, skipMoveIfJustAttached = needsFreshAttach && cursorView != null)
+
+        NethrAccessibilityService.current()?.handlePointerMove(step.pxX, step.pxY)
+
+        if (step.keepAnimating) {
+            scheduleNextChoreographerFrameOnMain()
+        }
+    }
+
+    private fun applyVisibleFrame(
+        step: CursorMotionSmoother.FrameResult,
+        skipMoveIfJustAttached: Boolean = false
+    ) {
         val view = cursorView ?: return
         val params = overlayParams ?: return
         val wm = activeWindowManager ?: return
@@ -367,7 +402,7 @@ object CursorOverlayController {
             view.invalidate()
         }
 
-        if ((!attachedThisFrame && step.layoutChanged) || sizeChanged) {
+        if ((!skipMoveIfJustAttached && step.layoutChanged) || sizeChanged) {
             params.x = step.layoutX
             params.y = step.layoutY
             params.alpha = 1.0f
@@ -380,12 +415,6 @@ object CursorOverlayController {
                 smoother.invalidateCommittedLayout()
                 attachOverlayInternal(step.layoutX, step.layoutY, initialVisible = true)
             }
-        }
-
-        NethrAccessibilityService.current()?.handlePointerMove(step.pxX, step.pxY)
-
-        if (step.keepAnimating) {
-            scheduleNextChoreographerFrameOnMain()
         }
     }
 
@@ -582,23 +611,11 @@ object CursorOverlayController {
         ctxOverride: Context? = appContext
     ) {
         val ctx = ctxOverride ?: return
-        val wm = wmOverride ?: (ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager) ?: return
-        runCatching {
-            displayDensity = ctx.resources.displayMetrics.density.coerceAtLeast(1f)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bounds = wm.currentWindowMetrics.bounds
-                if (bounds.width() > 0) screenWidth = bounds.width()
-                if (bounds.height() > 0) screenHeight = bounds.height()
-            } else {
-                val dm = DisplayMetrics()
-                @Suppress("DEPRECATION")
-                wm.defaultDisplay?.getRealMetrics(dm)
-                if (dm.widthPixels > 0) screenWidth = dm.widthPixels
-                if (dm.heightPixels > 0) screenHeight = dm.heightPixels
-                if (dm.density > 0f) displayDensity = dm.density
-            }
-            smoother.setDisplayMetrics(screenWidth, screenHeight, displayDensity)
-        }
+        val bounds = DisplayBoundsHelper.getRealDisplayBounds(ctx, wmOverride)
+        screenWidth = bounds.widthPx
+        screenHeight = bounds.heightPx
+        displayDensity = bounds.density
+        smoother.setDisplayMetrics(screenWidth, screenHeight, displayDensity)
     }
 
     private fun cursorSizePx(density: Float): Int =
