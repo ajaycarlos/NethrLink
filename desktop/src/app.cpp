@@ -806,6 +806,8 @@ int DesktopApp::run() {
                 );
                 if (state_machine_.owner() == ControlOwner::RemoteAndroid &&
                     state_machine_.active_screen_id() == id) {
+                    // Re-clamp tracked cursor inside updated orientation/bounds before syncing
+                    state_machine_.on_pointer_delta(0.0, 0.0);
                     InputAction sync_mv;
                     sync_mv.type = InputAction::Type::PointerMove;
                     sync_mv.target_device_id = id;
@@ -1213,15 +1215,18 @@ int DesktopApp::run() {
                 glClear(GL_COLOR_BUFFER_BIT);
                 ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
                 SDL_GL_SwapWindow(window);
+                if (remote_active) {
+                    input_hook_->poll_events();
+                }
             }
             if (remote_active) {
                 Uint64 elapsed = SDL_GetTicks64() - frame_start;
-                if (elapsed < 4) {
-                    SDL_Delay(static_cast<Uint32>(4 - elapsed));
+                if (elapsed < 2) {
+                    SDL_Delay(static_cast<Uint32>(2 - elapsed));
                 }
             }
         } else {
-            SDL_Delay(remote_active ? 4 : 8);
+            SDL_Delay(remote_active ? 2 : 8);
         }
     }
 
