@@ -56,9 +56,6 @@ data class ConnectionUiState(
 
 interface InputDispatchListener {
     fun onCursorState(normX: Int, normY: Int, visible: Boolean)
-    fun onCursorState(normX: Int, normY: Int, visible: Boolean, sourceTimestampUs: Long) {
-        onCursorState(normX, normY, visible)
-    }
     fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int)
     /** Canonical scroll deltas (120 = 1 notch): deltaX < 0 scrolls left (content right), deltaY > 0 scrolls up (content down). */
     fun onPointerScroll(deltaX: Int, deltaY: Int, normX: Int, normY: Int)
@@ -835,7 +832,7 @@ class NethrClientManager internal constructor(
                             if (seq <= session.lastUdpSeq) continue
                             session.lastUdpSeq = seq
                             val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
-                            dispatchIncoming(session, pkt.header.msgType, pkt.header.timestampUs, plain, out, fromUdp = true)
+                            dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = true)
                         }
                     } catch (e: Throwable) {
                         if (!isActive || currentSession !== session || udpSock.isClosed) {
@@ -934,7 +931,7 @@ class NethrClientManager internal constructor(
                             lastWifiTarget = null
                             return
                         }
-                        else -> dispatchIncoming(session, pkt.header.msgType, pkt.header.timestampUs, plain, out, fromUdp = false)
+                        else -> dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = false)
                     }
                 }
                 if (offset > 0) {
@@ -978,7 +975,6 @@ class NethrClientManager internal constructor(
     private fun dispatchIncoming(
         session: ClientSession,
         msgType: Int,
-        timestampUs: Long,
         payload: ByteArray,
         tcpOut: OutputStream,
         fromUdp: Boolean = false
@@ -990,7 +986,7 @@ class NethrClientManager internal constructor(
                     return
                 }
                 NethrProto.deserializePointerMove(payload)?.let {
-                    runCatching { listener.onCursorState(it.normX, it.normY, it.visible != 0, timestampUs) }
+                    runCatching { listener.onCursorState(it.normX, it.normY, it.visible != 0) }
                 }
             }
             NethrProto.MsgType.POINTER_BUTTON -> {

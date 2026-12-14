@@ -226,12 +226,8 @@ class NethrLinkService : Service(), InputDispatchListener {
     }
 
     override fun onCursorState(normX: Int, normY: Int, visible: Boolean) {
-        onCursorState(normX, normY, visible, 0L)
-    }
-
-    override fun onCursorState(normX: Int, normY: Int, visible: Boolean, sourceTimestampUs: Long) {
         if (isServiceDestroyed) return
-        CursorOverlayController.updateCursorTarget(normX, normY, visible, sourceTimestampUs)
+        CursorOverlayController.updateCursorTarget(normX, normY, visible)
     }
 
     override fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int) {

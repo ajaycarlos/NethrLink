@@ -132,7 +132,10 @@ object CursorOverlayController {
     private val mainDispatchRunnable = Runnable {
         mainDispatchPending.set(false)
         if (!serviceActive) return@Runnable
-        scheduleNextChoreographerFrameOnMain()
+        mainChoreographer?.removeFrameCallback(frameCallback)
+        mainHandler.removeCallbacks(frameWatchdogRunnable)
+        frameScheduled.set(false)
+        onVSyncFrame(System.nanoTime())
     }
 
     fun initialize(context: Context) {
@@ -252,9 +255,9 @@ object CursorOverlayController {
 
     fun normToPx(normX: Int, normY: Int): Pair<Float, Float> = smoother.normToPx(normX, normY)
 
-    fun updateCursorTarget(normX: Int, normY: Int, visible: Boolean, sourceTimestampUs: Long = 0L) {
+    fun updateCursorTarget(normX: Int, normY: Int, visible: Boolean) {
         if (!serviceActive) return
-        val enteredRemote = smoother.updateTarget(normX, normY, visible, sourceTimestampUs)
+        val enteredRemote = smoother.updateTarget(normX, normY, visible)
         if (!visible) {
             mainHandler.removeCallbacks(verifyVisibilityRunnable)
         } else if (enteredRemote) {
@@ -285,8 +288,11 @@ object CursorOverlayController {
         if (!serviceActive) return
         if (Looper.myLooper() == Looper.getMainLooper()) {
             mainDispatchPending.set(false)
-            scheduleNextChoreographerFrameOnMain()
-        } else if (!frameScheduled.get() && mainDispatchPending.compareAndSet(false, true)) {
+            mainChoreographer?.removeFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            frameScheduled.set(false)
+            onVSyncFrame(System.nanoTime())
+        } else if (mainDispatchPending.compareAndSet(false, true)) {
             mainHandler.post(mainDispatchRunnable)
         }
     }
@@ -297,7 +303,7 @@ object CursorOverlayController {
             val ch = mainChoreographer ?: Choreographer.getInstance().also { mainChoreographer = it }
             ch.postFrameCallback(frameCallback)
             mainHandler.removeCallbacks(frameWatchdogRunnable)
-            mainHandler.postDelayed(frameWatchdogRunnable, 50L)
+            mainHandler.postDelayed(frameWatchdogRunnable, 34L)
         }
     }
 
