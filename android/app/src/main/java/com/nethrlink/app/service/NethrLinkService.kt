@@ -234,7 +234,7 @@ class NethrLinkService : Service(), InputDispatchListener {
         val epoch = inputEpoch.get()
         mainHandler.post {
             if (isServiceDestroyed || epoch != inputEpoch.get()) return@post
-            val (px, py) = CursorOverlayController.normToPx(normX, normY)
+            val (px, py) = CursorOverlayController.snapTo(normX, normY)
             NethrAccessibilityService.current()?.handlePointerButton(button, pressed, px, py)
         }
     }
