@@ -12,8 +12,8 @@ android {
         applicationId = "com.nethrlink.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "6.5.0"
+        versionCode = 13
+        versionName = "7.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
