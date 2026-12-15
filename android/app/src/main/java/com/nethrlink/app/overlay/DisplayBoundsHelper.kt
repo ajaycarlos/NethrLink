@@ -30,9 +30,17 @@ object DisplayBoundsHelper {
         if (wm != null) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 runCatching {
-                    val bounds = wm.currentWindowMetrics.bounds
+                    val metrics = runCatching { wm.maximumWindowMetrics }.getOrElse { wm.currentWindowMetrics }
+                    val bounds = metrics.bounds
                     if (bounds.width() > 0) width = bounds.width()
                     if (bounds.height() > 0) height = bounds.height()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        val mDensity = metrics.density
+                        if (mDensity > 0f) {
+                            density = mDensity
+                            densityDpi = kotlin.math.round(mDensity * 160f).toInt().coerceAtLeast(120)
+                        }
+                    }
                 }
             } else {
                 runCatching {
