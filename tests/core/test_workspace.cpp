@@ -195,3 +195,22 @@ TEST_CASE("WorkspaceEngine maps SM-X115 portrait and landscape coordinates accur
     REQUIRE(nx == 32768);
     REQUIRE(ny == 32768);
 }
+
+TEST_CASE("WorkspaceEngine prevents cursor trapping when returning from taller tablet to shorter PC display", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "Laptop", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1366, .height_px = 768
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1366.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
+    });
+
+    // Cursor at y=900 on tablet (below laptop height=768) crossing left still returns to PC cleanly
+    auto tr = ws.evaluate_crossing("adb:R8YXC0HH24J", -4.0, 900.0);
+    REQUIRE(tr.has_value());
+    REQUIRE(tr->target_id == "pc-0");
+    REQUIRE(tr->crossed_edge == Edge::Left);
+    REQUIRE(tr->target_logical_y < 768.0);
+}
