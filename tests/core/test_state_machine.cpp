@@ -451,3 +451,79 @@ TEST_CASE("InputStateMachine clears horizontal and vertical scroll remainders in
     REQUIRE(mix[0].dx == 0);
     REQUIRE(mix[0].dy == 1);
 }
+
+TEST_CASE("InputStateMachine supports 1-3px micro-tracking, live drag, right/middle click, 2D scroll, and 10x rapid re-entry", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1919.0, 400.0);
+
+    // 10x rapid PC <-> SM-X115 crossing cycles never leave cursor stuck or corrupt owner state
+    for (int cycle = 0; cycle < 10; ++cycle) {
+        auto enter = sm.on_local_pointer_abs("pc-0", 1926.0, 400.0 + cycle);
+        REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+        REQUIRE(sm.active_screen_id() == "adb:R8YXC0HH24J");
+        REQUIRE(enter.size() == 2);
+        REQUIRE(enter[1].reliable);
+
+        auto leave = sm.on_pointer_delta(-10.0, 0.0);
+        REQUIRE(sm.owner() == ControlOwner::LocalPc);
+        REQUIRE(sm.active_screen_id() == "pc-0");
+        REQUIRE(leave.front().type == InputAction::Type::ReleaseAll);
+        sm.sync_local_cursor("pc-0", 1919.0, 400.0);
+    }
+
+    // Re-enter and perform 1-3px micro-tracking steps
+    sm.on_local_pointer_abs("pc-0", 1925.0, 400.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    double prev_x = sm.cursor_x();
+    for (int i = 0; i < 4; ++i) {
+        auto mv = sm.on_pointer_delta(1.5, 1.0);
+        REQUIRE(mv.size() == 1);
+        REQUIRE(mv[0].type == InputAction::Type::PointerMove);
+    }
+    REQUIRE(sm.cursor_x() == prev_x + 6.0);
+
+    // Click-and-drag sequence emits continuous moves while held and releases cleanly
+    auto down = sm.on_mouse_button(MouseButton::Left, true);
+    REQUIRE(down.size() == 1);
+    REQUIRE(down[0].pressed == true);
+    REQUIRE(down[0].button == MouseButton::Left);
+    auto drag_mv = sm.on_pointer_delta(40.0, 0.0);
+    REQUIRE(drag_mv.size() == 1);
+    REQUIRE(drag_mv[0].type == InputAction::Type::PointerMove);
+    auto up = sm.on_mouse_button(MouseButton::Left, false);
+    REQUIRE(up.size() == 1);
+    REQUIRE(up[0].pressed == false);
+
+    // Right and middle clicks preserve target coordinates without interfering with left state
+    auto rclick = sm.on_mouse_button(MouseButton::Right, true);
+    REQUIRE(rclick.size() == 1);
+    REQUIRE(rclick[0].button == MouseButton::Right);
+    sm.on_mouse_button(MouseButton::Right, false);
+    auto mclick = sm.on_mouse_button(MouseButton::Middle, true);
+    REQUIRE(mclick.size() == 1);
+    REQUIRE(mclick[0].button == MouseButton::Middle);
+    sm.on_mouse_button(MouseButton::Middle, false);
+
+    // Combined 2D diagonal scroll & clamping safety
+    auto diag = sm.on_scroll(-0.25, -0.5, 120.0, false);
+    REQUIRE(diag.size() == 1);
+    REQUIRE(diag[0].dx == -30);
+    REQUIRE(diag[0].dy == -60);
+    auto sat = sm.on_scroll(500.0, 0.0, 120.0, false);
+    REQUIRE(sat.size() == 1);
+    REQUIRE(sat[0].dx == 32767);
+    // Subsequent small negative scroll does not get polluted by prior overflow remainder
+    auto after_sat = sm.on_scroll(-0.1, 0.0, 120.0, false);
+    REQUIRE(after_sat.size() == 1);
+    REQUIRE(after_sat[0].dx == -12);
+}
