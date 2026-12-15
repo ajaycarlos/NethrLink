@@ -271,10 +271,12 @@ std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_
     const long long trunc_x = static_cast<long long>(std::trunc(scaled_x));
     const long long trunc_y = static_cast<long long>(std::trunc(scaled_y));
 
-    scroll_rem_x_ = scaled_x - static_cast<double>(trunc_x);
-    scroll_rem_y_ = scaled_y - static_cast<double>(trunc_y);
+    const long long clamped_x = std::clamp(trunc_x, -32767LL, 32767LL);
+    const long long clamped_y = std::clamp(trunc_y, -32767LL, 32767LL);
+    scroll_rem_x_ = (clamped_x == trunc_x) ? (scaled_x - static_cast<double>(trunc_x)) : 0.0;
+    scroll_rem_y_ = (clamped_y == trunc_y) ? (scaled_y - static_cast<double>(trunc_y)) : 0.0;
 
-    if (trunc_x == 0 && trunc_y == 0) {
+    if (clamped_x == 0 && clamped_y == 0) {
         return {};
     }
 
@@ -283,8 +285,8 @@ std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_
     InputAction a;
     a.type = InputAction::Type::PointerScroll;
     a.target_device_id = active_screen_id_;
-    a.dx = static_cast<int16_t>(std::clamp(trunc_x, -32767LL, 32767LL));
-    a.dy = static_cast<int16_t>(std::clamp(trunc_y, -32767LL, 32767LL));
+    a.dx = static_cast<int16_t>(clamped_x);
+    a.dy = static_cast<int16_t>(clamped_y);
     a.discrete_wheel = discrete_wheel;
     if (const ScreenNode* cur = workspace_.find_screen(active_screen_id_)) {
         WorkspaceEngine::logical_to_device_coords(
