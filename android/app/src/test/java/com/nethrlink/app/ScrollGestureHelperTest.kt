@@ -246,43 +246,49 @@ class ScrollGestureHelperTest {
             acc.pushSmoothDelta(0, -40, gain = tracker.touchpadAccelerationGain(), isDiscreteWheel = false)
             t += 12L
         }
-        // Sudden reversal upward
+        // Sudden reversal upward clears downward velocity without launching a single-sample fling
         tracker.recordCanonicalSample(0, 30, t, isDiscreteWheel = false)
         acc.pushSmoothDelta(0, 30, gain = tracker.touchpadAccelerationGain(), isDiscreteWheel = false)
 
-        val (_, vy) = tracker.computeReleaseVelocity(nowMs = t + 20L, isDiscreteWheel = false)
-        assertTrue("Expected positive vy after reversal, was $vy", vy > 0f)
+        val (_, vySingleRev) = tracker.computeReleaseVelocity(nowMs = t + 20L, isDiscreteWheel = false)
+        assertEquals("Single reversal sample should stop prior downward velocity at 0", 0f, vySingleRev, 0.001f)
+        // Second sample in upward direction establishes real upward momentum
+        tracker.recordCanonicalSample(0, 30, t + 12L, isDiscreteWheel = false)
+        val (_, vy) = tracker.computeReleaseVelocity(nowMs = t + 32L, isDiscreteWheel = false)
+        assertTrue("Expected positive vy after reversal continuation, was $vy", vy > 0f)
         val step = acc.consumeStep(minStepPx = 1f)
         assertNotNull(step)
         assertTrue("Expected positive accumulated dy after reversal, was ${step!!.second}", step.second > 0f)
     }
 
     @Test
-    fun mouseWheelStepsAreResponsiveAndAccelerateOnRapidSpins() {
+    fun mouseWheelStepsAreControlledAndAccelerateOnRapidSpins() {
         val tracker = ScrollGestureHelper.ScrollVelocityTracker()
         val acc = ScrollGestureHelper.ScrollAccumulator()
 
-        // Single discrete wheel notch
+        // Single discrete wheel notch stays in ~40-90px precision band with zero coast fling
         tracker.recordCanonicalSample(0, -120, nowMs = 5000L, isDiscreteWheel = true)
         assertEquals(1.0f, tracker.wheelStepGain(), 0.01f)
         acc.pushSmoothDelta(0, -120, gain = tracker.wheelStepGain(), isDiscreteWheel = true)
         val singleStep = acc.consumeStep(minStepPx = 1f)!!
-        assertEquals(-156f, singleStep.second, 0.5f)
+        assertEquals(-84f, singleStep.second, 0.5f)
         val singleDur = ScrollGestureHelper.computeStrokeDurationMs(
-            distancePx = 156f,
+            distancePx = 84f,
             isContinuation = false,
             targetSpeedPxPerMs = tracker.computeTargetSwipeSpeedPxPerMs(isDiscreteWheel = true),
             isDiscreteWheel = true
         )
         assertTrue("Mouse wheel stroke duration ($singleDur ms) should feel snappy (<= 64ms)", singleDur <= 64L)
+        val (_, singleVy) = tracker.computeReleaseVelocity(nowMs = 5040L, isDiscreteWheel = true)
+        assertEquals("Single isolated wheel notch must not launch kinetic fling", 0f, singleVy, 0.001f)
 
         // Rapid multi-notch wheel spin
         tracker.recordCanonicalSample(0, -120, nowMs = 5060L, isDiscreteWheel = true)
         tracker.recordCanonicalSample(0, -120, nowMs = 5120L, isDiscreteWheel = true)
         tracker.recordCanonicalSample(0, -120, nowMs = 5180L, isDiscreteWheel = true)
-        assertTrue("Rapid wheel spin gain should exceed 1.5x, was ${tracker.wheelStepGain()}", tracker.wheelStepGain() > 1.5f)
+        assertTrue("Rapid wheel spin gain should exceed 1.4x, was ${tracker.wheelStepGain()}", tracker.wheelStepGain() > 1.4f)
         val (_, vy) = tracker.computeReleaseVelocity(nowMs = 5230L, isDiscreteWheel = true)
-        assertTrue("Rapid wheel spin should release with smooth coast velocity, was $vy", vy < -1.2f)
+        assertTrue("Rapid wheel spin should release with smooth coast velocity, was $vy", vy < -1.0f)
     }
 
     @Test
@@ -322,7 +328,7 @@ class ScrollGestureHelperTest {
         var activeFrames = 0
         var prevSpeed = Float.MAX_VALUE
         for (frame in 1..60) {
-            val step = engine.step(0.016667f)
+            val step = engine.step(0.016667f, nowMs = 1000L + frame * 17L)
             assertTrue("All glide steps must remain negative (downward), got ${step.dyPx}", step.dyPx <= 0f)
             totalDy += step.dyPx
             val speed = kotlin.math.abs(step.velocityY)
@@ -334,8 +340,8 @@ class ScrollGestureHelperTest {
                 break
             }
         }
-        assertTrue("Expected smooth multi-frame glide (>= 15 frames), got $activeFrames", activeFrames >= 15)
-        assertTrue("Expected substantial total scroll (> 140px), got $totalDy", totalDy < -140f)
+        assertTrue("Expected smooth multi-frame glide (>= 10 frames), got $activeFrames", activeFrames >= 10)
+        assertTrue("Expected controlled total scroll (> 65px), got $totalDy", totalDy < -65f)
         assertFalse(engine.isActive())
     }
 
@@ -365,8 +371,8 @@ class ScrollGestureHelperTest {
 
     @Test
     fun pxToMouseNotchesPreservesCanonicalAxisSigns() {
-        // Finger drag down (+156px) -> wheel up (+1.0 vScroll); finger drag left (-128px) -> scroll right (+1.0 hScroll)
-        val (hScroll, vScroll) = ScrollGestureHelper.pxToMouseNotches(-128f, 156f, isDiscreteWheel = true)
+        // Finger drag down (+84px) -> wheel up (+1.0 vScroll); finger drag left (-72px) -> scroll right (+1.0 hScroll)
+        val (hScroll, vScroll) = ScrollGestureHelper.pxToMouseNotches(-72f, 84f, isDiscreteWheel = true)
         assertEquals(1.0f, hScroll, 0.01f)
         assertEquals(1.0f, vScroll, 0.01f)
     }
@@ -377,39 +383,73 @@ class ScrollGestureHelperTest {
         // Single tiny isolated touchpad nudge after idle -> 1:1 direct step with zero coast velocity
         engine.pushImpulse(deltaX = 0, deltaY = -10, nowMs = 5000L, isDiscreteWheel = false)
         assertEquals(Pair(0f, 0f), engine.currentVelocityPxPerSec())
-        val step = engine.step(0.016667f)
+        val step = engine.step(0.016667f, nowMs = 5016L)
         assertTrue("Direct nudge should move ~10.67px downward", step.dyPx in -11.5f..-10.0f)
         assertFalse("Isolated micro-nudge must not launch kinetic coast", step.active)
         assertFalse(engine.isActive())
 
-        // Sustained fast touchpad flick builds kinetic momentum
+        // Sustained fast touchpad flick tracks 1:1 during active finger drag and coasts after lift
         var t = 6000L
+        var activeStep: ScrollGestureHelper.MomentumPhysicsEngine.PhysicsStep? = null
         repeat(5) {
             engine.pushImpulse(deltaX = 0, deltaY = -60, nowMs = t, isDiscreteWheel = false)
+            activeStep = engine.step(0.012f, nowMs = t)
             t += 12L
         }
         assertTrue("Fast sustained swipe should activate momentum", engine.isActive())
+        assertEquals(-118.4f, activeStep!!.dyPx, 5.0f)
         val (_, vy) = engine.currentVelocityPxPerSec()
         assertTrue("Expected high negative velocity, got $vy", vy < -1000f)
+        val liftStep = engine.step(0.016f, nowMs = t + 50L)
+        assertTrue("Coast should engage after finger lift without extra impulse, got $liftStep", liftStep.dyPx < -50f && liftStep.active)
 
-        // Horizontal swipe near left/right edge clears >= 72px system edge-back gesture zone
+        // Horizontal swipe near left/right edge clears >= 56dp system edge-back gesture zone at high DPI too
         val leftEdge = ScrollGestureHelper.computeSwipeSegment(
             deltaX = -120,
             deltaY = 0,
             pxX = 10f,
             pxY = 600f,
             screenWidth = 800,
-            screenHeight = 1340
+            screenHeight = 1340,
+            density = 2.0f
         )!!
-        assertTrue("Horizontal swipe startX (${leftEdge.startX}) must clear 72px edge zone", leftEdge.startX >= 72f)
+        assertTrue("Horizontal swipe startX (${leftEdge.startX}) must clear 56dp (112px) edge zone", leftEdge.startX >= 112f)
         val rightEdge = ScrollGestureHelper.computeSwipeSegment(
             deltaX = 120,
             deltaY = 0,
             pxX = 795f,
             pxY = 600f,
             screenWidth = 800,
-            screenHeight = 1340
+            screenHeight = 1340,
+            density = 2.0f
         )!!
-        assertTrue("Horizontal swipe startX (${rightEdge.startX}) must clear 72px right edge zone", rightEdge.startX <= 800f - 72f)
+        assertTrue("Horizontal swipe startX (${rightEdge.startX}) must clear 56dp (112px) right edge zone", rightEdge.startX <= 800f - 112f)
+    }
+
+    @Test
+    fun diagonal2DScrollAndZeroFlingReleaseHoldPreservePrecision() {
+        val diag = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = -60,
+            deltaY = -60,
+            pxX = 400f,
+            pxY = 600f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )!!
+        assertTrue("Expected combined +X and -Y drag", diag.endX > diag.startX && diag.endY < diag.startY)
+
+        // Zero-fling lift must hold >= 44ms (> AOSP 40ms ASSUME_POINTER_STOPPED_TIME)
+        val releaseHold = ScrollGestureHelper.computeKineticReleaseSegment(
+            curX = 400f,
+            curY = 600f,
+            vxPxPerMs = 0f,
+            vyPxPerMs = 0f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )!!
+        assertEquals(0f, releaseHold.exitSpeedPxPerMs, 0.001f)
+        assertTrue("Zero-fling release hold (${releaseHold.durationMs}ms) must exceed 40ms VelocityTracker horizon", releaseHold.durationMs >= 44L)
     }
 }
