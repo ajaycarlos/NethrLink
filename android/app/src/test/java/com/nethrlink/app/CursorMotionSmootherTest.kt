@@ -174,5 +174,41 @@ class CursorMotionSmootherTest {
         val (rx, ry) = smoother.currentRenderPx()
         assertTrue("Expected clamped renderPxY <= 799f after rotation, got $ry", ry <= 799f)
         assertTrue("Expected renderPxX in bounds, got $rx", rx in 0f..1339f)
+        val afterRot = smoother.stepFrame(1_033_333_333L)
+        assertTrue("Metrics change while visible must emit layoutChanged", afterRot.layoutChanged)
+    }
+
+    @Test
+    fun tracksMicroMovementsWithoutOvershootAndSurvivesTenRapidReEntries() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        var ts = 2_000_000_000L
+
+        // 10 rapid PC <-> SM-X115 cycles
+        for (i in 1..10) {
+            assertTrue("Cycle $i entry", smoother.updateTarget(500 + i * 100, 20000, true))
+            val enter = smoother.stepFrame(ts)
+            ts += 16_666_666L
+            assertTrue(enter.visible)
+            assertTrue(enter.layoutChanged)
+
+            assertFalse(smoother.updateTarget(0, 0, false))
+            val exit = smoother.stepFrame(ts)
+            ts += 16_666_666L
+            assertFalse(exit.visible)
+            assertTrue(exit.visibilityChanged)
+        }
+
+        // Micro 1-3px movements from (400, 670)
+        smoother.updateTarget(32768, 32768, true)
+        val base = smoother.stepFrame(ts)
+        ts += 16_666_666L
+        // +164 normX (~2.0px right on 800px width)
+        smoother.updateTarget(32932, 32768, true)
+        val micro1 = smoother.stepFrame(ts)
+        ts += 16_666_666L
+        assertTrue("Micro move should advance monotonically without overshoot", micro1.pxX > base.pxX && micro1.pxX <= 402.5f)
+        val micro2 = smoother.stepFrame(ts)
+        assertEquals(smoother.normToPx(32932, 32768).first, micro2.pxX, 0.4f)
     }
 }
