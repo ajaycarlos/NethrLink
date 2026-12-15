@@ -30,6 +30,7 @@ class NethrClientManagerTest {
     private class TestListener : InputDispatchListener {
         val releases = AtomicInteger(0)
         val cursorEvents = AtomicInteger(0)
+        val cursorHistory = CopyOnWriteArrayList<Triple<Int, Int, Boolean>>()
         val scrollEvents = CopyOnWriteArrayList<Triple<Int, Int, Int>>()
         val buttonEvents = CopyOnWriteArrayList<Pair<Int, Boolean>>()
 
@@ -38,6 +39,7 @@ class NethrClientManagerTest {
 
         override fun onCursorState(normX: Int, normY: Int, visible: Boolean) {
             cursorEvents.incrementAndGet()
+            cursorHistory.add(Triple(normX, normY, visible))
         }
 
         override fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int) {
@@ -518,6 +520,60 @@ class NethrClientManagerTest {
                 assertEquals(1, listener.scrollEvents.size)
                 assertEquals(Triple(-120, 240, NethrProto.SCROLL_FLAG_DISCRETE_WHEEL), listener.scrollEvents[0])
                 assertEquals(listOf(Pair(1, true)), listener.buttonEvents.toList())
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
+
+    @Test
+    fun rapidReEntryClearsPostReleaseSuppressionAndDispatchesDragClicksCleanly() {
+        val listener = TestListener()
+        val manager = NethrClientManager(
+            listener = listener,
+            bridge = TestBridge(),
+            usbListenPort = 0,
+            enableDiscovery = false
+        )
+        try {
+            manager.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(20L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                fun movePayload(nx: Int, ny: Int, vis: Int = 1): ByteArray =
+                    ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
+                        .putShort(nx.toShort()).putShort(ny.toShort())
+                        .putShort(0).putShort(0).put(vis.toByte()).array()
+                fun btnPayload(btn: Int, down: Boolean, nx: Int, ny: Int): ByteArray =
+                    ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                        .put(btn.toByte()).put((if (down) 1 else 0).toByte())
+                        .putShort(nx.toShort()).putShort(ny.toShort()).array()
+
+                var seq = 1L
+                // Simulate rapid exit (RELEASE_ALL) followed immediately by re-entry (POINTER_MOVE) and drag click
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.RELEASE_ALL, seq++, 1000L))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_MOVE, seq++, 1005L, movePayload(500, 32768, 1)))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_BUTTON, seq++, 1010L, btnPayload(1, true, 500, 32768)))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_MOVE, seq++, 1020L, movePayload(20000, 32768, 1)))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_BUTTON, seq++, 1030L, btnPayload(1, false, 20000, 32768)))
+                out.flush()
+
+                val rxDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < rxDeadline && listener.buttonEvents.size < 2) {
+                    Thread.sleep(20L)
+                }
+                assertTrue("Expected cursor release + re-entry + drag move events", listener.cursorHistory.size >= 3)
+                assertEquals(Triple(0, 0, false), listener.cursorHistory.first())
+                assertEquals(Triple(20000, 32768, true), listener.cursorHistory.last())
+                assertEquals(listOf(Pair(1, true), Pair(1, false)), listener.buttonEvents.toList())
             }
         } finally {
             runCatching { manager.stopAll() }
