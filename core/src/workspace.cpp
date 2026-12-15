@@ -171,6 +171,8 @@ std::optional<EdgeTransition> WorkspaceEngine::evaluate_crossing(
 
     const ScreenNode* best_target = nullptr;
     double best_score = std::numeric_limits<double>::max();
+    const ScreenNode* fallback_pc_target = nullptr;
+    double fallback_pc_score = std::numeric_limits<double>::max();
 
     for (const auto& cand : screens_) {
         if (cand.id == cur->id || !cand.connected) continue;
@@ -203,9 +205,19 @@ std::optional<EdgeTransition> WorkspaceEngine::evaluate_crossing(
                 best_score = score;
                 best_target = &cand;
             }
+        } else if (!cur->is_pc && cand.is_pc && edge_dist <= kEdgeTolerance) {
+            // Never trap the cursor on a taller/wider remote Android screen when returning to PC.
+            double score = edge_dist + span_dist;
+            if (score < fallback_pc_score) {
+                fallback_pc_score = score;
+                fallback_pc_target = &cand;
+            }
         }
     }
 
+    if (!best_target) {
+        best_target = fallback_pc_target;
+    }
     if (!best_target) {
         return std::nullopt;
     }
