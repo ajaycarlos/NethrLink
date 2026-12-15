@@ -48,9 +48,13 @@ class CursorMotionSmoother(
 
     fun setDisplayMetrics(widthPx: Int, heightPx: Int, displayDensity: Float) {
         synchronized(lock) {
-            screenWidth = widthPx.coerceAtLeast(2)
-            screenHeight = heightPx.coerceAtLeast(2)
-            density = displayDensity.coerceAtLeast(1f)
+            val newW = widthPx.coerceAtLeast(2)
+            val newH = heightPx.coerceAtLeast(2)
+            val newD = displayDensity.coerceAtLeast(1f)
+            val changed = (newW != screenWidth || newH != screenHeight || kotlin.math.abs(newD - density) > 0.005f)
+            screenWidth = newW
+            screenHeight = newH
+            density = newD
             hotspotPx = 1.5f * density
             val maxX = (screenWidth - 1).toFloat()
             val maxY = (screenHeight - 1).toFloat()
@@ -58,6 +62,9 @@ class CursorMotionSmoother(
             targetPxY = targetPxY.coerceIn(0f, maxY)
             renderPxX = renderPxX.coerceIn(0f, maxX)
             renderPxY = renderPxY.coerceIn(0f, maxY)
+            if (changed && targetVisible) {
+                forceLayoutEmit = true
+            }
         }
     }
 
