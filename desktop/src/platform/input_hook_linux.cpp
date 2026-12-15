@@ -321,6 +321,9 @@ public:
         atom_gnome_files_ = XInternAtom(dpy_, "x-special/gnome-copied-files", False);
         atom_utf8_ = XInternAtom(dpy_, "UTF8_STRING", False);
         atom_prop_ = XInternAtom(dpy_, "NETHRLINK_CLIP_PROP", False);
+        atom_libinput_tapping_ = XInternAtom(dpy_, "libinput Tapping Enabled", False);
+        atom_libinput_scroll_methods_ = XInternAtom(dpy_, "libinput Scroll Methods Available", False);
+        atom_synaptics_edges_ = XInternAtom(dpy_, "Synaptics Edges", False);
 
         sel_win_ = XCreateSimpleWindow(dpy_, root_, -10, -10, 1, 1, 0, 0, 0);
         if (xfixes_ready_ && atom_clipboard_ != 0L) {
@@ -609,6 +612,7 @@ public:
         };
 
         const bool capture_at_start = remote_capture_;
+        bool local_raw_moved = false;
         while (XPending(dpy_) > 0) {
             XEvent ev{};
             XNextEvent(dpy_, &ev);
@@ -744,9 +748,10 @@ public:
                         auto* raw = static_cast<XIRawEvent*>(ev.xcookie.data);
                         double dx = 0.0, dy = 0.0;
                         double* val = raw->valuators.values ? raw->valuators.values : raw->raw_values;
-                        if (val) {
-                            if (XIMaskIsSet(raw->valuators.mask, 0)) dx = *val++;
-                            if (XIMaskIsSet(raw->valuators.mask, 1)) dy = *val++;
+                        if (val && raw->valuators.mask && raw->valuators.mask_len > 0) {
+                            const int max_bits = raw->valuators.mask_len * 8;
+                            if (max_bits > 0 && XIMaskIsSet(raw->valuators.mask, 0)) dx = *val++;
+                            if (max_bits > 1 && XIMaskIsSet(raw->valuators.mask, 1)) dy = *val++;
                         }
                         if (!std::isfinite(dx)) dx = 0.0;
                         if (!std::isfinite(dy)) dy = 0.0;
@@ -759,6 +764,7 @@ public:
                                 accum_dy += dy;
                             }
                         } else if (!remote_capture_ && (dx != 0.0 || dy != 0.0) && !in_warp_cooldown()) {
+                            local_raw_moved = true;
                             // X11 clamps XQueryPointer inside [mon->x, mon->right()-1].
                             // When already at an outer screen boundary and user pushes outward,
                             // project the raw delta past the boundary so WorkspaceEngine evaluates crossing.
@@ -767,21 +773,28 @@ public:
                                 double ly = last_q_y_ - mon->y;
                                 bool pushed = false;
 
-                                if (dx > 0.0 && last_q_x_ >= static_cast<int>(mon->right()) - 1 &&
+                                const double proj_x = static_cast<double>(last_q_x_) + dx;
+                                const double proj_y = static_cast<double>(last_q_y_) + dy;
+
+                                if (dx > 0.0 &&
+                                    (last_q_x_ >= static_cast<int>(mon->right()) - 1 || proj_x >= mon->right()) &&
                                     is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Right)) {
                                     lx = mon->logical_width() + std::max(1.0, dx);
                                     pushed = true;
-                                } else if (dx < 0.0 && last_q_x_ <= static_cast<int>(mon->x) &&
+                                } else if (dx < 0.0 &&
+                                           (last_q_x_ <= static_cast<int>(mon->x) || proj_x < mon->x) &&
                                            is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Left)) {
                                     lx = std::min(-1.0, dx);
                                     pushed = true;
                                 }
 
-                                if (dy > 0.0 && last_q_y_ >= static_cast<int>(mon->bottom()) - 1 &&
+                                if (dy > 0.0 &&
+                                    (last_q_y_ >= static_cast<int>(mon->bottom()) - 1 || proj_y >= mon->bottom()) &&
                                     is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Bottom)) {
                                     ly = mon->logical_height() + std::max(1.0, dy);
                                     pushed = true;
-                                } else if (dy < 0.0 && last_q_y_ <= static_cast<int>(mon->y) &&
+                                } else if (dy < 0.0 &&
+                                           (last_q_y_ <= static_cast<int>(mon->y) || proj_y < mon->y) &&
                                            is_outer_edge(*mon, last_q_x_, last_q_y_, Edge::Top)) {
                                     ly = std::min(-1.0, dy);
                                     pushed = true;
@@ -922,6 +935,23 @@ public:
         flush_remote_motion();
         flush_remote_scroll();
 
+        if (!remote_capture_ && local_raw_moved) {
+            Window root_ret = 0L, child_ret = 0L;
+            int rx = 0, ry = 0, wx = 0, wy = 0;
+            unsigned int mask = 0;
+            if (XQueryPointer(dpy_, root_, &root_ret, &child_ret, &rx, &ry, &wx, &wy, &mask)) {
+                if (rx != last_q_x_ || ry != last_q_y_) {
+                    last_q_x_ = rx;
+                    last_q_y_ = ry;
+                    if (const auto* mon = find_monitor_at(rx, ry)) {
+                        if (callbacks_.on_local_pointer_abs) {
+                            callbacks_.on_local_pointer_abs(mon->id, rx - mon->x, ry - mon->y);
+                        }
+                    }
+                }
+            }
+        }
+
         // Keep the grabbed pointer away from root screen boundaries so relative deltas never clamp.
         if (remote_capture_ && pointer_grabbed_ && !warp_in_flight_ &&
             (std::abs(remote_last_x_ - static_cast<double>(center_x_)) > 120.0 ||
@@ -1000,7 +1030,7 @@ public:
         if (!dpy_) return;
         int ix = static_cast<int>(std::llround(gx));
         int iy = static_cast<int>(std::llround(gy));
-        set_warp_cooldown(20);
+        set_warp_cooldown(10);
         XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, ix, iy);
         last_q_x_ = ix;
         last_q_y_ = iy;
@@ -1266,13 +1296,13 @@ private:
 
     void warp_remote_to_center() {
         if (!dpy_) return;
-        set_warp_cooldown(25);
-        warp_in_flight_ = false;
+        set_warp_cooldown(15);
+        remote_warp_serial_ = NextRequest(dpy_);
+        warp_in_flight_ = true;
         remote_last_x_ = static_cast<double>(center_x_);
         remote_last_y_ = static_cast<double>(center_y_);
         XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, center_x_, center_y_);
-        XSync(dpy_, False);
-        drain_motion_events();
+        XFlush(dpy_);
     }
 
     void drain_motion_events() {
@@ -1312,6 +1342,63 @@ private:
         return false;
     }
 
+    bool detect_xi2_touchpad(int deviceid, const char* name) const {
+        if (name) {
+            std::string lower_name(name);
+            std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            if (lower_name.find("touchpad") != std::string::npos ||
+                lower_name.find("trackpad") != std::string::npos ||
+                lower_name.find("clickpad") != std::string::npos ||
+                lower_name.find("synaptics") != std::string::npos ||
+                lower_name.find("syna") != std::string::npos ||
+                lower_name.find("trackpoint") != std::string::npos ||
+                lower_name.find("elan") != std::string::npos ||
+                lower_name.find("alps") != std::string::npos ||
+                lower_name.find("bcm5974") != std::string::npos ||
+                lower_name.find("ftcs") != std::string::npos) {
+                return true;
+            }
+        }
+        if (!dpy_) return false;
+        auto has_prop_nonzero_byte0 = [&](Atom prop) -> bool {
+            if (prop == 0L) return false;
+            Atom type_ret = 0L;
+            int format_ret = 0;
+            unsigned long num_items = 0;
+            unsigned long bytes_after = 0;
+            unsigned char* data = nullptr;
+            bool hit = false;
+            if (XIGetProperty(dpy_, deviceid, prop, 0, 8, False, AnyPropertyType,
+                              &type_ret, &format_ret, &num_items, &bytes_after, &data) == Success) {
+                if (data && type_ret != 0L && num_items > 0) {
+                    hit = (data[0] != 0);
+                }
+                if (data) XFree(data);
+            }
+            return hit;
+        };
+        if (has_prop_nonzero_byte0(atom_libinput_scroll_methods_)) {
+            return true;
+        }
+        if (atom_libinput_tapping_ != 0L || atom_synaptics_edges_ != 0L) {
+            int nprops = 0;
+            Atom* props = XIListProperties(dpy_, deviceid, &nprops);
+            bool found = false;
+            if (props) {
+                for (int i = 0; i < nprops; ++i) {
+                    if (props[i] == atom_libinput_tapping_ || props[i] == atom_synaptics_edges_) {
+                        found = true;
+                        break;
+                    }
+                }
+                XFree(props);
+            }
+            if (found) return true;
+        }
+        return false;
+    }
+
     void refresh_xi2_scroll_devices(bool seed_current_values) {
         if (!dpy_ || !xi2_ready_) return;
         int ndevices = 0;
@@ -1329,22 +1416,7 @@ private:
             if (info.use != XISlavePointer) continue;
 
             std::unordered_map<int, double> val_by_num;
-            bool is_touchpad_dev = false;
-            if (info.name) {
-                std::string lower_name(info.name);
-                std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(),
-                    [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-                if (lower_name.find("touchpad") != std::string::npos ||
-                    lower_name.find("trackpad") != std::string::npos ||
-                    lower_name.find("clickpad") != std::string::npos ||
-                    lower_name.find("synaptics") != std::string::npos ||
-                    lower_name.find("trackpoint") != std::string::npos ||
-                    lower_name.find("elan") != std::string::npos ||
-                    lower_name.find("alps") != std::string::npos ||
-                    lower_name.find("bcm5974") != std::string::npos) {
-                    is_touchpad_dev = true;
-                }
-            }
+            bool is_touchpad_dev = detect_xi2_touchpad(info.deviceid, info.name);
             for (int c = 0; c < info.num_classes; ++c) {
                 if (info.classes[c]->type == XIValuatorClass) {
                     const auto* vc = reinterpret_cast<const XIValuatorClassInfo*>(info.classes[c]);
@@ -1495,6 +1567,9 @@ private:
     Atom atom_gnome_files_ = 0;
     Atom atom_utf8_ = 0;
     Atom atom_prop_ = 0;
+    Atom atom_libinput_tapping_ = 0;
+    Atom atom_libinput_scroll_methods_ = 0;
+    Atom atom_synaptics_edges_ = 0;
     uint64_t clipboard_seq_ = 1;
     std::vector<std::string> owned_file_paths_;
     std::string owned_uri_list_;
