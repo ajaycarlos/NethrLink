@@ -20,6 +20,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.Choreographer
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -94,7 +95,14 @@ class NethrAccessibilityService : AccessibilityService() {
     private var pointerStrokeEpoch = 0L
     private var activePointerStroke: GestureDescription.StrokeDescription? = null
     private var pointerStrokeInFlight = false
+    private var pointerReleaseInFlight = false
     private var pointerPendingRelease = false
+    private var queuedPointerDown = false
+    private var queuedDownX = 0f
+    private var queuedDownY = 0f
+    private var queuedDownAlreadyReleased = false
+    private var queuedUpX = 0f
+    private var queuedUpY = 0f
     private var dragStartX = 0f
     private var dragStartY = 0f
     private var dragLastDispatchedX = 0f
@@ -186,6 +194,7 @@ class NethrAccessibilityService : AccessibilityService() {
             instanceRef = null
             _runningState.value = false
         }
+        AdbInputBridge.resetSession()
         releaseAll()
         CursorOverlayController.onAccessibilityHostChanged()
         return super.onUnbind(intent)
@@ -196,6 +205,7 @@ class NethrAccessibilityService : AccessibilityService() {
             instanceRef = null
             _runningState.value = false
         }
+        AdbInputBridge.resetSession()
         releaseAll()
         CursorOverlayController.onAccessibilityHostChanged()
         super.onDestroy()
@@ -251,6 +261,14 @@ class NethrAccessibilityService : AccessibilityService() {
         return Pair(b.widthPx, b.heightPx)
     }
 
+    private fun displayDensity(): Float =
+        DisplayBoundsHelper.getRealDisplayBounds(this).density.coerceAtLeast(1f)
+
+    private fun scrollBreakinPx(): Float {
+        val slop = runCatching { ViewConfiguration.get(this).scaledTouchSlop }.getOrDefault(12)
+        return kotlin.math.max(16f, slop * 1.15f)
+    }
+
     private fun clampScreenX(pxX: Float): Float {
         val (w, _) = realDisplaySize()
         val maxW = (w - 1).coerceAtLeast(1).toFloat()
@@ -269,16 +287,19 @@ class NethrAccessibilityService : AccessibilityService() {
         val sy = clampScreenY(pxY)
 
         if (button == 2 && pressed) {
+            cancelActiveScrollGesture()
             cancelActivePointerStroke(emitUp = false)
             runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
             return
         }
         if (button == 3 && pressed) {
+            cancelActiveScrollGesture()
             cancelActivePointerStroke(emitUp = false)
             runCatching { performGlobalAction(GLOBAL_ACTION_RECENTS) }
             return
         }
         if (button == 4 && pressed) {
+            cancelActiveScrollGesture()
             cancelActivePointerStroke(emitUp = false)
             runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
             return
@@ -287,19 +308,24 @@ class NethrAccessibilityService : AccessibilityService() {
         if (button == 1) {
             if (pressed) {
                 cancelActiveScrollGesture()
-                cancelActivePointerStroke(emitUp = false)
                 clearOptimisticEditState(resetFallbackState = true)
-                pointerStrokeEpoch++
-                dragActive = true
-                pointerPendingRelease = false
-                dragHasPendingMove = false
-                dragStartX = sx
-                dragStartY = sy
-                dragLastDispatchedX = sx
-                dragLastDispatchedY = sy
-                dragLatestX = sx
-                dragLatestY = sy
-                startPointerDownStroke(sx, sy)
+                if (pointerReleaseInFlight) {
+                    // Queue rapid double-click press behind the finishing UP stroke so Android
+                    // never receives an overlapping ACTION_DOWN that cancels Click 1's UP event.
+                    queuedPointerDown = true
+                    queuedDownX = sx
+                    queuedDownY = sy
+                    queuedDownAlreadyReleased = false
+                    queuedUpX = sx
+                    queuedUpY = sy
+                    return
+                }
+                cancelActivePointerStroke(emitUp = false)
+                beginPointerPress(sx, sy)
+            } else if (queuedPointerDown) {
+                queuedDownAlreadyReleased = true
+                queuedUpX = sx
+                queuedUpY = sy
             } else if (dragActive || activePointerStroke != null) {
                 dragActive = false
                 mainHandler.removeCallbacks(pointerHoldKeepaliveRunnable)
@@ -315,7 +341,7 @@ class NethrAccessibilityService : AccessibilityService() {
                             lineTo(sx, sy)
                         }
                         val dist = kotlin.math.hypot((sx - dragStartX).toDouble(), (sy - dragStartY).toDouble())
-                        dispatchStroke(fallback, if (dist < 16.0) 40L else 120L)
+                        dispatchStroke(fallback, if (dist < 16.0) 24L else 90L)
                         pointerPendingRelease = false
                     }
                 }
@@ -323,11 +349,30 @@ class NethrAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun beginPointerPress(sx: Float, sy: Float) {
+        pointerStrokeEpoch++
+        dragActive = true
+        pointerPendingRelease = false
+        pointerReleaseInFlight = false
+        dragHasPendingMove = false
+        dragStartX = sx
+        dragStartY = sy
+        dragLastDispatchedX = sx
+        dragLastDispatchedY = sy
+        dragLatestX = sx
+        dragLatestY = sy
+        startPointerDownStroke(sx, sy)
+    }
+
     fun handlePointerMove(pxX: Float, pxY: Float) {
         if (!isRunning() || !pxX.isFinite() || !pxY.isFinite()) return
+        val sx = clampScreenX(pxX)
+        val sy = clampScreenY(pxY)
+        if (queuedPointerDown && !queuedDownAlreadyReleased) {
+            queuedUpX = sx
+            queuedUpY = sy
+        }
         if (dragActive) {
-            val sx = clampScreenX(pxX)
-            val sy = clampScreenY(pxY)
             dragLatestX = sx
             dragLatestY = sy
             val moved = kotlin.math.hypot(
@@ -350,7 +395,7 @@ class NethrAccessibilityService : AccessibilityService() {
             moveTo(sx, sy)
             lineTo(sx, sy)
         }
-        val stroke = GestureDescription.StrokeDescription(path, 0L, 16L, true)
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 8L, true)
         activePointerStroke = stroke
         pointerStrokeInFlight = true
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -373,8 +418,7 @@ class NethrAccessibilityService : AccessibilityService() {
             )
         }.getOrDefault(false)
         if (!ok) {
-            activePointerStroke = null
-            pointerStrokeInFlight = false
+            resetPointerStrokeState()
         }
     }
 
@@ -392,9 +436,9 @@ class NethrAccessibilityService : AccessibilityService() {
         }
         val willContinue = !releaseNow
         val durationMs = when {
-            releaseNow -> 14L
-            keepalive -> 180L
-            else -> 16L
+            releaseNow -> 8L
+            keepalive -> 8L
+            else -> 10L
         }
         val nextStroke = runCatching {
             active.continueStroke(path, 0L, durationMs, willContinue)
@@ -408,6 +452,7 @@ class NethrAccessibilityService : AccessibilityService() {
         dragLastDispatchedX = targetX
         dragLastDispatchedY = targetY
         pointerStrokeInFlight = true
+        pointerReleaseInFlight = releaseNow
         if (releaseNow) {
             pointerPendingRelease = false
             activePointerStroke = null
@@ -425,6 +470,9 @@ class NethrAccessibilityService : AccessibilityService() {
                         pointerStrokeInFlight = false
                         if (willContinue) {
                             onPointerStrokeStepCompleted()
+                        } else {
+                            pointerReleaseInFlight = false
+                            dispatchQueuedPointerPressIfAny()
                         }
                     }
 
@@ -441,6 +489,24 @@ class NethrAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun dispatchQueuedPointerPressIfAny() {
+        if (!queuedPointerDown) return
+        val qx = queuedDownX
+        val qy = queuedDownY
+        val alreadyRel = queuedDownAlreadyReleased
+        val upx = queuedUpX
+        val upy = queuedUpY
+        queuedPointerDown = false
+        queuedDownAlreadyReleased = false
+        beginPointerPress(qx, qy)
+        if (alreadyRel) {
+            dragActive = false
+            dragLatestX = upx
+            dragLatestY = upy
+            pointerPendingRelease = true
+        }
+    }
+
     private fun onPointerStrokeStepCompleted() {
         if (pointerPendingRelease && activePointerStroke != null) {
             pumpPointerStroke(keepalive = false)
@@ -448,12 +514,14 @@ class NethrAccessibilityService : AccessibilityService() {
             pumpPointerStroke(keepalive = false)
         } else if (dragActive && activePointerStroke != null) {
             mainHandler.removeCallbacks(pointerHoldKeepaliveRunnable)
-            mainHandler.postDelayed(pointerHoldKeepaliveRunnable, 180L)
+            mainHandler.postDelayed(pointerHoldKeepaliveRunnable, 140L)
         }
     }
 
     private fun cancelActivePointerStroke(emitUp: Boolean) {
         mainHandler.removeCallbacks(pointerHoldKeepaliveRunnable)
+        queuedPointerDown = false
+        queuedDownAlreadyReleased = false
         if (emitUp && activePointerStroke != null && !pointerStrokeInFlight) {
             dragActive = false
             pointerPendingRelease = true
@@ -469,7 +537,10 @@ class NethrAccessibilityService : AccessibilityService() {
         dragActive = false
         activePointerStroke = null
         pointerStrokeInFlight = false
+        pointerReleaseInFlight = false
         pointerPendingRelease = false
+        queuedPointerDown = false
+        queuedDownAlreadyReleased = false
         dragHasPendingMove = false
     }
 
@@ -485,12 +556,6 @@ class NethrAccessibilityService : AccessibilityService() {
         lastScrollAnchorY = clampScreenY(pxY)
         lastScrollInputDeltaX = deltaX
         lastScrollInputDeltaY = deltaY
-
-        if (activeScrollStroke == null && !scrollStrokeInFlight && AdbInputBridge.isBridgeActiveCached()) {
-            momentumEngine.pushImpulse(deltaX, deltaY, nowMs, isDiscreteWheel)
-            scheduleAdbScrollFrame()
-            return
-        }
 
         scrollVelocityTracker.recordCanonicalSample(deltaX, deltaY, nowMs, isDiscreteWheel)
         val gain = if (isDiscreteWheel) {
@@ -595,6 +660,7 @@ class NethrAccessibilityService : AccessibilityService() {
     private fun pumpScrollGesture() {
         if (!isRunning() || scrollStrokeInFlight) return
         val (sw, sh) = realDisplaySize()
+        val density = displayDensity()
 
         val existing = activeScrollStroke
         if (existing != null &&
@@ -622,9 +688,9 @@ class NethrAccessibilityService : AccessibilityService() {
 
         if (existing == null) {
             isContinuation = false
-            val (bx, by) = ScrollGestureHelper.applyTouchSlopBreakin(rawDx, rawDy)
+            val (bx, by) = ScrollGestureHelper.applyTouchSlopBreakin(rawDx, rawDy, scrollBreakinPx())
             val (anchorX, anchorY) = if (pendingScrollReanchor) {
-                ScrollGestureHelper.computeReanchorAnchor(lastScrollAnchorX, lastScrollAnchorY, rawDx, rawDy, sw, sh)
+                ScrollGestureHelper.computeReanchorAnchor(lastScrollAnchorX, lastScrollAnchorY, rawDx, rawDy, sw, sh, density)
             } else {
                 Pair(lastScrollAnchorX, lastScrollAnchorY)
             }
@@ -635,7 +701,8 @@ class NethrAccessibilityService : AccessibilityService() {
                 pxX = anchorX,
                 pxY = anchorY,
                 screenWidth = sw,
-                screenHeight = sh
+                screenHeight = sh,
+                density = density
             ) ?: return
             scrollStrokeStartedAtMs = SystemClock.elapsedRealtime()
         } else {
@@ -645,7 +712,8 @@ class NethrAccessibilityService : AccessibilityService() {
                 deltaPxX = rawDx,
                 deltaPxY = rawDy,
                 screenWidth = sw,
-                screenHeight = sh
+                screenHeight = sh,
+                density = density
             )
             if (cont.outOfBounds) {
                 val clipped = ScrollGestureHelper.computeBoundaryClippedStep(
@@ -654,7 +722,8 @@ class NethrAccessibilityService : AccessibilityService() {
                     deltaPxX = rawDx,
                     deltaPxY = rawDy,
                     screenWidth = sw,
-                    screenHeight = sh
+                    screenHeight = sh,
+                    density = density
                 )
                 scrollAccumulator.pushPixelDelta(clipped.remainingDx, clipped.remainingDy)
                 if (clipped.clippedSegment != null) {
@@ -760,6 +829,7 @@ class NethrAccessibilityService : AccessibilityService() {
             return
         }
         val (sw, sh) = realDisplaySize()
+        val density = displayDensity()
         val nowMs = SystemClock.elapsedRealtime()
         val (vxPxPerMs, vyPxPerMs) = scrollVelocityTracker.computeReleaseVelocity(nowMs, scrollIsDiscreteWheel)
         val release = ScrollGestureHelper.computeKineticReleaseSegment(
@@ -768,7 +838,8 @@ class NethrAccessibilityService : AccessibilityService() {
             vxPxPerMs = vxPxPerMs,
             vyPxPerMs = vyPxPerMs,
             screenWidth = sw,
-            screenHeight = sh
+            screenHeight = sh,
+            density = density
         ) ?: run {
             activeScrollStroke = null
             pendingScrollReanchor = false
@@ -1067,13 +1138,13 @@ class NethrAccessibilityService : AccessibilityService() {
 
     fun releaseAll() {
         inputEpoch.incrementAndGet()
-        AdbInputBridge.resetSession()
         cancelActiveScrollGesture()
         cancelActivePointerStroke(emitUp = true)
-        mainHandler.removeCallbacksAndMessages(null)
+        clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
         clipboardRestoreRunnable = null
-        savedClipboardBeforeFallback = null
+        verifySetTextRunnable?.let { mainHandler.removeCallbacks(it) }
         verifySetTextRunnable = null
+        savedClipboardBeforeFallback = null
         unverifiedBatch = null
         altTabCycleActive = false
         lastFocusedNodeSig = null
