@@ -49,9 +49,9 @@ object ScrollGestureHelper {
      * glides seamlessly without abrupt mid-gesture stops.
      */
     class MomentumPhysicsEngine(
-        private val wheelFriction: Float = 4.2f,
-        private val touchpadFriction: Float = 3.2f,
-        private val maxVelocityPxPerSec: Float = 4800f,
+        private val wheelFriction: Float = 4.6f,
+        private val touchpadFriction: Float = 4.0f,
+        private val maxVelocityPxPerSec: Float = 3600f,
         private val stopThresholdPxPerSec: Float = 48f
     ) {
         data class PhysicsStep(
@@ -71,6 +71,7 @@ object ScrollGestureHelper {
         private var lastSignY = 0
         private var consecutiveCount = 0
         private var discreteMode = false
+        private var coastEngaged = false
         private var active = false
 
         fun isActive(): Boolean = active || abs(pendingDirectX) >= 0.25f || abs(pendingDirectY) >= 0.25f
@@ -112,6 +113,7 @@ object ScrollGestureHelper {
             }
             if (revX || revY) {
                 consecutiveCount = 0
+                coastEngaged = false
             }
 
             val signX = if (baseDx > 0f) 1 else if (baseDx < 0f) -1 else 0
@@ -126,13 +128,14 @@ object ScrollGestureHelper {
             lastSignY = signY
 
             if (isDiscreteWheel) {
-                val burstMult = (1.0f + (consecutiveCount - 1) * 0.18f).coerceAtMost(2.25f)
-                pendingDirectX += baseDx * 0.42f * burstMult
-                pendingDirectY += baseDy * 0.42f * burstMult
-                val impulseVx = baseDx * 3.6f * burstMult
-                val impulseVy = baseDy * 3.6f * burstMult
-                velX += impulseVx * 0.72f
-                velY += impulseVy * 0.72f
+                val burstMult = (1.0f + (consecutiveCount - 1) * 0.16f).coerceAtMost(2.10f)
+                pendingDirectX += baseDx * 0.55f * burstMult
+                pendingDirectY += baseDy * 0.55f * burstMult
+                val impulseVx = baseDx * 2.8f * burstMult
+                val impulseVy = baseDy * 2.8f * burstMult
+                velX += impulseVx * 0.65f
+                velY += impulseVy * 0.65f
+                coastEngaged = true
             } else {
                 val dtSec = if (lastInputMs > 0L && nowMs > lastInputMs && dtMs <= 220L) {
                     (dtMs.coerceIn(8L, 80L)).toFloat() / 1000f
@@ -147,16 +150,17 @@ object ScrollGestureHelper {
                 } else if (instSpeed <= 3500f) {
                     val t = ((instSpeed - 350f) / 3150f).coerceIn(0f, 1f)
                     val smooth = t * t * (3f - 2f * t)
-                    1.0f + smooth * 1.25f
+                    1.0f + smooth * 0.85f
                 } else {
-                    2.25f
+                    1.85f
                 }
                 pendingDirectX += baseDx * gain
                 pendingDirectY += baseDy * gain
 
-                // Isolated micro-nudges or slow precision positioning (< 240 px/s) apply 1:1
-                // without injecting runaway kinetic coast velocity.
-                if (dtMs > 220L || consecutiveCount < 2 || instSpeed < 240f) {
+                // Track exit velocity without emitting concurrent glide during active finger drag;
+                // slow/isolated positioning (< 260 px/s) clears coast velocity immediately.
+                coastEngaged = false
+                if (dtMs > 220L || consecutiveCount < 2 || instSpeed < 260f) {
                     velX = 0f
                     velY = 0f
                 } else {
@@ -177,7 +181,7 @@ object ScrollGestureHelper {
             active = hypot(velX.toDouble(), velY.toDouble()).toFloat() >= stopThresholdPxPerSec
         }
 
-        fun step(dtSec: Float): PhysicsStep {
+        fun step(dtSec: Float, nowMs: Long = 0L): PhysicsStep {
             val dt = if (dtSec.isFinite()) dtSec.coerceIn(0.001f, 0.05f) else 0.016667f
             val directX = pendingDirectX
             val directY = pendingDirectY
@@ -186,6 +190,22 @@ object ScrollGestureHelper {
 
             if (!active) {
                 return PhysicsStep(directX, directY, 0f, 0f, active = false)
+            }
+
+            // For continuous touchpad swipes, defer coasting until finger lift/idle pause
+            // so direct tracking and coast velocity never double-count simultaneously.
+            if (!discreteMode && !coastEngaged) {
+                val idleMs = if (nowMs > 0L && lastInputMs > 0L) (nowMs - lastInputMs) else 48L
+                if (idleMs < 44L) {
+                    return PhysicsStep(
+                        dxPx = directX,
+                        dyPx = directY,
+                        velocityX = velX,
+                        velocityY = velY,
+                        active = true
+                    )
+                }
+                coastEngaged = true
             }
 
             val friction = if (discreteMode) wheelFriction else touchpadFriction
@@ -201,6 +221,7 @@ object ScrollGestureHelper {
             if (hypot(velX.toDouble(), velY.toDouble()).toFloat() < stopThresholdPxPerSec) {
                 velX = 0f
                 velY = 0f
+                coastEngaged = false
                 active = false
             }
 
@@ -222,6 +243,7 @@ object ScrollGestureHelper {
             lastSignX = 0
             lastSignY = 0
             consecutiveCount = 0
+            coastEngaged = false
             active = false
         }
     }
@@ -419,20 +441,21 @@ object ScrollGestureHelper {
             if (speed <= 3.5f) {
                 val t = ((speed - 0.35f) / (3.5f - 0.35f)).coerceIn(0f, 1f)
                 val smooth = t * t * (3f - 2f * t)
-                return 1.0f + smooth * 1.30f
+                return 1.0f + smooth * 0.90f
             }
-            return 2.30f + ((speed - 3.5f) * 0.08f).coerceAtMost(0.35f)
+            return 1.90f + ((speed - 3.5f) * 0.06f).coerceAtMost(0.25f)
         }
 
         fun wheelStepGain(): Float {
             if (wheelBurstCount <= 1) return 1.0f
-            return (1.0f + (wheelBurstCount - 1) * 0.20f).coerceAtMost(2.15f)
+            return (1.0f + (wheelBurstCount - 1) * 0.18f).coerceAtMost(2.05f)
         }
 
         fun computeTargetSwipeSpeedPxPerMs(isDiscreteWheel: Boolean): Float {
             if (isDiscreteWheel) {
                 val gain = wheelStepGain()
-                return (2.2f * gain).coerceIn(2.0f, 5.5f)
+                val baseSpeed = if (wheelBurstCount <= 1) 1.45f else 1.85f
+                return (baseSpeed * gain).coerceIn(1.35f, 3.6f)
             }
             return (currentBaseSpeedPxPerMs() * touchpadAccelerationGain()).coerceIn(0.25f, MAX_RELEASE_SPEED_PX_PER_MS)
         }
@@ -445,21 +468,32 @@ object ScrollGestureHelper {
             val rawVx: Float
             val rawVy: Float
             if (isDiscreteWheel) {
+                // Single isolated mouse wheel detent stops precisely without coasting;
+                // rapid consecutive spins release with smooth kinetic momentum.
+                if (wheelBurstCount <= 1) return Pair(0f, 0f)
                 val burstBoost = wheelStepGain()
                 val dirMag = hypot(emaVx.toDouble(), emaVy.toDouble()).toFloat()
                 if (dirMag < 0.01f) {
                     val last = samples.last()
                     val lastMag = hypot(last.dxPx.toDouble(), last.dyPx.toDouble()).toFloat()
                     if (lastMag < 1f) return Pair(0f, 0f)
-                    val targetSpeed = 0.85f * burstBoost
+                    val targetSpeed = 0.72f * burstBoost
                     rawVx = (last.dxPx / lastMag) * targetSpeed
                     rawVy = (last.dyPx / lastMag) * targetSpeed
                 } else {
-                    val targetSpeed = (0.85f * burstBoost + dirMag * 0.35f).coerceIn(0.75f, 3.8f)
+                    val targetSpeed = (0.72f * burstBoost + dirMag * 0.25f).coerceIn(0.65f, 3.2f)
                     rawVx = (emaVx / dirMag) * targetSpeed
                     rawVy = (emaVy / dirMag) * targetSpeed
                 }
             } else {
+                // Single isolated micro-nudge must stop 1:1 with zero kinetic fling.
+                if (samples.size < 2) return Pair(0f, 0f)
+                val last = samples.last()
+                val prev = samples[samples.size - 2]
+                val tailDt = (last.tMs - prev.tMs).coerceAtLeast(8L).toFloat()
+                val tailSpeed = hypot(last.dxPx.toDouble(), last.dyPx.toDouble()).toFloat() / tailDt
+                if (tailSpeed < 0.30f) return Pair(0f, 0f)
+
                 val gain = touchpadAccelerationGain()
                 rawVx = emaVx * gain
                 rawVy = emaVy * gain
@@ -486,7 +520,7 @@ object ScrollGestureHelper {
         fun computeIdleTimeoutMs(isDiscreteWheel: Boolean): Long {
             if (isDiscreteWheel) return 55L
             val speed = currentBaseSpeedPxPerMs()
-            return if (speed >= 1.2f) 58L else 85L
+            return if (speed >= 1.2f) 58L else 120L
         }
 
         fun reset() {
@@ -513,13 +547,14 @@ object ScrollGestureHelper {
     private const val NOTCH_UNITS = 120f
     private const val HORIZONTAL_SWIPE_PX_PER_NOTCH = 104f
     private const val VERTICAL_SWIPE_PX_PER_NOTCH = 128f
-    private const val WHEEL_HORIZONTAL_PX_PER_NOTCH = 128f
-    private const val WHEEL_VERTICAL_PX_PER_NOTCH = 156f
+    private const val WHEEL_HORIZONTAL_PX_PER_NOTCH = 72f
+    private const val WHEEL_VERTICAL_PX_PER_NOTCH = 84f
     private const val BURST_EXPONENT = 0.82
-    private const val TOUCH_SLOP_BREAKIN_PX = 12f
-    private const val MIN_FLING_EXIT_SPEED_PX_PER_MS = 0.32f
-    private const val MAX_RELEASE_SPEED_PX_PER_MS = 7.5f
-    private const val RELEASE_STROKE_DURATION_MS = 24L
+    private const val TOUCH_SLOP_BREAKIN_PX = 16f
+    private const val MIN_FLING_EXIT_SPEED_PX_PER_MS = 0.45f
+    private const val MAX_RELEASE_SPEED_PX_PER_MS = 2.65f
+    private const val RELEASE_STROKE_DURATION_MS = 22L
+    private const val ZERO_FLING_RELEASE_HOLD_MS = 112L
 
     fun pxToMouseNotches(dxPx: Float, dyPx: Float, isDiscreteWheel: Boolean): Pair<Float, Float> {
         val pxPerNotchX = if (isDiscreteWheel) WHEEL_HORIZONTAL_PX_PER_NOTCH else HORIZONTAL_SWIPE_PX_PER_NOTCH
@@ -554,12 +589,13 @@ object ScrollGestureHelper {
         pxX: Float,
         pxY: Float,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        density: Float = 1f
     ): SwipeSegment? {
         if (deltaX == 0 && deltaY == 0) return null
         val rawDx = -scaleAxisPx(deltaX, HORIZONTAL_SWIPE_PX_PER_NOTCH)
         val rawDy = scaleAxisPx(deltaY, VERTICAL_SWIPE_PX_PER_NOTCH)
-        return computeSwipeSegmentFromPx(rawDx, rawDy, pxX, pxY, screenWidth, screenHeight)
+        return computeSwipeSegmentFromPx(rawDx, rawDy, pxX, pxY, screenWidth, screenHeight, density)
     }
 
     fun computeSwipeSegmentFromPx(
@@ -568,7 +604,8 @@ object ScrollGestureHelper {
         pxX: Float,
         pxY: Float,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        density: Float = 1f
     ): SwipeSegment? {
         if (!rawDx.isFinite() || !rawDy.isFinite() ||
             !pxX.isFinite() || !pxY.isFinite() ||
@@ -577,7 +614,7 @@ object ScrollGestureHelper {
             return null
         }
 
-        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight)
+        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight, density, hasHorizontal = abs(rawDx) > 0.1f)
         val (startX, endX) = fitAxisSpan(pxX, rawDx, minX, maxX)
         val (startY, endY) = fitAxisSpan(pxY, rawDy, minY, maxY)
         if (abs(endX - startX) < 0.5f && abs(endY - startY) < 0.5f) return null
@@ -590,7 +627,8 @@ object ScrollGestureHelper {
         deltaPxX: Float,
         deltaPxY: Float,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        density: Float = 1f
     ): ContinuationResult {
         if (!curX.isFinite() || !curY.isFinite() ||
             !deltaPxX.isFinite() || !deltaPxY.isFinite() ||
@@ -598,7 +636,7 @@ object ScrollGestureHelper {
         ) {
             return ContinuationResult(null, outOfBounds = true)
         }
-        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight)
+        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight, density, hasHorizontal = abs(deltaPxX) > 0.1f)
         val nextX = curX + deltaPxX
         val nextY = curY + deltaPxY
         if (nextX < minX || nextX > maxX || nextY < minY || nextY > maxY) {
@@ -616,7 +654,8 @@ object ScrollGestureHelper {
         deltaPxX: Float,
         deltaPxY: Float,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        density: Float = 1f
     ): BoundaryClipResult {
         if (!curX.isFinite() || !curY.isFinite() ||
             !deltaPxX.isFinite() || !deltaPxY.isFinite() ||
@@ -624,7 +663,7 @@ object ScrollGestureHelper {
         ) {
             return BoundaryClipResult(null, deltaPxX, deltaPxY)
         }
-        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight)
+        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight, density, hasHorizontal = abs(deltaPxX) > 0.1f)
         val tx = when {
             deltaPxX > 0f -> ((maxX - curX) / deltaPxX).coerceIn(0f, 1f)
             deltaPxX < 0f -> ((minX - curX) / deltaPxX).coerceIn(0f, 1f)
@@ -655,23 +694,24 @@ object ScrollGestureHelper {
         dirDx: Float,
         dirDy: Float,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        density: Float = 1f
     ): Pair<Float, Float> {
         if (screenWidth <= 20 || screenHeight <= 20) return Pair(anchorX, anchorY)
-        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight)
+        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight, density, hasHorizontal = abs(dirDx) > 0.1f)
         val spanX = maxX - minX
         val spanY = maxY - minY
         var x = anchorX.coerceIn(minX, maxX)
         var y = anchorY.coerceIn(minY, maxY)
         if (dirDx > 0f && (maxX - x) < spanX * 0.35f) {
-            x = (x - spanX * 0.45f).coerceIn(minX, maxX)
+            x = (x - spanX * 0.50f).coerceIn(minX, maxX)
         } else if (dirDx < 0f && (x - minX) < spanX * 0.35f) {
-            x = (x + spanX * 0.45f).coerceIn(minX, maxX)
+            x = (x + spanX * 0.50f).coerceIn(minX, maxX)
         }
         if (dirDy > 0f && (maxY - y) < spanY * 0.35f) {
-            y = (y - spanY * 0.45f).coerceIn(minY, maxY)
+            y = (y - spanY * 0.50f).coerceIn(minY, maxY)
         } else if (dirDy < 0f && (y - minY) < spanY * 0.35f) {
-            y = (y + spanY * 0.45f).coerceIn(minY, maxY)
+            y = (y + spanY * 0.50f).coerceIn(minY, maxY)
         }
         return Pair(x, y)
     }
@@ -686,7 +726,8 @@ object ScrollGestureHelper {
         vxPxPerMs: Float,
         vyPxPerMs: Float,
         screenWidth: Int,
-        screenHeight: Int
+        screenHeight: Int,
+        density: Float = 1f
     ): KineticReleaseSegment? {
         if (!curX.isFinite() || !curY.isFinite() ||
             !vxPxPerMs.isFinite() || !vyPxPerMs.isFinite() ||
@@ -694,7 +735,7 @@ object ScrollGestureHelper {
         ) {
             return null
         }
-        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight)
+        val (minX, maxX, minY, maxY) = safeBounds(screenWidth, screenHeight, density, hasHorizontal = abs(vxPxPerMs) > 0.05f)
         val clampedCurX = curX.coerceIn(minX, maxX)
         val clampedCurY = curY.coerceIn(minY, maxY)
 
@@ -702,7 +743,7 @@ object ScrollGestureHelper {
         if (speed < MIN_FLING_EXIT_SPEED_PX_PER_MS) {
             return KineticReleaseSegment(
                 segment = SwipeSegment(clampedCurX, clampedCurY, clampedCurX, clampedCurY),
-                durationMs = 16L,
+                durationMs = ZERO_FLING_RELEASE_HOLD_MS,
                 exitSpeedPxPerMs = 0f
             )
         }
@@ -730,12 +771,12 @@ object ScrollGestureHelper {
         if (actualDist < 4f) {
             return KineticReleaseSegment(
                 segment = SwipeSegment(clampedCurX, clampedCurY, clampedCurX, clampedCurY),
-                durationMs = 12L,
+                durationMs = ZERO_FLING_RELEASE_HOLD_MS,
                 exitSpeedPxPerMs = 0f
             )
         }
 
-        val durationMs = (actualDist / clampedSpeed).toLong().coerceIn(14L, 28L)
+        val durationMs = (actualDist / clampedSpeed).toLong().coerceIn(14L, 26L)
         return KineticReleaseSegment(
             segment = SwipeSegment(clampedCurX, clampedCurY, endX, endY),
             durationMs = durationMs,
@@ -773,10 +814,21 @@ object ScrollGestureHelper {
 
     private data class Bounds(val minX: Float, val maxX: Float, val minY: Float, val maxY: Float)
 
-    private fun safeBounds(screenWidth: Int, screenHeight: Int): Bounds {
-        // Keep horizontal swipes clear of Android back-gesture edges and Samsung Edge Panel handles.
-        val marginX = (screenWidth * 0.09f).coerceIn(72f, 120f).coerceAtMost(screenWidth / 3f)
-        val marginY = (screenHeight * 0.08f).coerceIn(64f, 140f).coerceAtMost(screenHeight / 3f)
+    private fun safeBounds(
+        screenWidth: Int,
+        screenHeight: Int,
+        density: Float = 1f,
+        hasHorizontal: Boolean = true
+    ): Bounds {
+        // Keep horizontal swipes clear of Android >= 48dp system back-gesture edges and Samsung Edge Panel handles.
+        val d = density.coerceAtLeast(1f)
+        val rawMarginX = if (hasHorizontal) {
+            kotlin.math.max(screenWidth * 0.09f, 56f * d).coerceAtLeast(72f)
+        } else {
+            kotlin.math.max(screenWidth * 0.04f, 24f * d)
+        }
+        val marginX = rawMarginX.coerceAtMost(screenWidth / 3f)
+        val marginY = kotlin.math.max(screenHeight * 0.08f, 48f * d).coerceIn(64f, kotlin.math.max(64f, screenHeight / 3f))
         val minX = marginX
         val maxX = (screenWidth - marginX).coerceAtLeast(minX + 1f)
         val minY = marginY
