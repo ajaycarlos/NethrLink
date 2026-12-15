@@ -170,7 +170,9 @@ class NethrClientManager internal constructor(
         @Volatile var sessionKey: ByteArray? = null,
         @Volatile var encryptionActive: Boolean = false,
         @Volatile var lastUdpSeq: Long = -1L,
-        @Volatile var lastReleaseAllAtMs: Long = 0L
+        @Volatile var lastReleaseAllAtMs: Long = 0L,
+        @Volatile var udpMoveSuppressedAfterRelease: Boolean = false,
+        @Volatile var lastPointerTcpTsUs: Long = 0L
     )
 
     private data class WifiTarget(
@@ -815,7 +817,7 @@ class NethrClientManager internal constructor(
                             if (seq <= session.lastUdpSeq) continue
                             session.lastUdpSeq = seq
                             val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
-                            dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = true)
+                            dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = true, headerTimestampUs = pkt.header.timestampUs)
                         }
                     } catch (e: Throwable) {
                         if (!isActive || currentSession !== session || udpSock.isClosed) {
@@ -914,7 +916,7 @@ class NethrClientManager internal constructor(
                             lastWifiTarget = null
                             return
                         }
-                        else -> dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = false)
+                        else -> dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = false, headerTimestampUs = pkt.header.timestampUs)
                     }
                 }
                 if (offset > 0) {
@@ -960,19 +962,37 @@ class NethrClientManager internal constructor(
         msgType: Int,
         payload: ByteArray,
         tcpOut: OutputStream,
-        fromUdp: Boolean = false
+        fromUdp: Boolean = false,
+        headerTimestampUs: Long = 0L
     ) {
         if (currentSession !== session) return
         when (msgType) {
             NethrProto.MsgType.POINTER_MOVE -> {
-                if (fromUdp && ((System.nanoTime() / 1_000_000L) - session.lastReleaseAllAtMs) < 40L) {
-                    return
+                if (fromUdp) {
+                    if (session.udpMoveSuppressedAfterRelease &&
+                        ((System.nanoTime() / 1_000_000L) - session.lastReleaseAllAtMs) < 40L
+                    ) {
+                        return
+                    }
+                    if (headerTimestampUs > 0L && session.lastPointerTcpTsUs > 0L &&
+                        headerTimestampUs < session.lastPointerTcpTsUs
+                    ) {
+                        return
+                    }
+                } else {
+                    session.udpMoveSuppressedAfterRelease = false
+                    if (headerTimestampUs > session.lastPointerTcpTsUs) {
+                        session.lastPointerTcpTsUs = headerTimestampUs
+                    }
                 }
                 NethrProto.deserializePointerMove(payload)?.let {
                     runCatching { listener.onCursorState(it.normX, it.normY, it.visible != 0) }
                 }
             }
             NethrProto.MsgType.POINTER_BUTTON -> {
+                if (!fromUdp && headerTimestampUs > session.lastPointerTcpTsUs) {
+                    session.lastPointerTcpTsUs = headerTimestampUs
+                }
                 NethrProto.deserializePointerButton(payload)?.let {
                     runCatching { listener.onPointerButton(it.button, it.pressed, it.normX, it.normY) }
                 }
@@ -998,6 +1018,7 @@ class NethrClientManager internal constructor(
             }
             NethrProto.MsgType.RELEASE_ALL -> {
                 session.lastReleaseAllAtMs = System.nanoTime() / 1_000_000L
+                session.udpMoveSuppressedAfterRelease = true
                 runCatching { listener.onReleaseAll() }
                 runCatching { listener.onCursorState(0, 0, false) }
             }
