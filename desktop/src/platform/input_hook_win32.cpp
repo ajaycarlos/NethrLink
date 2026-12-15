@@ -496,7 +496,7 @@ private:
     }
 
     static LRESULT CALLBACK raw_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-        if (msg == WM_INPUT && g_instance && !g_instance->remote_capture_ && g_instance->callbacks_.on_local_pointer_abs) {
+        if (msg == WM_INPUT && g_instance) {
             UINT size = 0;
             GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, nullptr, &size, sizeof(RAWINPUTHEADER));
             if (size > 0 && size <= 256) {
@@ -505,7 +505,11 @@ private:
                     const auto* raw = reinterpret_cast<const RAWINPUT*>(buf);
                     if (raw->header.dwType == RIM_TYPEMOUSE) {
                         const RAWMOUSE& m = raw->data.mouse;
-                        if ((m.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && (m.lLastX != 0 || m.lLastY != 0)) {
+                        if ((m.usButtonFlags & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL)) != 0) {
+                            g_instance->last_raw_wheel_tick_ = GetTickCount64();
+                        }
+                        if (!g_instance->remote_capture_ && g_instance->callbacks_.on_local_pointer_abs &&
+                            (m.usFlags & MOUSE_MOVE_ABSOLUTE) == 0 && (m.lLastX != 0 || m.lLastY != 0)) {
                             const double dx = static_cast<double>(m.lLastX);
                             const double dy = static_cast<double>(m.lLastY);
                             POINT pt{};
@@ -584,7 +588,11 @@ private:
                             if (dx != 0.0 || dy != 0.0) {
                                 g_instance->accum_dx_ += dx;
                                 g_instance->accum_dy_ += dy;
-                                SetCursorPos(g_instance->anchor_x_, g_instance->anchor_y_);
+                                // Returning 1 already blocks OS cursor displacement; only re-center
+                                // if OS cursor drifted significantly to avoid SetCursorPos lag double-counting.
+                                if (std::abs(dx) > 40.0 || std::abs(dy) > 40.0) {
+                                    SetCursorPos(g_instance->anchor_x_, g_instance->anchor_y_);
+                                }
                             }
                             return 1;
                         }
@@ -623,7 +631,13 @@ private:
                             // Win32 WM_MOUSEWHEEL > 0 = wheel up (+dy), or horizontal left (-dx) when Shift is held
                             g_instance->flush_accumulated_motion();
                             short wheel = static_cast<short>(HIWORD(info->mouseData));
-                            const bool discrete = (wheel % 120) == 0;
+                            const ULONGLONG now_tick = GetTickCount64();
+                            if ((wheel % 120) != 0) {
+                                g_instance->smooth_scroll_until_tick_ = now_tick + 260ULL;
+                            }
+                            const bool raw_mouse_wheel = (now_tick - g_instance->last_raw_wheel_tick_) <= 40ULL;
+                            const bool discrete = ((wheel % 120) == 0) &&
+                                (raw_mouse_wheel || now_tick > g_instance->smooth_scroll_until_tick_);
                             const bool shift_held = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                             if (shift_held) {
                                 g_instance->push_accumulated_scroll(-static_cast<double>(wheel) / 120.0, 0.0, discrete);
@@ -636,7 +650,13 @@ private:
                             // Win32 WM_MOUSEHWHEEL > 0 = tilt/scroll right (+dx); < 0 = tilt/scroll left (-dx)
                             g_instance->flush_accumulated_motion();
                             short wheel = static_cast<short>(HIWORD(info->mouseData));
-                            const bool discrete = (wheel % 120) == 0;
+                            const ULONGLONG now_tick = GetTickCount64();
+                            if ((wheel % 120) != 0) {
+                                g_instance->smooth_scroll_until_tick_ = now_tick + 260ULL;
+                            }
+                            const bool raw_mouse_wheel = (now_tick - g_instance->last_raw_wheel_tick_) <= 40ULL;
+                            const bool discrete = ((wheel % 120) == 0) &&
+                                (raw_mouse_wheel || now_tick > g_instance->smooth_scroll_until_tick_);
                             g_instance->push_accumulated_scroll(static_cast<double>(wheel) / 120.0, 0.0, discrete);
                             return 1;
                         }
@@ -707,6 +727,8 @@ private:
     bool accum_scroll_discrete_ = false;
     bool has_accum_scroll_ = false;
     bool remote_capture_ = false;
+    ULONGLONG last_raw_wheel_tick_ = 0;
+    ULONGLONG smooth_scroll_until_tick_ = 0;
     int anchor_x_ = 500;
     int anchor_y_ = 500;
     std::vector<ScreenNode> monitors_;
