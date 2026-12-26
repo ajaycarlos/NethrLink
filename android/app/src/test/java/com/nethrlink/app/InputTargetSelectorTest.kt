@@ -177,4 +177,19 @@ class InputTargetSelectorTest {
         )
         assertTrue(InputTargetSelector.isTextInputCandidate(wv))
     }
+
+    @Test
+    fun nativeEditTextOutscoresPlainNonEditableView() {
+        val edit = NodeDescriptor(
+            isEnabled = true, isEditable = true, isFocused = true, isFocusable = true,
+            isVisibleToUser = true, supportsSetText = true, supportsPaste = true,
+            className = "android.widget.EditText"
+        )
+        val fallbackPaste = NodeDescriptor(
+            isEnabled = true, isEditable = false, isFocused = true, isFocusable = true,
+            isVisibleToUser = true, supportsSetText = false, supportsPaste = true,
+            className = "android.widget.TextView"
+        )
+        assertTrue(InputTargetSelector.scoreCandidate(edit, requireFocused = true) > InputTargetSelector.scoreCandidate(fallbackPaste, requireFocused = true))
+    }
 }
