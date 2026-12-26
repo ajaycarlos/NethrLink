@@ -143,4 +143,13 @@ class MultiFingerGestureHelperTest {
         assertEquals(pan.end1X - pan.start1X, pan.end2X - pan.start2X, 0.5f)
         assertEquals(pan.end1Y - pan.start1Y, pan.end2Y - pan.start2Y, 0.5f)
     }
+
+    @Test
+    fun pinchZoomUsesCloserCenterOffsetsWhenInsideMiddleViewport() {
+        val p = MultiFingerGestureHelper.computePinchZoom(400f, 670f, -120, 800, 1340, 1.5f, true)!!
+        val startMidX = (p.start1X + p.start2X) * 0.5f
+        val startMidY = (p.start1Y + p.start2Y) * 0.5f
+        assertEquals(400f, startMidX, 2.0f)
+        assertEquals(670f, startMidY, 2.0f)
+    }
 }
