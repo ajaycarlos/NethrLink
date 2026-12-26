@@ -290,3 +290,13 @@ TEST_CASE("WorkspaceEngine find_screen returns null for unknown ID and non-null 
     REQUIRE(ws.find_screen("pc-0") != nullptr);
     REQUIRE(ws.find_screen("missing-id") == nullptr);
 }
+
+TEST_CASE("WorkspaceEngine handles device removal without leaving stale active screen links", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right});
+    ws.upsert_screen(ScreenNode{.id = "adb:tmp", .is_pc = false, .connected = true, .x = 1920.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left});
+    REQUIRE(ws.evaluate_crossing("pc-0", 1925.0, 200.0).has_value());
+    ws.remove_screen("adb:tmp");
+    REQUIRE(ws.find_screen("adb:tmp") == nullptr);
+    REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1925.0, 200.0).has_value());
+}
