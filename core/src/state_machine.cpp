@@ -315,8 +315,6 @@ std::vector<InputAction> InputStateMachine::trigger_panic_reclaim(const std::str
         actions.insert(actions.end(), rel.begin(), rel.end());
     }
     owner_ = ControlOwner::LocalPc;
-    pointer_rem_x_ = 0.0;
-    pointer_rem_y_ = 0.0;
     scroll_rem_x_ = 0.0;
     scroll_rem_y_ = 0.0;
     active_screen_id_ = !last_pc_screen_id_.empty() ? last_pc_screen_id_ : fallback_pc_screen_id;
