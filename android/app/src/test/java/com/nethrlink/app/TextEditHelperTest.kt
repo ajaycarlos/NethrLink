@@ -781,4 +781,12 @@ class TextEditHelperTest {
         assertEquals("hello", res.newText)
         assertEquals(2, res.cursorStart)
     }
+
+    @Test
+    fun ctrlRightAtEndOfTextStaysClampedAtLength() {
+        val nav = TextEditHelper.computeCaretNavigation(
+            "hello", 5, 5, KeyShortcutMapper.AccessibilityAction.NAV_RIGHT, shift = false, ctrl = true
+        )
+        assertEquals(Pair(5, 5), nav)
+    }
 }
