@@ -666,4 +666,16 @@ class TextEditHelperTest {
             )
         )
     }
+
+    @Test
+    fun preservesSurrogatePairsDuringEmojiInsertionAndBackspace() {
+        val inserted = TextEditHelper.insertAtSelection("hi ", 3, 3, "🚀")
+        assertEquals("hi 🚀", inserted.newText)
+        assertEquals(5, inserted.cursorStart)
+
+        val deleted = TextEditHelper.backspaceAtSelection(inserted.newText, inserted.cursorStart, inserted.cursorEnd)
+        assertTrue(deleted.changed)
+        assertEquals("hi ", deleted.newText)
+        assertEquals(3, deleted.cursorStart)
+    }
 }
