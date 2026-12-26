@@ -44,7 +44,7 @@ Produces native binary, runs CTest unit tests, and builds `nethrlink_8.0.0_amd64
 ```bash
 ./scripts/build_windows.sh
 ```
-Builds Windows 7/10/11 (`x86_64`) and Windows 10 32-bit (`i686`) statically linked executables, Portable ZIPs, and MSIX staging layout in `dist/windows/`.
+Builds Windows (`x86_64`) and 32-bit (`i686`) statically linked executables, `NethrLink-Windows-x64-Portable.zip`, `NethrLink-Windows-x86-Portable.zip`, and `NethrLink-MSIX-Staging-x64.zip` in `dist/windows/`.
 
 ### 4. Build Android Companion App (`APK` & `AAB`)
 ```bash
