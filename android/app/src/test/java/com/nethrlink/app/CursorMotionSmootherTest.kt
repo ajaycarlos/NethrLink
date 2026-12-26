@@ -303,4 +303,15 @@ class CursorMotionSmootherTest {
         assertEquals(799f, maxPt.first, 0.01f)
         assertEquals(1339f, maxPt.second, 0.01f)
     }
+
+    @Test
+    fun orientationSwapUpdatesDisplayMetricsBoundsImmediately() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        smoother.setDisplayMetrics(1340, 800, 1.33125f)
+        smoother.updateTarget(65535, 65535, true)
+        val f = smoother.stepFrame(1_000_000_000L)
+        assertEquals(1339f, f.pxX, 0.01f)
+        assertEquals(799f, f.pxY, 0.01f)
+    }
 }
