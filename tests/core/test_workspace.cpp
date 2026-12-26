@@ -335,3 +335,10 @@ TEST_CASE("WorkspaceEngine maps 90-degree orientation and clamps boundary inputs
     REQUIRE(px == 0);
     REQUIRE(py == 799);
 }
+
+TEST_CASE("WorkspaceEngine explain_crossing_block reports clear reason for unmatched edges", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true});
+    const std::string reason = ws.explain_crossing_block("pc-0", 1925.0, 500.0);
+    REQUIRE_FALSE(reason.empty());
+}
