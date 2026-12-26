@@ -55,9 +55,9 @@ Produces `NethrLink-v7.5.0.apk` and `app-release.aab` in `dist/android/`.
 ## Quick Setup Guide
 
 1. **Install & Launch Desktop App** on Linux or Windows.
-2. **Install Android Companion App** (`NethrLink-v7.5.0.apk`) and complete the guided onboarding:
-   - Grant **Display over other apps** (for the Nether Portal cursor overlay).
+2. **Install Android Companion App** (`NethrLink-v7.5.0.apk`) and complete the guided setup:
+   - Grant **Display over other apps** (for the cursor overlay).
    - Enable **NethrLink Input Service** in Android Accessibility settings.
-   - Connect via **USB** (enable USB Debugging and accept RSA prompt) or **Wi-Fi** (scan QR code or enter 6-digit PIN).
-3. **Arrange Your Screens** on the 2D Workspace Canvas by dragging Android tiles against any monitor edge.
-4. **Cross the Portal!** Move your cursor past the linked edge to control Android, or press `Ctrl+Alt+Shift+Esc` anytime to immediately snap input back to your PC.
+   - Connect via **USB** (enable USB Debugging in Developer Options, accept the RSA prompt, and click Connect on Desktop).
+3. **Arrange Your Screens** in Display Arrangement by dragging Android tiles against any monitor edge.
+4. **Move Across Displays** past the linked edge to control Android, use desktop mouse buttons / smooth scrolling / `Ctrl+Wheel` pinch zoom / `Alt+Wheel` two-finger pan / keyboard shortcuts, or press `Ctrl+Alt+Shift+Esc` anytime to snap control back to your PC.
