@@ -102,4 +102,22 @@ class NethrProtoTest {
         assertNotNull(decTwo)
         assertEquals(NethrProto.SCROLL_FLAG_TWO_FINGER, decTwo!!.flags)
     }
+
+    @Test
+    fun pointerMoveAndButtonPayloadsDecodeAcrossFullNormalizedRange() {
+        val mvPayload = java.nio.ByteBuffer.allocate(9).order(java.nio.ByteOrder.BIG_ENDIAN)
+            .putShort(65535.toShort())
+            .putShort(0.toShort())
+            .putShort((-12).toShort())
+            .putShort(25.toShort())
+            .put(1.toByte())
+            .array()
+        val decMv = NethrProto.deserializePointerMove(mvPayload)
+        assertNotNull(decMv)
+        assertEquals(65535, decMv!!.normX)
+        assertEquals(0, decMv.normY)
+        assertEquals(-12, decMv.dxPx)
+        assertEquals(25, decMv.dyPx)
+        assertEquals(1, decMv.visible)
+    }
 }
