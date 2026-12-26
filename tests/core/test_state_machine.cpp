@@ -890,3 +890,18 @@ TEST_CASE("InputStateMachine filters non-finite scroll deltas safely", "[state]"
 
     REQUIRE(sm.on_scroll(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 120.0, false).empty());
 }
+
+TEST_CASE("InputStateMachine sets discrete wheel flag when discrete_wheel is true", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "tab", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 400.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 400.0);
+
+    auto wheel = sm.on_scroll(1.0, 0.0, 120.0, true);
+    REQUIRE(wheel.size() == 1);
+    REQUIRE((wheel[0].scroll_flags & 0x01) != 0);
+}
