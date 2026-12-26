@@ -11,25 +11,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Shared NethrLink design tokens aligned across Android (Material 3) and Desktop (SDL2/ImGui).
+ * Shared Obsidian Desk design tokens aligned across Android (Material 3) and Desktop (SDL2/ImGui).
  */
 object NethrColors {
-    val CanvasBg = Color(0xFF0D0E13)
-    val Surface1 = Color(0xFF151720)
-    val Surface2 = Color(0xFF1C1F2B)
-    val Surface3 = Color(0xFF252938)
-    val BorderSubtle = Color(0xFF2A2F42)
+    val CanvasBg = Color(0xFF09090B)
+    val Surface1 = Color(0xFF111114)
+    val Surface2 = Color(0xFF18181C)
+    val Surface3 = Color(0xFF222228)
+    val BorderSubtle = Color(0xFF27272D)
+    val BorderActive = Color(0xFF3F3F48)
 
-    val AccentViolet = Color(0xFF7C4DFF)
-    val AccentVioletHover = Color(0xFF946BFF)
-    val AccentMagenta = Color(0xFFC06BFF)
-    val SuccessEmerald = Color(0xFF2EE6A6)
-    val WarningAmber = Color(0xFFF5B742)
-    val ErrorCrimson = Color(0xFFF45B69)
+    val AccentPrimary = Color(0xFF3B82F6)
+    val AccentHover = Color(0xFF5293F8)
+    val SuccessEmerald = Color(0xFF34D399)
+    val WarningAmber = Color(0xFFEAB308)
+    val ErrorCrimson = Color(0xFFEF4444)
 
-    val TextPrimary = Color(0xFFF1F3F9)
-    val TextSecondary = Color(0xFFA0A6BA)
-    val TextMuted = Color(0xFF6E748B)
+    val TextPrimary = Color(0xFFEDEDEF)
+    val TextSecondary = Color(0xFF9A9AA4)
+    val TextMuted = Color(0xFF63636E)
 }
 
 object NethrLinks {
@@ -38,14 +38,14 @@ object NethrLinks {
 }
 
 private val NethrColorScheme = darkColorScheme(
-    primary = NethrColors.AccentViolet,
+    primary = NethrColors.AccentPrimary,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF261D45),
-    onPrimaryContainer = Color(0xFFE3D7FF),
-    secondary = NethrColors.AccentMagenta,
-    onSecondary = Color(0xFF1A0B2E),
+    primaryContainer = Color(0xFF182438),
+    onPrimaryContainer = Color(0xFFD6E6FF),
+    secondary = NethrColors.Surface3,
+    onSecondary = NethrColors.TextPrimary,
     tertiary = NethrColors.SuccessEmerald,
-    onTertiary = Color(0xFF062118),
+    onTertiary = Color(0xFF072318),
     background = NethrColors.CanvasBg,
     onBackground = NethrColors.TextPrimary,
     surface = NethrColors.Surface1,
