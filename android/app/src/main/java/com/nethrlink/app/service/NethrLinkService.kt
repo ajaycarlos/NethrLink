@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicLong
 class NethrLinkService : Service(), InputDispatchListener {
 
     companion object {
-        const val CHANNEL_ID = "nethrlink_portal_channel"
+        const val CHANNEL_ID = "nethrlink_usb_channel"
         const val TRANSFER_CHANNEL_ID = "nethrlink_transfer_channel"
         const val NOTIF_ID = 1001
         const val ACTION_DISCONNECT = "com.nethrlink.app.ACTION_DISCONNECT"
@@ -353,7 +353,7 @@ class NethrLinkService : Service(), InputDispatchListener {
     private fun createNotificationChannel() {
         val ch = NotificationChannel(
             CHANNEL_ID,
-            "NethrLink Portal Service",
+            "NethrLink USB Service",
             NotificationManager.IMPORTANCE_LOW
         )
         val txCh = NotificationChannel(
@@ -381,7 +381,7 @@ class NethrLinkService : Service(), InputDispatchListener {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("NethrLink Portal")
+            .setContentTitle("NethrLink")
             .setContentText(content)
             .setOngoing(true)
             .setContentIntent(openIntent)
