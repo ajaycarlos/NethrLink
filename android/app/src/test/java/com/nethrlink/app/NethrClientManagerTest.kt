@@ -670,4 +670,38 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun dispatchesPointerButtonDownAndUpSequenceInOrder() {
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = TestBridge(), usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val down = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                    .put(1.toByte()).put(1.toByte()).putShort(20000.toShort()).putShort(20000.toShort()).array()
+                val up = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
+                    .put(1.toByte()).put(0.toByte()).putShort(20000.toShort()).putShort(20000.toShort()).array()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_BUTTON, 1L, 100L, down))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_BUTTON, 2L, 101L, up))
+                out.flush()
+                val w = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w && listener.buttonEvents.size < 2) {
+                    Thread.sleep(15L)
+                }
+                assertEquals(listOf(Pair(1, true), Pair(1, false)), listener.buttonEvents.toList())
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
