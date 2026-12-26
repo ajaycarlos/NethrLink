@@ -683,4 +683,12 @@ class ScrollGestureHelperTest {
         assertTrue(bxRight > 30f)
         assertEquals(0f, byRight, 0.001f)
     }
+
+    @Test
+    fun scaleAxisPxScalesHorizontalNotchesSubLinearlyPastOneNotch() {
+        val one = ScrollGestureHelper.scaleAxisPx(120, 104f)
+        val four = ScrollGestureHelper.scaleAxisPx(480, 104f)
+        assertEquals(104f, one, 0.1f)
+        assertTrue(four > one * 2f && four < one * 4f)
+    }
 }
