@@ -283,3 +283,10 @@ TEST_CASE("WorkspaceEngine handles zero or invalid scale gracefully in coordinat
     REQUIRE(py >= 0);
     REQUIRE(py < 1340);
 }
+
+TEST_CASE("WorkspaceEngine find_screen returns null for unknown ID and non-null for active host", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true});
+    REQUIRE(ws.find_screen("pc-0") != nullptr);
+    REQUIRE(ws.find_screen("missing-id") == nullptr);
+}
