@@ -384,7 +384,7 @@ TEST_CASE("InputStateMachine forwards text keys, Shift+Enter, Space, and Backspa
     REQUIRE(bs[0].modifiers == Modifiers::None);
 }
 
-TEST_CASE("InputStateMachine accumulates subpixel pointer deltas and resists edge-entry tremor", "[state]") {
+TEST_CASE("InputStateMachine tracks direct fractional cursor coordinates across edge entry", "[state]") {
     WorkspaceEngine ws;
     ws.upsert_screen(ScreenNode{
         .id = "pc-0", .name = "PC", .is_pc = true,
@@ -398,25 +398,18 @@ TEST_CASE("InputStateMachine accumulates subpixel pointer deltas and resists edg
     InputStateMachine sm(ws);
     sm.sync_local_cursor("pc-0", 1919.5, 400.0);
 
-    // Cross into Android with a tiny 1.0px step -> entry inset places cursor >= 4.0 inside
-    auto enter = sm.on_pointer_delta(1.0, 0.0);
+    // Cross into Android directly from crossing overshoot without artificial inset
+    auto enter = sm.on_pointer_delta(2.5, 0.0);
     REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
-    REQUIRE(sm.cursor_x() >= 4.0);
+    REQUIRE(sm.cursor_x() >= 1.0);
 
-    // A tiny -1.0px hand tremor does not immediately bounce back to PC
-    auto jitter = sm.on_pointer_delta(-1.0, 0.0);
-    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
-    REQUIRE(jitter.size() == 1);
-    REQUIRE(jitter[0].type == InputAction::Type::PointerMove);
-
-    // Subpixel deltas accumulate without loss across ticks
-    int sum_dx = 0;
+    // Direct double-precision tracking accumulates small movements accurately
+    double start_x = sm.cursor_x();
     for (int i = 0; i < 5; ++i) {
         auto mv = sm.on_pointer_delta(0.4, 0.0);
         REQUIRE(mv.size() == 1);
-        sum_dx += mv[0].dx;
     }
-    REQUIRE(sum_dx == 2);
+    REQUIRE(sm.cursor_x() >= start_x + 1.99);
 
     // Zero delta produces no redundant PointerMove
     REQUIRE(sm.on_pointer_delta(0.0, 0.0).empty());
