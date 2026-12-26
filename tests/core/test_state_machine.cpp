@@ -586,3 +586,37 @@ TEST_CASE("InputStateMachine releases held modifiers and mouse buttons on Remote
     }
     REQUIRE(saw_release_all);
 }
+
+TEST_CASE("InputStateMachine supports double-click and live drag without coordinate drift", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
+        ScreenNode{.id = "tab-1", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 500.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 500.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    // Rapid double-click at identical target spot
+    for (int click = 0; click < 2; ++click) {
+        auto d = sm.on_mouse_button(MouseButton::Left, true);
+        auto u = sm.on_mouse_button(MouseButton::Left, false);
+        REQUIRE(d.size() == 1);
+        REQUIRE(u.size() == 1);
+        REQUIRE(d[0].norm_x == u[0].norm_x);
+        REQUIRE(d[0].norm_y == u[0].norm_y);
+    }
+
+    // Hold Left and drag across 25 delta steps
+    auto drag_start = sm.on_mouse_button(MouseButton::Left, true);
+    REQUIRE(drag_start[0].pressed == true);
+    for (int i = 0; i < 25; ++i) {
+        auto step = sm.on_pointer_delta(2.0, 1.5);
+        REQUIRE(step.size() == 1);
+        REQUIRE(step[0].type == InputAction::Type::PointerMove);
+    }
+    auto drag_end = sm.on_mouse_button(MouseButton::Left, false);
+    REQUIRE(drag_end[0].pressed == false);
+    REQUIRE(drag_end[0].px_x > drag_start[0].px_x + 40);
+}
