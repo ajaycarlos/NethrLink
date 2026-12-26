@@ -300,3 +300,14 @@ TEST_CASE("WorkspaceEngine handles device removal without leaving stale active s
     REQUIRE(ws.find_screen("adb:tmp") == nullptr);
     REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1925.0, 200.0).has_value());
 }
+
+TEST_CASE("WorkspaceEngine handles vertical clamping when crossing horizontally between mismatched heights", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right});
+    ws.upsert_screen(ScreenNode{.id = "adb:tall", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1600, .active_edges = Edge::Left});
+
+    auto cross = ws.evaluate_crossing("pc-0", 1922.0, 1070.0);
+    REQUIRE(cross.has_value());
+    REQUIRE(cross->target_logical_y >= 0.0);
+    REQUIRE(cross->target_logical_y < 1600.0);
+}
