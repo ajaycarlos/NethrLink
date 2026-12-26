@@ -767,4 +767,11 @@ class TextEditHelperTest {
         assertEquals("win20", history.popForWindow(20)!!.previousText)
         assertEquals(null, history.popForWindow(20))
     }
+
+    @Test
+    fun deleteForwardAtEndOfTextIsNoOp() {
+        val res = TextEditHelper.deleteForwardAtSelection("hello", 5, 5)
+        assertFalse(res.changed)
+        assertEquals("hello", res.newText)
+    }
 }
