@@ -46,6 +46,7 @@ struct InputAction {
     uint32_t unicode_cp = 0;
     bool reliable = false;
     bool discrete_wheel = false;
+    uint8_t scroll_flags = 0;
 };
 
 class InputStateMachine {
