@@ -640,4 +640,20 @@ class ScrollGestureHelperTest {
         assertTrue(res.outOfBounds)
         assertNull(res.segment)
     }
+
+    @Test
+    fun horizontalMomentumEngineTracksFastSwipeAndDecaysAfterLift() {
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+        var t = 1000L
+        repeat(5) {
+            engine.pushImpulse(deltaX = 60, deltaY = 0, nowMs = t, isDiscreteWheel = false)
+            engine.step(0.012f, nowMs = t)
+            t += 12L
+        }
+        val (vx, vy) = engine.currentVelocityPxPerSec()
+        assertTrue("Expected negative vx for +deltaX swipe, got $vx", vx < -500f)
+        assertEquals(0f, vy, 0.01f)
+        val coast = engine.step(0.016f, nowMs = t + 50L)
+        assertTrue(coast.dxPx < 0f && coast.active)
+    }
 }
