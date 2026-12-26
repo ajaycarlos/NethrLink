@@ -948,7 +948,7 @@ TEST_CASE("InputStateMachine clears residual scroll state when returning to Loca
     REQUIRE(sm.on_scroll(0.004, 0.0, 120.0, false).empty());
 
     // Push past left edge back to pc-0
-    sm.on_remote_pointer_delta(-50.0, 0.0);
+    sm.on_pointer_delta(-50.0, 0.0);
     REQUIRE(sm.owner() == ControlOwner::LocalPc);
     REQUIRE(sm.on_scroll(0.004, 0.0, 120.0, false).empty());
 }
