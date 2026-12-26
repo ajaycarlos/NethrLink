@@ -492,4 +492,15 @@ class ScrollGestureHelperTest {
         val reversed = tracker.wheelStepGain()
         assertTrue("Reversal should step back down ($reversed <= $rampUp)", reversed <= rampUp)
     }
+
+    @Test
+    fun scrollAccumulatorPreservesFractionalSubPixelRemainders() {
+        val acc = ScrollGestureHelper.ScrollAccumulator()
+        // Tiny sub-threshold deltas must accumulate until crossing minStepPx
+        acc.pushPixelDelta(0f, -0.3f)
+        assertEquals(null, acc.consumeStep(minStepPx = 1.0f))
+        acc.pushPixelDelta(0f, -0.9f)
+        val step = acc.consumeStep(minStepPx = 1.0f)
+        assertTrue("Accumulated delta should emit once >= 1.0px", step != null && step.second <= -1.0f)
+    }
 }
