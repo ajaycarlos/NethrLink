@@ -153,4 +153,16 @@ class AdbInputBridgeTest {
         assertEquals("KEY DOWN ${KeyEvent.KEYCODE_B} 0", mixed[2])
         assertEquals("KEY UP ${KeyEvent.KEYCODE_B} 0", mixed[3])
     }
+
+    @Test
+    fun buildsPointerCommandsAndRejectsInvalidActionsOrNonFiniteCoords() {
+        assertEquals("PTR DOWN 412.5 680.0", AdbInputBridge.buildPointerCommand("DOWN", 412.5f, 680f))
+        assertEquals("PTR MOVE 420.0 690.5", AdbInputBridge.buildPointerCommand("MOVE", 420f, 690.5f))
+        assertEquals("PTR UP 420.0 690.5", AdbInputBridge.buildPointerCommand("UP", 420f, 690.5f))
+        assertEquals("PTR CANCEL 420.0 690.5", AdbInputBridge.buildPointerCommand("CANCEL", 420f, 690.5f))
+
+        assertEquals(null, AdbInputBridge.buildPointerCommand("HOVER", 100f, 100f))
+        assertEquals(null, AdbInputBridge.buildPointerCommand("DOWN", Float.NaN, 100f))
+        assertEquals(null, AdbInputBridge.buildPointerCommand("UP", 100f, Float.POSITIVE_INFINITY))
+    }
 }

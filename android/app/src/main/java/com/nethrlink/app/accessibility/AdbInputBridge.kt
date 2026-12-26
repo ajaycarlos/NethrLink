@@ -4,6 +4,8 @@ import android.util.Log
 import com.nethrlink.app.proto.NethrProto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.io.PrintWriter
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -27,6 +29,7 @@ object AdbInputBridge {
     }
 
     private val bridgeActive = AtomicBoolean(false)
+    private val pointerInjectionSupported = AtomicBoolean(false)
     private val lastProbeMs = AtomicLong(0L)
     private val probeInFlight = AtomicBoolean(false)
     private val sessionEpoch = AtomicLong(1L)
@@ -38,6 +41,7 @@ object AdbInputBridge {
     fun resetSession() {
         sessionEpoch.incrementAndGet()
         lastProbeMs.set(0L)
+        pointerInjectionSupported.set(false)
         closePersistent()
     }
 
@@ -50,7 +54,10 @@ object AdbInputBridge {
                 lastProbeMs.set(System.currentTimeMillis())
                 val ok = probeSync()
                 bridgeActive.set(ok)
-                if (!ok) closePersistent()
+                if (!ok) {
+                    pointerInjectionSupported.set(false)
+                    closePersistent()
+                }
             } finally {
                 probeInFlight.set(false)
             }
@@ -61,6 +68,9 @@ object AdbInputBridge {
         refreshAvailabilityAsync(force = false)
         return bridgeActive.get()
     }
+
+    fun isPointerInjectionActive(): Boolean =
+        isBridgeActiveCached() && pointerInjectionSupported.get()
 
     suspend fun isBridgeAvailable(): Boolean = withContext(Dispatchers.IO) {
         val ok = probeSync()
@@ -172,6 +182,40 @@ object AdbInputBridge {
         return true
     }
 
+    internal fun buildPointerCommand(action: String, pxX: Float, pxY: Float): String? {
+        if (!pxX.isFinite() || !pxY.isFinite()) return null
+        if (action != "DOWN" && action != "MOVE" && action != "UP" && action != "CANCEL") return null
+        return String.format(Locale.US, "PTR %s %.1f %.1f", action, pxX, pxY)
+    }
+
+    /**
+     * Dispatches a scrcpy-style native `MotionEvent` touch (`DOWN` / `MOVE` / `UP` / `CANCEL`)
+     * over the ADB shell daemon when protocol v2 is active.
+     */
+    fun dispatchPointerEvent(
+        action: String,
+        pxX: Float,
+        pxY: Float,
+        onFallback: () -> Unit
+    ): Boolean {
+        if (!isPointerInjectionActive()) return false
+        val cmd = buildPointerCommand(action, pxX, pxY) ?: return true
+
+        val epoch = sessionEpoch.get()
+        executor.execute {
+            if (epoch != sessionEpoch.get()) return@execute
+            if (!sendLineSync(cmd)) {
+                Log.w(TAG, "Bridge pointer command failed ($cmd); falling back to Accessibility")
+                bridgeActive.set(false)
+                pointerInjectionSupported.set(false)
+                if (epoch == sessionEpoch.get()) {
+                    onFallback()
+                }
+            }
+        }
+        return true
+    }
+
     internal fun buildScrollCommand(pxX: Float, pxY: Float, hScrollNotches: Float, vScrollNotches: Float): String? {
         if (!pxX.isFinite() || !pxY.isFinite() || !hScrollNotches.isFinite() || !vScrollNotches.isFinite()) {
             return null
@@ -232,10 +276,17 @@ object AdbInputBridge {
         return try {
             Socket().use { s ->
                 s.tcpNoDelay = true
+                s.soTimeout = 120
                 s.connect(InetSocketAddress("127.0.0.1", BRIDGE_PORT), 80)
+                val w = PrintWriter(s.getOutputStream(), true)
+                val r = BufferedReader(InputStreamReader(s.getInputStream()))
+                w.println("PING")
+                val reply = runCatching { r.readLine() }.getOrNull()
+                pointerInjectionSupported.set(reply == "PONG 2")
                 true
             }
         } catch (_: Exception) {
+            pointerInjectionSupported.set(false)
             false
         }
     }

@@ -14,6 +14,7 @@ import java.io.InputStreamReader
 import java.io.PrintWriter
 import java.lang.reflect.Method
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.Executors
@@ -28,20 +29,35 @@ import java.util.concurrent.Executors
  */
 object NethrInputDaemon {
     private const val BRIDGE_PORT = 55129
+    private const val DAEMON_PROTOCOL_VERSION = 2
     private const val INJECT_INPUT_EVENT_MODE_ASYNC = 0
 
     @Volatile
     private var running = true
+
+    @Volatile
+    private var activeServerSocket: ServerSocket? = null
 
     private val injector: InputInjector by lazy { InputInjector() }
     private val keyCharMap: KeyCharacterMap by lazy {
         KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD)
     }
 
+    private val pointerLock = Any()
+    private var pointerIsDown = false
+    private var pointerDownTimeMs = 0L
+    private var lastPointerX = 0f
+    private var lastPointerY = 0f
+
     @JvmStatic
     fun main(args: Array<String>) {
         // Touch injector lazily on startup so Binder handles initialize early.
         injector
+        if (args.contains("--ensure-v2")) {
+            if (!ensureReplaceLegacyDaemon()) {
+                return
+            }
+        }
         val server = try {
             ServerSocket(BRIDGE_PORT, 8, InetAddress.getByName("127.0.0.1")).apply {
                 reuseAddress = true
@@ -50,6 +66,7 @@ object NethrInputDaemon {
             // Another daemon instance is already bound on 127.0.0.1:55129.
             return
         }
+        activeServerSocket = server
 
         val pool = Executors.newCachedThreadPool { r ->
             Thread(r, "NethrDaemonClient").apply { isDaemon = true }
@@ -64,6 +81,7 @@ object NethrInputDaemon {
                 pool.execute { handleClient(client) }
             }
         } finally {
+            activeServerSocket = null
             runCatching { server.close() }
             pool.shutdownNow()
         }
@@ -78,16 +96,46 @@ object NethrInputDaemon {
                 val line = reader.readLine() ?: break
                 if (line.isEmpty()) continue
                 if (line == "PING") {
-                    writer.println("PONG")
+                    writer.println("PONG $DAEMON_PROTOCOL_VERSION")
+                    continue
+                }
+                if (line == "CAPS") {
+                    writer.println("CAPS PTR SCROLL KEY TEXT")
                     continue
                 }
                 if (line == "QUIT") {
                     running = false
+                    runCatching { activeServerSocket?.close() }
                     break
                 }
                 processCommand(line)
             }
         }
+    }
+
+    private fun ensureReplaceLegacyDaemon(): Boolean {
+        val status = runCatching {
+            Socket().use { s ->
+                s.tcpNoDelay = true
+                s.soTimeout = 150
+                s.connect(InetSocketAddress("127.0.0.1", BRIDGE_PORT), 120)
+                val w = PrintWriter(s.getOutputStream(), true)
+                val r = BufferedReader(InputStreamReader(s.getInputStream()))
+                w.println("PING")
+                val reply = r.readLine()
+                if (reply == "PONG $DAEMON_PROTOCOL_VERSION") {
+                    return false
+                }
+                w.println("QUIT")
+                true
+            }
+        }.getOrDefault(true)
+        if (status) {
+            // Unblock legacy server.accept() loops that didn't close ServerSocket on QUIT.
+            runCatching { Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", BRIDGE_PORT), 60) } }
+            runCatching { Thread.sleep(120L) }
+        }
+        return status
     }
 
     internal fun processCommand(line: String): Boolean {
@@ -97,6 +145,7 @@ object NethrInputDaemon {
             "KEY" -> handleKey(parts)
             "TEXT" -> handleText(line.removePrefix("TEXT "))
             "SCROLL" -> handleScroll(parts)
+            "PTR" -> handlePointer(parts)
             else -> false
         }
     }
@@ -144,6 +193,94 @@ object NethrInputDaemon {
         return injector.inject(multi)
     }
 
+    private fun handlePointer(parts: List<String>): Boolean {
+        if (parts.size < 4) return false
+        val actionStr = parts[1]
+        val x = parts[2].toFloatOrNull() ?: return false
+        val y = parts[3].toFloatOrNull() ?: return false
+        if (!x.isFinite() || !y.isFinite()) return false
+
+        synchronized(pointerLock) {
+            val now = SystemClock.uptimeMillis()
+            return when (actionStr) {
+                "DOWN" -> {
+                    if (pointerIsDown) {
+                        injectFingerTouch(pointerDownTimeMs, now, MotionEvent.ACTION_CANCEL, lastPointerX, lastPointerY, 0f)
+                    }
+                    pointerDownTimeMs = now
+                    pointerIsDown = true
+                    lastPointerX = x
+                    lastPointerY = y
+                    injectFingerTouch(pointerDownTimeMs, now, MotionEvent.ACTION_DOWN, x, y, 1f)
+                }
+                "MOVE" -> {
+                    if (!pointerIsDown) return true
+                    lastPointerX = x
+                    lastPointerY = y
+                    injectFingerTouch(pointerDownTimeMs, now, MotionEvent.ACTION_MOVE, x, y, 1f)
+                }
+                "UP" -> {
+                    if (!pointerIsDown) return true
+                    pointerIsDown = false
+                    lastPointerX = x
+                    lastPointerY = y
+                    injectFingerTouch(pointerDownTimeMs, now, MotionEvent.ACTION_UP, x, y, 0f)
+                }
+                "CANCEL" -> {
+                    if (!pointerIsDown) return true
+                    pointerIsDown = false
+                    injectFingerTouch(pointerDownTimeMs, now, MotionEvent.ACTION_CANCEL, lastPointerX, lastPointerY, 0f)
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun injectFingerTouch(
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+        x: Float,
+        y: Float,
+        pressure: Float
+    ): Boolean {
+        val props = arrayOf(
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        )
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                this.x = x
+                this.y = y
+                this.pressure = pressure
+                this.size = 1f
+            }
+        )
+        val ev = MotionEvent.obtain(
+            downTime,
+            eventTime,
+            action,
+            1,
+            props,
+            coords,
+            0,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0
+        )
+        return try {
+            injector.inject(ev)
+        } finally {
+            ev.recycle()
+        }
+    }
+
     private fun handleScroll(parts: List<String>): Boolean {
         if (parts.size < 5) return false
         val x = parts[1].toFloatOrNull() ?: return false
@@ -153,6 +290,9 @@ object NethrInputDaemon {
         if (!x.isFinite() || !y.isFinite() || !hScroll.isFinite() || !vScroll.isFinite()) return false
 
         val now = SystemClock.uptimeMillis()
+        val downTime = synchronized(pointerLock) {
+            if (pointerIsDown) pointerDownTimeMs else now
+        }
         val props = arrayOf(
             MotionEvent.PointerProperties().apply {
                 id = 0
@@ -168,7 +308,7 @@ object NethrInputDaemon {
             }
         )
         val ev = MotionEvent.obtain(
-            now,
+            downTime,
             now,
             MotionEvent.ACTION_SCROLL,
             1,
