@@ -339,3 +339,14 @@ TEST_CASE("NethrProto FrameDecoder handles fragmented two-part packet delivery",
     REQUIRE_FALSE(err);
     REQUIRE(out.header.seq == 9);
 }
+
+TEST_CASE("NethrProto FrameDecoder flags error on corrupted magic bytes", "[proto]") {
+    auto wire = proto::encode_packet(proto::MsgType::Heartbeat, 1, 1, {});
+    wire[0] = 0x00;
+    proto::FrameDecoder dec;
+    dec.push_bytes(wire);
+    proto::Packet out;
+    bool err = false;
+    REQUIRE_FALSE(dec.next_packet(out, err));
+    REQUIRE(err);
+}
