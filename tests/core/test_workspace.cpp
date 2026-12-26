@@ -366,3 +366,12 @@ TEST_CASE("WorkspaceEngine normalized coordinates span 0 to 65535 at extremes", 
     REQUIRE(nx == 65535);
     REQUIRE(ny == 65535);
 }
+
+TEST_CASE("WorkspaceEngine upsert_screen updates existing screen geometry in place", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "adb:tab", .is_pc = false, .x = 1920.0, .width_px = 800, .height_px = 1340, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:tab", .is_pc = false, .x = 2560.0, .width_px = 800, .height_px = 1340, .connected = true});
+    const ScreenNode* found = ws.find_screen("adb:tab");
+    REQUIRE(found != nullptr);
+    REQUIRE(found->x == Catch::Approx(2560.0));
+}
