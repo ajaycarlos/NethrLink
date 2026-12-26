@@ -215,48 +215,6 @@ void DesktopApp::drain_ui_tasks() {
     }
 }
 
-void DesktopApp::regenerate_pairing() {
-    std::array<uint8_t, 12> tok{};
-    crypto::random_bytes(tok);
-    pairing_.pin = crypto::generate_pin();
-    pairing_.session_token_hex = crypto::to_hex(tok);
-    std::string ip = net_.current_local_ip();
-    if (ip.empty() || ip == "127.0.0.1") {
-        ip = NetTransportServer::detect_local_lan_ip();
-    }
-    pairing_.local_ip = ip;
-    pairing_.tcp_port = net_.bound_tcp_port() > 0 ? net_.bound_tcp_port() : 55123;
-    pairing_.udp_port = net_.bound_udp_port() > 0 ? net_.bound_udp_port() : 55124;
-    pairing_.qr_uri = crypto::build_pairing_uri(
-        pairing_.local_ip, pairing_.tcp_port, pairing_.pin, pairing_.session_token_hex
-    );
-    net_.update_pairing(pairing_);
-}
-
-void DesktopApp::sync_pairing_endpoint() {
-    std::string live_ip = net_.current_local_ip();
-    if (live_ip.empty() || live_ip == "127.0.0.1") {
-        live_ip = NetTransportServer::detect_local_lan_ip();
-    }
-    const uint16_t live_tcp = net_.bound_tcp_port() > 0 ? net_.bound_tcp_port() : pairing_.tcp_port;
-    const uint16_t live_udp = net_.bound_udp_port() > 0 ? net_.bound_udp_port() : pairing_.udp_port;
-    if (live_ip != pairing_.local_ip || live_tcp != pairing_.tcp_port || live_udp != pairing_.udp_port) {
-        pairing_.local_ip = live_ip;
-        pairing_.tcp_port = live_tcp;
-        pairing_.udp_port = live_udp;
-        pairing_.qr_uri = crypto::build_pairing_uri(
-            pairing_.local_ip, pairing_.tcp_port, pairing_.pin, pairing_.session_token_hex
-        );
-        net_.update_pairing(pairing_);
-    }
-}
-
-void DesktopApp::refresh_firewall_status() {
-    const uint16_t tcp_p = net_.bound_tcp_port() > 0 ? net_.bound_tcp_port() : pairing_.tcp_port;
-    const uint16_t udp_p = net_.bound_udp_port() > 0 ? net_.bound_udp_port() : pairing_.udp_port;
-    firewall_status_ = NetTransportServer::check_firewall_status(tcp_p, udp_p);
-}
-
 void DesktopApp::update_tray_indicator() {
     if (!tray_) return;
     if (state_machine_.owner() == ControlOwner::RemoteAndroid) {
@@ -707,9 +665,8 @@ int DesktopApp::run() {
         log_verbose("System tray initialization unavailable; continuing with main window.");
     }
 
-    // Initialize Pairing & Networking
-    regenerate_pairing();
-    NetCallbacks net_cbs;
+    // Initialize wired USB transport
+    UsbTransportCallbacks net_cbs;
     net_cbs.on_device_connected = [this](const ManagedDevice& dev) {
         enqueue_ui_task([this, dev]() {
             bool found = false;
@@ -890,21 +847,13 @@ int DesktopApp::run() {
             }
         });
     };
-    net_.start(pairing_, net_cbs);
-    sync_pairing_endpoint();
-    refresh_firewall_status();
-    log_verbose("NetTransportServer started (tcp=%u udp=%u ip=%s)", net_.bound_tcp_port(), net_.bound_udp_port(), pairing_.local_ip.c_str());
+    net_.start(net_cbs);
+    log_verbose("UsbTransportServer started (wired USB/ADB mode)");
 
     // Start ADB polling
     adb_.start([this](std::vector<ManagedDevice> usb_list) {
         enqueue_ui_task([this, usb_list = std::move(usb_list)]() {
-            // Merge USB list with active Wi-Fi devices
             std::vector<ManagedDevice> merged;
-            for (const auto& existing : devices_) {
-                if (existing.transport == TransportType::Wifi && existing.connected) {
-                    merged.push_back(existing);
-                }
-            }
             for (auto usb : usb_list) {
                 for (const auto& existing : devices_) {
                     if (existing.id == usb.id) {
@@ -934,7 +883,6 @@ int DesktopApp::run() {
     ui_actions.on_disconnect_device = [this](const std::string& id) { disconnect_device(id); };
     ui_actions.on_rotate_device = [this](const std::string& id) { rotate_device(id); };
     ui_actions.on_refresh_adb = [this]() { adb_.trigger_scan_now(); };
-    ui_actions.on_regenerate_pin = [this]() { regenerate_pairing(); };
     ui_actions.on_panic_reclaim = [this]() {
         auto pc_id = workspace_.screens().empty() ? std::string("pc-0") : workspace_.screens().front().id;
         handle_input_actions(state_machine_.trigger_panic_reclaim(pc_id));
@@ -974,32 +922,6 @@ int DesktopApp::run() {
                 if (d.connected) net_.send_clipboard(d.id, clip);
             }
         }
-    };
-    ui_actions.on_copy_firewall_cmd = [this]() {
-        if (!firewall_status_.fix_command.empty()) {
-            SDL_SetClipboardText(firewall_status_.fix_command.c_str());
-            firewall_feedback_ = "Command copied to clipboard.";
-        }
-    };
-    ui_actions.on_fix_firewall = [this]() {
-        if (firewall_fix_running_.exchange(true)) return;
-        const uint16_t tcp_p = pairing_.tcp_port;
-        const uint16_t udp_p = pairing_.udp_port;
-        firewall_feedback_ = "Waiting for authentication...";
-        std::thread([this, tcp_p, udp_p]() {
-            std::string msg;
-            bool ok = NetTransportServer::try_allow_firewall_ports(tcp_p, udp_p, msg);
-            enqueue_ui_task([this, ok, msg]() {
-                firewall_fix_running_.store(false);
-                firewall_feedback_ = msg;
-                if (ok) {
-                    firewall_status_.rule_known_allowed = true;
-                    firewall_status_.summary = msg;
-                } else {
-                    refresh_firewall_status();
-                }
-            });
-        }).detach();
     };
     ui_actions.on_copy_releases_url = [this]() {
         SDL_SetClipboardText(ui::kGithubReleasesUrl);
@@ -1156,29 +1078,11 @@ int DesktopApp::run() {
                     os_file_drag_active_, &tile_hitboxes_
                 );
 
-                if (config_.show_pairing_modal) {
-                    const auto now_tp = std::chrono::steady_clock::now();
-                    if (now_tp - last_endpoint_refresh_ >= std::chrono::milliseconds(1500)) {
-                        last_endpoint_refresh_ = now_tp;
-                        sync_pairing_endpoint();
-                        refresh_firewall_status();
-                    }
-                }
-                ui::render_pairing_modal(
-                    config_.show_pairing_modal,
-                    pairing_,
-                    firewall_status_,
-                    firewall_feedback_,
-                    firewall_fix_running_.load(),
-                    fonts,
-                    ui_actions
-                );
                 ui::render_usb_assistant_modal(config_.show_usb_assistant, adb_.adb_available(), devices_, fonts, ui_actions);
                 ui::render_releases_qr_modal(config_.show_releases_qr_modal, releases_copy_feedback_, fonts, ui_actions);
                 ui::render_onboarding_modal(
                     config_.show_onboarding_modal,
                     adb_.adb_available(),
-                    firewall_status_,
                     releases_copy_feedback_,
                     config_,
                     fonts,
