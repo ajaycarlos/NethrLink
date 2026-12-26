@@ -42,4 +42,10 @@ class AccessibilityStatusTest {
         assertTrue(NethrAccessibilityService.isEnabledInSettingsString(single, pkg, svc))
         assertTrue(NethrAccessibilityService.isEnabledInSettingsString(end, pkg, svc))
     }
+
+    @Test
+    fun `rejects partial prefix lookalike package names`() {
+        val tricky = "com.nethrlink.app2/$svc:my.$pkg/.accessibility.NethrAccessibilityService"
+        assertFalse(NethrAccessibilityService.isEnabledInSettingsString(tricky, pkg, svc))
+    }
 }
