@@ -322,3 +322,16 @@ TEST_CASE("WorkspaceEngine handles 270-degree display rotation bounds accurately
     REQUIRE(px == 670);
     REQUIRE(py == 400);
 }
+
+TEST_CASE("WorkspaceEngine maps 90-degree orientation and clamps boundary inputs", "[workspace]") {
+    ScreenNode tab{.id = "adb:rot90", .is_pc = false, .width_px = 800, .height_px = 1340, .dpi_scale = 2.0, .orientation = Orientation::Deg90};
+    REQUIRE(tab.oriented_width_px() == 1340);
+    REQUIRE(tab.oriented_height_px() == 800);
+    REQUIRE(tab.logical_width() == Catch::Approx(670.0));
+    REQUIRE(tab.logical_height() == Catch::Approx(400.0));
+    int px = 0, py = 0;
+    uint16_t nx = 0, ny = 0;
+    WorkspaceEngine::logical_to_device_coords(tab, -50.0, 9999.0, px, py, nx, ny);
+    REQUIRE(px == 0);
+    REQUIRE(py == 799);
+}
