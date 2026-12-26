@@ -216,4 +216,11 @@ b	c"))
         )
         assertTrue(unknownUp.isEmpty())
     }
+
+    @Test
+    fun buildsTextCommandsForMixedAsciiAndEmoji() {
+        val cmds = AdbInputBridge.buildTextCommands("ok🚀")
+        assertEquals(5, cmds.size)
+        assertEquals("TEXT 🚀", cmds[4])
+    }
 }
