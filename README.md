@@ -1,6 +1,6 @@
 # NethrLink
 
-> Cross-device cursor & keyboard portal connecting your PC (Linux / Windows) with one or more Android devices over USB (ADB) and Wi-Fi (mDNS + encrypted TCP/UDP).
+> Cross-device wired USB (ADB) input bridge connecting your Linux or Windows PC with one or more Android devices.
 
 ![NethrLink](assets/store/play/feature_graphic_1024x500.png)
 
