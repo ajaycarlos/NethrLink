@@ -173,4 +173,9 @@ class AdbInputBridgeTest {
         val cmdNeg = AdbInputBridge.buildScrollCommand(400f, 670f, -1.25f, 0f)
         assertEquals("SCROLL 400.0 670.0 -1.2500 0.0000", cmdNeg)
     }
+
+    @Test
+    fun rejectsSubThresholdMicroScrollCommands() {
+        assertEquals(null, AdbInputBridge.buildScrollCommand(400f, 670f, 0.00001f, -0.00001f))
+    }
 }
