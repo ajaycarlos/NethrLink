@@ -749,4 +749,33 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun dispatchesReleaseAllPacketDirectlyToListener() {
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = TestBridge(), usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.RELEASE_ALL, 1L, 100L))
+                out.flush()
+                val w = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w && listener.releases.get() == 0) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(listener.releases.get() >= 1)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
