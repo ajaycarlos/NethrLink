@@ -272,3 +272,14 @@ TEST_CASE("WorkspaceEngine snap_to_nearest_edge snaps adjacent tablet cleanly", 
     REQUIRE(snapped != nullptr);
     REQUIRE(snapped->x == Catch::Approx(1920.0));
 }
+
+TEST_CASE("WorkspaceEngine handles zero or invalid scale gracefully in coordinate mapping", "[workspace]") {
+    ScreenNode node{.id = "adb:zero", .width_px = 800, .height_px = 1340, .dpi_scale = 0.0};
+    int px = -1, py = -1;
+    uint16_t nx = 1, ny = 1;
+    WorkspaceEngine::logical_to_device_coords(node, 400.0, 670.0, px, py, nx, ny);
+    REQUIRE(px >= 0);
+    REQUIRE(px < 800);
+    REQUIRE(py >= 0);
+    REQUIRE(py < 1340);
+}
