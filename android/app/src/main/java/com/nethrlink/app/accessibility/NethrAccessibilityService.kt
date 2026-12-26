@@ -871,19 +871,23 @@ class NethrAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun cancelActiveScrollGesture() {
-        scrollGestureEpoch++
-        mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
+    private fun cancelAdbScrollStream() {
         if (adbScrollFrameScheduled) {
             runCatching { Choreographer.getInstance().removeFrameCallback(adbScrollFrameCallback) }
             adbScrollFrameScheduled = false
         }
         adbLastScrollFrameNs = 0L
-        scrollLastPumpNs = 0L
         momentumEngine.stop()
+        adbScrollAccumulator.reset()
+    }
+
+    private fun cancelActiveScrollGesture() {
+        scrollGestureEpoch++
+        mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
+        cancelAdbScrollStream()
+        scrollLastPumpNs = 0L
         scrollVelocityTracker.reset()
         scrollAccumulator.reset()
-        adbScrollAccumulator.reset()
         activeScrollStroke = null
         scrollStrokeInFlight = false
         pendingScrollReanchor = false
