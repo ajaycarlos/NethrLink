@@ -239,3 +239,18 @@ TEST_CASE("WorkspaceEngine handles Top and Bottom monitor edge transitions", "[w
     REQUIRE(back_pc->target_id == "pc-0");
     REQUIRE(back_pc->crossed_edge == Edge::Top);
 }
+
+TEST_CASE("WorkspaceEngine handles mixed orientation multi-device chains", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Left | Edge::Right});
+    ws.upsert_screen(ScreenNode{.id = "adb:left", .is_pc = false, .connected = true, .x = -600.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 800.0 / 600.0, .active_edges = Edge::Right});
+    ws.upsert_screen(ScreenNode{.id = "adb:right", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 1340, .height_px = 800, .active_edges = Edge::Left});
+
+    auto go_left = ws.evaluate_crossing("pc-0", -2.0, 400.0);
+    REQUIRE(go_left.has_value());
+    REQUIRE(go_left->target_id == "adb:left");
+
+    auto go_right = ws.evaluate_crossing("pc-0", 1922.0, 400.0);
+    REQUIRE(go_right.has_value());
+    REQUIRE(go_right->target_id == "adb:right");
+}
