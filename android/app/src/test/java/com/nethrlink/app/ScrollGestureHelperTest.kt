@@ -517,4 +517,20 @@ class ScrollGestureHelperTest {
         assertTrue(shortDur in 4L..300L)
         assertTrue(longDur >= shortDur)
     }
+
+    @Test
+    fun momentumPhysicsEngineCancelsHorizontalVelocityOnImmediateReversal() {
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+        var t = 1000L
+        repeat(5) {
+            engine.pushImpulse(deltaX = -90, deltaY = 0, nowMs = t, isDiscreteWheel = false)
+            t += 16L
+        }
+        val (vx1, _) = engine.currentVelocityPxPerSec()
+        assertTrue("Expected positive horizontal drag velocity, got $vx1", vx1 > 100f)
+
+        engine.pushImpulse(deltaX = 120, deltaY = 0, nowMs = t + 16L, isDiscreteWheel = false)
+        val (vx2, _) = engine.currentVelocityPxPerSec()
+        assertTrue("Horizontal velocity should reverse cleanly ($vx2 <= $vx1)", vx2 < vx1)
+    }
 }
