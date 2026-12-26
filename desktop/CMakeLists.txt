@@ -66,7 +66,7 @@ set(DESKTOP_SOURCES
     src/main.cpp
     src/app.cpp
     src/net/adb_manager.cpp
-    src/net/wifi_transport.cpp
+    src/net/usb_transport.cpp
     src/ui/theme.cpp
     src/ui/canvas_view.cpp
     src/ui/panels.cpp
