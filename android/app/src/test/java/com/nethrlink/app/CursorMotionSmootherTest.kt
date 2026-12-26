@@ -282,4 +282,16 @@ class CursorMotionSmootherTest {
         val hs2 = smoother.currentHotspotPx()
         assertEquals(hs1 * 2.5f, hs2, 0.01f)
     }
+
+    @Test
+    fun normToPxMapsOriginAndCenterAccurately() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        val origin = smoother.normToPx(0, 0)
+        assertEquals(0f, origin.first, 0.01f)
+        assertEquals(0f, origin.second, 0.01f)
+        val center = smoother.normToPx(32768, 32768)
+        assertEquals(400f, center.first, 1.0f)
+        assertEquals(670f, center.second, 1.0f)
+    }
 }
