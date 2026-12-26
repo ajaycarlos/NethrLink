@@ -26,10 +26,8 @@ import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -61,7 +59,6 @@ fun OnboardingScreen(
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit = {},
-    onScanQrAndFinish: () -> Unit,
     onFinish: () -> Unit
 ) {
     val pageCount = 4
@@ -125,7 +122,7 @@ fun OnboardingScreen(
                                 onRequestAccessibility = onRequestAccessibility,
                                 onOpenAppInfo = onOpenAppInfo
                             )
-                            3 -> ConnectStep(onScanQrAndFinish = onScanQrAndFinish)
+                            3 -> ConnectStep()
                         }
                     }
                 }
@@ -244,7 +241,7 @@ private fun WelcomeStep() {
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Use your computer's mouse, keyboard, and clipboard seamlessly on this Android device—over Wi-Fi or USB.",
+            text = "Use your computer's mouse, keyboard, and clipboard seamlessly on this Android device over a wired USB cable.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
@@ -256,9 +253,9 @@ private fun WelcomeStep() {
                 subtitle = "Glide off your PC monitor edge to tap, drag, scroll smoothly, and type."
             )
             FeatureHighlightRow(
-                icon = Icons.Default.Wifi,
-                title = "Encrypted Wi-Fi or Instant USB",
-                subtitle = "Pair wirelessly with a QR code or plug in via USB cable."
+                icon = Icons.Default.Usb,
+                title = "Direct Wired USB (ADB)",
+                subtitle = "Plug in a USB cable with USB Debugging enabled for instant response."
             )
         }
     }
@@ -344,57 +341,22 @@ private fun PermissionsStep(
 }
 
 @Composable
-private fun ConnectStep(onScanQrAndFinish: () -> Unit) {
+private fun ConnectStep() {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Step 3: Connect to Your PC",
+            text = "Step 3: Connect via USB",
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Open NethrLink Desktop on your computer and link over the same Wi-Fi network or a USB cable.",
+            text = "Open NethrLink Desktop on your computer and link over a USB cable with ADB Debugging enabled.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
-
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = NethrColors.Surface1,
-            border = BorderStroke(1.dp, NethrColors.BorderSubtle),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, tint = NethrColors.AccentMagenta)
-                    Column {
-                        Text("Wireless (Wi-Fi)", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            "Click \"Pair Wi-Fi\" on your PC and scan the QR code or enter the 6-digit PIN.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-                Button(
-                    onClick = onScanQrAndFinish,
-                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentViolet),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scan Desktop Pairing QR", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
 
         Surface(
             shape = RoundedCornerShape(16.dp),
