@@ -324,4 +324,46 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun disconnectPacketClearsSessionAndResetsCursorState() {
+        val listener = TestListener()
+        val manager = NethrClientManager(
+            listener = listener,
+            bridge = TestBridge(),
+            usbListenPort = 0
+        )
+        try {
+            manager.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(20L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val connDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(manager.uiState.value.connected)
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.DISCONNECT, 1L, 1000L))
+                out.flush()
+
+                val discDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < discDeadline && manager.uiState.value.connected) {
+                    Thread.sleep(15L)
+                }
+                assertFalse(manager.uiState.value.connected)
+                assertTrue(listener.releases.get() >= 1)
+                assertEquals(Triple(0, 0, false), listener.cursorHistory.last())
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
