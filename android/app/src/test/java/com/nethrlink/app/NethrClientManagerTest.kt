@@ -455,4 +455,55 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun keyEventAndReleaseAllPacketsDispatchCleanlyOverUsbSession() {
+        val listener = TestListener()
+        val receivedKeys = CopyOnWriteArrayList<NethrProto.KeyEventPayload>()
+        val keyListener = object : InputDispatchListener by listener {
+            override fun onKeyEvent(ev: NethrProto.KeyEventPayload) {
+                receivedKeys.add(ev)
+            }
+        }
+        val manager = NethrClientManager(
+            listener = keyListener,
+            bridge = TestBridge(),
+            usbListenPort = 0
+        )
+        try {
+            manager.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(20L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val keyPayload = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.BIG_ENDIAN)
+                    .putShort(0x06.toShort()) // HID 'C'
+                    .put(1.toByte())
+                    .put(com.nethrlink.app.accessibility.KeyShortcutMapper.MOD_CTRL.toByte())
+                    .putInt('c'.code)
+                    .array()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.KEY_EVENT, 1L, 100L, keyPayload))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.RELEASE_ALL, 2L, 101L))
+                out.flush()
+
+                val rxDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < rxDeadline && (receivedKeys.isEmpty() || listener.releases.get() == 0)) {
+                    Thread.sleep(15L)
+                }
+                assertEquals(1, receivedKeys.size)
+                assertEquals(0x06, receivedKeys[0].keyCode)
+                assertEquals(com.nethrlink.app.accessibility.KeyShortcutMapper.MOD_CTRL, receivedKeys[0].modifiers)
+                assertTrue(listener.releases.get() >= 1)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
