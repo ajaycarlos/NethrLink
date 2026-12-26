@@ -169,7 +169,7 @@ TEST_CASE("PointerScrollPayload round-trips discrete wheel flag and decodes lega
 }
 
 TEST_CASE("NethrProto FrameDecoder flags malformed magic and decodes valid back-to-back packets", "[proto]") {
-    std::vector<uint8_t> junk = {0x00, 0xFF, 0x12, 0x34};
+    std::vector<uint8_t> junk(24, 0xFF);
     proto::FrameDecoder bad_dec;
     bad_dec.push_bytes(junk);
     proto::Packet out_pkt;
