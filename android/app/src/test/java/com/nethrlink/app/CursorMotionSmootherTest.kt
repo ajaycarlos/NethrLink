@@ -294,4 +294,13 @@ class CursorMotionSmootherTest {
         assertEquals(400f, center.first, 1.0f)
         assertEquals(670f, center.second, 1.0f)
     }
+
+    @Test
+    fun clampAppliesUpperBoundOnOversizedNormalizedInputs() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        val maxPt = smoother.normToPx(99999, 99999)
+        assertEquals(799f, maxPt.first, 0.01f)
+        assertEquals(1339f, maxPt.second, 0.01f)
+    }
 }
