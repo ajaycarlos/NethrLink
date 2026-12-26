@@ -481,4 +481,15 @@ class ScrollGestureHelperTest {
         assertTrue(wheelTimeout > touchpadTimeout)
         assertTrue(touchpadTimeout >= 40L)
     }
+
+    @Test
+    fun wheelVelocityTrackerResetsConsecutiveStreakWhenDirectionReverses() {
+        val tracker = ScrollGestureHelper.ScrollVelocityTracker()
+        tracker.recordCanonicalSample(0, -120, 1000L, isDiscreteWheel = true)
+        tracker.recordCanonicalSample(0, -120, 1030L, isDiscreteWheel = true)
+        val rampUp = tracker.wheelStepGain()
+        tracker.recordCanonicalSample(0, 120, 1055L, isDiscreteWheel = true)
+        val reversed = tracker.wheelStepGain()
+        assertTrue("Reversal should step back down ($reversed <= $rampUp)", reversed <= rampUp)
+    }
 }
