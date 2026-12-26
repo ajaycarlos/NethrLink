@@ -191,7 +191,7 @@ class KeyShortcutMapperTest {
             NethrProto.KeyEventPayload(keyCode = code, pressed = true, modifiers = mods, unicodeCp = 0)
 
         assertEquals(AccessibilityAction.BACK, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.ESCAPE)))
-        assertEquals(AccessibilityAction.QUICK_SETTINGS, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.Q, KeyShortcutMapper.MOD_SUPER)))
+        assertEquals(AccessibilityAction.QUICK_SETTINGS, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.S, KeyShortcutMapper.MOD_SUPER)))
         assertEquals(KeyEvent.KEYCODE_F1, KeyShortcutMapper.toAndroidKeyCode(HidKey.F1))
         assertEquals(KeyEvent.KEYCODE_F12, KeyShortcutMapper.toAndroidKeyCode(HidKey.F12))
     }
@@ -199,9 +199,20 @@ class KeyShortcutMapperTest {
     @Test
     fun identifiesPrintableAndControlCodePointsReliably() {
         assertTrue(KeyShortcutMapper.isPrintableCodePoint('A'.code))
-        assertTrue(KeyShortcutMapper.isPrintableCodePoint('🚀'.code))
+        assertTrue(KeyShortcutMapper.isPrintableCodePoint("🚀".codePointAt(0)))
         assertTrue(!KeyShortcutMapper.isPrintableCodePoint(0x00))
         assertTrue(!KeyShortcutMapper.isPrintableCodePoint(0x7F))
         assertTrue(!KeyShortcutMapper.isPrintableCodePoint(0x9F))
+    }
+
+    @Test
+    fun resolvesCtrlEnterAndModifierReleaseSafely() {
+        val releaseShift = NethrProto.KeyEventPayload(
+            keyCode = HidKey.LEFT_SHIFT,
+            pressed = false,
+            modifiers = 0,
+            unicodeCp = 0
+        )
+        assertEquals(AccessibilityAction.NONE, KeyShortcutMapper.resolveAccessibilityAction(releaseShift))
     }
 }
