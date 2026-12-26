@@ -85,7 +85,7 @@ fun AccessibilityRestrictedGuide(
                     )
                 }
                 Text(
-                    text = "NethrLink Input Portal is turned on in Android Accessibility, but the service is not connected yet. Try toggling it off and back on in Accessibility Settings.",
+                    text = "NethrLink Input Service is enabled in Android Accessibility, waiting for system bind. Toggle it off and on in Accessibility Settings if needed.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NethrColors.TextSecondary
                 )
@@ -106,7 +106,7 @@ fun AccessibilityRestrictedGuide(
                     Icon(
                         imageVector = Icons.Default.Info,
                         contentDescription = null,
-                        tint = NethrColors.AccentMagenta,
+                        tint = NethrColors.AccentPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -132,7 +132,7 @@ fun AccessibilityRestrictedGuide(
                     )
                     GuideStepLine(
                         step = "1.",
-                        text = "Tap Open Accessibility → tap NethrLink Input Portal. If Android shows \"Controlled by restricted setting\", tap OK."
+                        text = "Tap Open Accessibility → select NethrLink Input Service. If Android shows \"Controlled by restricted setting\", tap OK."
                     )
                     GuideStepLine(
                         step = "2.",
@@ -140,10 +140,10 @@ fun AccessibilityRestrictedGuide(
                     )
                     GuideStepLine(
                         step = "3.",
-                        text = "Return to Accessibility and turn NethrLink Input Portal ON."
+                        text = "Return to Accessibility and turn NethrLink Input Service ON."
                     )
                     Text(
-                        text = "Tip: The ⋮ menu in App Info only appears after you tap NethrLink Input Portal in Accessibility once.",
+                        text = "The ⋮ menu in App Info appears after opening NethrLink Input Service in Accessibility once.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NethrColors.TextMuted
                     )
@@ -183,7 +183,7 @@ private fun GuideStepLine(step: String, text: String) {
             text = step,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
-            color = NethrColors.AccentMagenta
+            color = NethrColors.AccentPrimary
         )
         Text(
             text = text,
