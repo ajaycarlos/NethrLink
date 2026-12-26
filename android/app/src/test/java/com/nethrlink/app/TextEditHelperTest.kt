@@ -789,4 +789,12 @@ class TextEditHelperTest {
         )
         assertEquals(Pair(5, 5), nav)
     }
+
+    @Test
+    fun ctrlLeftAtStartOfTextStaysClampedAtZero() {
+        val nav = TextEditHelper.computeCaretNavigation(
+            "hello", 0, 0, KeyShortcutMapper.AccessibilityAction.NAV_LEFT, shift = false, ctrl = true
+        )
+        assertEquals(Pair(0, 0), nav)
+    }
 }
