@@ -208,4 +208,20 @@ class MultiFingerGestureHelperTest {
         assertTrue(pan.end1X < pan.start1X && pan.end2X < pan.start2X)
         assertTrue(pan.end1X >= margin && pan.end2X >= margin)
     }
+
+    @Test
+    fun twoFingerPanSeparatesFingersVerticallyDuringHorizontalMotion() {
+        val pan = MultiFingerGestureHelper.computeTwoFingerPan(
+            centerX = 400f,
+            centerY = 670f,
+            deltaX = -120,
+            deltaY = 0,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f,
+            isDiscreteWheel = false
+        )!!
+        assertEquals(pan.start1X, pan.start2X, 0.5f)
+        assertTrue(kotlin.math.abs(pan.start2Y - pan.start1Y) > 20f)
+    }
 }
