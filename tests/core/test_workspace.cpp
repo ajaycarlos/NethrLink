@@ -262,3 +262,13 @@ TEST_CASE("WorkspaceEngine handles disabled edges without unintended crossing", 
     REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1925.0, 500.0).has_value());
     REQUIRE_FALSE(ws.explain_crossing_block("pc-0", 1925.0, 500.0).empty());
 }
+
+TEST_CASE("WorkspaceEngine snap_to_nearest_edge snaps adjacent tablet cleanly", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080});
+    ws.upsert_screen(ScreenNode{.id = "adb:tab", .is_pc = false, .connected = true, .x = 1938.0, .y = 10.0, .width_px = 800, .height_px = 1340});
+    ws.snap_to_nearest_edge("adb:tab", 100.0);
+    const ScreenNode* snapped = ws.find_screen("adb:tab");
+    REQUIRE(snapped != nullptr);
+    REQUIRE(snapped->x == Catch::Approx(1920.0));
+}
