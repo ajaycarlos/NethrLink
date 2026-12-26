@@ -747,4 +747,15 @@ class TextEditHelperTest {
         assertEquals(Pair(2, 5), TextEditHelper.normalizeSelection(5, 99, 2))
         assertEquals(Pair(0, 0), TextEditHelper.normalizeSelection(-3, 0, 1))
     }
+
+    @Test
+    fun undoHistoryRespectsMaxEntriesLimit() {
+        val history = TextEditHelper.UndoHistory(maxEntries = 2)
+        history.push(TextEditHelper.UndoSnapshot(1, "a", 1, 1))
+        history.push(TextEditHelper.UndoSnapshot(1, "ab", 2, 2))
+        history.push(TextEditHelper.UndoSnapshot(1, "abc", 3, 3))
+        assertEquals("abc", history.popForWindow(1)!!.previousText)
+        assertEquals("ab", history.popForWindow(1)!!.previousText)
+        assertEquals(null, history.popForWindow(1))
+    }
 }
