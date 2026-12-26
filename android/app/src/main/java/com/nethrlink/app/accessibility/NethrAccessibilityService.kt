@@ -722,19 +722,27 @@ class NethrAccessibilityService : AccessibilityService() {
             cancelAdbScrollStream()
         }
         scrollIsHorizontalDominant = isHorizontalDominant
+        val effectiveDeltaY = if (isHorizontalDominant && kotlin.math.abs(deltaY) <= kotlin.math.abs(deltaX) / 2) {
+            0
+        } else {
+            deltaY
+        }
 
-        scrollVelocityTracker.recordCanonicalSample(deltaX, deltaY, nowMs, isDiscreteWheel)
-        val gain = if (isDiscreteWheel) {
+        scrollVelocityTracker.recordCanonicalSample(deltaX, effectiveDeltaY, nowMs, isDiscreteWheel)
+        val baseGain = if (isDiscreteWheel) {
             scrollVelocityTracker.wheelStepGain()
         } else {
             scrollVelocityTracker.touchpadAccelerationGain()
         }
-        scrollAccumulator.pushSmoothDelta(deltaX, deltaY, gain = gain, isDiscreteWheel = isDiscreteWheel)
+        val gain = if (isHorizontalDominant) baseGain * 1.45f else baseGain
+        scrollAccumulator.pushSmoothDelta(deltaX, effectiveDeltaY, gain = gain, isDiscreteWheel = isDiscreteWheel)
         pendingIdleScrollRelease = false
         mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
+        val baseTimeoutMs = scrollVelocityTracker.computeIdleTimeoutMs(isDiscreteWheel)
+        val idleTimeoutMs = if (isHorizontalDominant) minOf(baseTimeoutMs, 62L) else baseTimeoutMs
         mainHandler.postDelayed(
             scrollIdleReleaseRunnable,
-            scrollVelocityTracker.computeIdleTimeoutMs(isDiscreteWheel)
+            idleTimeoutMs
         )
 
         if (!scrollStrokeInFlight) {
