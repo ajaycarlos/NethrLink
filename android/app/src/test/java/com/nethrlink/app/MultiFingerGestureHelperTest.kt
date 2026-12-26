@@ -1,0 +1,89 @@
+package com.nethrlink.app
+
+import com.nethrlink.app.accessibility.MultiFingerGestureHelper
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.hypot
+
+class MultiFingerGestureHelperTest {
+
+    @Test
+    fun pinchZoomSpreadsOutwardOnPositiveDeltaAndPinchesInwardOnNegativeDelta() {
+        val zoomIn = MultiFingerGestureHelper.computePinchZoom(
+            centerX = 670f,
+            centerY = 400f,
+            deltaY = 120,
+            screenWidth = 1340,
+            screenHeight = 800,
+            density = 1.5f,
+            isDiscreteWheel = true
+        )
+        assertNotNull(zoomIn)
+        val inStartDist = hypot((zoomIn!!.start2X - zoomIn.start1X).toDouble(), (zoomIn.start2Y - zoomIn.start1Y).toDouble())
+        val inEndDist = hypot((zoomIn.end2X - zoomIn.end1X).toDouble(), (zoomIn.end2Y - zoomIn.end1Y).toDouble())
+        assertTrue("Expected positive deltaY to spread fingers outward ($inStartDist -> $inEndDist)", inEndDist > inStartDist + 15.0)
+
+        val zoomOut = MultiFingerGestureHelper.computePinchZoom(
+            centerX = 670f,
+            centerY = 400f,
+            deltaY = -120,
+            screenWidth = 1340,
+            screenHeight = 800,
+            density = 1.5f,
+            isDiscreteWheel = true
+        )
+        assertNotNull(zoomOut)
+        val outStartDist = hypot((zoomOut!!.start2X - zoomOut.start1X).toDouble(), (zoomOut.start2Y - zoomOut.start1Y).toDouble())
+        val outEndDist = hypot((zoomOut.end2X - zoomOut.end1X).toDouble(), (zoomOut.end2Y - zoomOut.end1Y).toDouble())
+        assertTrue("Expected negative deltaY to pinch fingers inward ($outStartDist -> $outEndDist)", outEndDist < outStartDist - 15.0)
+    }
+
+    @Test
+    fun pinchZoomStaysClampedWithinSafeEdgeMarginsAtScreenCorners() {
+        val margin = MultiFingerGestureHelper.safeMarginPx(800, 1340, 1.5f)
+        val spec = MultiFingerGestureHelper.computePinchZoom(
+            centerX = 5f,
+            centerY = 5f,
+            deltaY = 240,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.5f,
+            isDiscreteWheel = false
+        )
+        assertNotNull(spec)
+        assertTrue(spec!!.start1X >= margin && spec.end1X >= margin)
+        assertTrue(spec.start1Y >= margin && spec.end1Y >= margin)
+        assertTrue(spec.start2X <= 799f - margin && spec.end2X <= 799f - margin)
+        assertTrue(spec.start2Y <= 1339f - margin && spec.end2Y <= 1339f - margin)
+    }
+
+    @Test
+    fun twoFingerPanMovesBothFingersInParallelAndRespectsCanonicalDirection() {
+        val panDown = MultiFingerGestureHelper.computeTwoFingerPan(
+            centerX = 500f,
+            centerY = 600f,
+            deltaX = 0,
+            deltaY = -120,
+            screenWidth = 1340,
+            screenHeight = 800,
+            density = 1.5f,
+            isDiscreteWheel = true
+        )
+        assertNotNull(panDown)
+        val dy1 = panDown!!.end1Y - panDown.start1Y
+        val dy2 = panDown.end2Y - panDown.start2Y
+        assertTrue("Negative deltaY scrolls viewport down (fingers drag up)", dy1 < -20f && dy2 < -20f)
+        assertEquals(dy1, dy2, 0.5f)
+        val sep = hypot((panDown.start2X - panDown.start1X).toDouble(), (panDown.start2Y - panDown.start1Y).toDouble())
+        assertTrue("Expected two fingers clearly separated perpendicular to motion", sep >= 30.0)
+    }
+
+    @Test
+    fun zeroDeltasReturnNullWithoutDispatch() {
+        assertNull(MultiFingerGestureHelper.computePinchZoom(300f, 300f, 0, 800, 1340, 1.5f, true))
+        assertNull(MultiFingerGestureHelper.computeTwoFingerPan(300f, 300f, 0, 0, 800, 1340, 1.5f, true))
+    }
+}
