@@ -2,7 +2,7 @@
 
 #include "app_state.hpp"
 #include "net/adb_manager.hpp"
-#include "net/wifi_transport.hpp"
+#include "net/usb_transport.hpp"
 #include "nethrlink/state_machine.hpp"
 #include "nethrlink/workspace.hpp"
 #include "platform/input_hook.hpp"
@@ -36,9 +36,7 @@ private:
     void connect_adb_device(const std::string& device_id);
     void disconnect_device(const std::string& device_id);
     void rotate_device(const std::string& device_id);
-    void regenerate_pairing();
-    void sync_pairing_endpoint();
-    void refresh_firewall_status();
+
     void update_tray_indicator();
     void poll_clipboard_changes();
     void send_files_to_device(const std::string& device_id, const std::vector<std::string>& paths, uint16_t flags);
@@ -62,12 +60,7 @@ private:
     WorkspaceEngine workspace_;
     InputStateMachine state_machine_;
     PortalGlowState portal_glow_;
-    PairingState pairing_;
-    FirewallStatus firewall_status_;
-    std::string firewall_feedback_;
     std::string releases_copy_feedback_;
-    std::atomic<bool> firewall_fix_running_{false};
-    std::chrono::steady_clock::time_point last_endpoint_refresh_{};
 
     std::vector<ManagedDevice> devices_;
     std::string selected_screen_id_;
@@ -95,7 +88,7 @@ private:
     std::unique_ptr<IInputHook> input_hook_;
     std::unique_ptr<ITrayIcon> tray_;
     AdbManager adb_;
-    NetTransportServer net_;
+    UsbTransportServer net_;
 
     std::mutex task_mtx_;
     std::vector<std::function<void()>> pending_tasks_;
