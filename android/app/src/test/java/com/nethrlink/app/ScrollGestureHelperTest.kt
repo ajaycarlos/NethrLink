@@ -580,4 +580,18 @@ class ScrollGestureHelperTest {
         assertTrue("Expected reanchorX ($ax) shifted rightward for left-drag runway", ax > 350f)
         assertEquals(670f, ay, 1f)
     }
+
+    @Test
+    fun horizontalReanchorShiftsInwardWhenCursorFacesRightWall() {
+        val (ax, _) = ScrollGestureHelper.computeReanchorAnchor(
+            anchorX = 690f,
+            anchorY = 670f,
+            dirDx = 200f,
+            dirDy = 0f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )
+        assertTrue("Expected reanchorX ($ax) shifted leftward for right-drag runway", ax < 450f)
+    }
 }
