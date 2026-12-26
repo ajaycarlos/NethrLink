@@ -253,4 +253,10 @@ class MultiFingerGestureHelperTest {
         assertEquals(MultiFingerGestureHelper.MultiFingerMode.NONE, acc.activeMode)
         assertNull(acc.consumeIfReady(minUnits = 1))
     }
+
+    @Test
+    fun safeMarginPxCapsAtFourteenPercentOnCompactDisplays() {
+        val m = MultiFingerGestureHelper.safeMarginPx(200, 300, 4.0f)
+        assertEquals(28f, m, 0.5f)
+    }
 }
