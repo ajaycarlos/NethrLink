@@ -6,7 +6,6 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
-import com.nethrlink.app.crypto.NethrCrypto
 import com.nethrlink.app.overlay.DisplayBoundsHelper
 import com.nethrlink.app.proto.NethrProto
 import kotlinx.coroutines.CoroutineExceptionHandler
