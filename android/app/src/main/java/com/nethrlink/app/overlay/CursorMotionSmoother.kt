@@ -117,49 +117,6 @@ class CursorMotionSmoother(
         }
     }
 
-    /**
-     * Immediately snaps the rendered cursor to [normX]/[normY] (or the current target if null)
-     * so click/scroll dispatch and visual arrow tip are pixel-aligned with zero lag.
-     */
-    fun snapToTarget(normX: Int? = null, normY: Int? = null): FrameResult? {
-        synchronized(lock) {
-            if (!targetVisible) return null
-            if (normX != null && normY != null) {
-                val (px, py) = normToPxLocked(normX, normY)
-                targetPxX = px
-                targetPxY = py
-            }
-            val maxX = (screenWidth - 1).toFloat()
-            val maxY = (screenHeight - 1).toFloat()
-            renderPxX = targetPxX.coerceIn(0f, maxX)
-            renderPxY = targetPxY.coerceIn(0f, maxY)
-            hasTargetSample = true
-
-            val layoutX = (renderPxX - hotspotPx).roundToInt()
-            val layoutY = (renderPxY - hotspotPx).roundToInt()
-            val visChanged = !lastCommittedVisible
-            val layoutChanged = forceLayoutEmit ||
-                visChanged ||
-                layoutX != lastCommittedLayoutX ||
-                layoutY != lastCommittedLayoutY
-            forceLayoutEmit = false
-            lastCommittedVisible = true
-            lastCommittedLayoutX = layoutX
-            lastCommittedLayoutY = layoutY
-
-            return FrameResult(
-                visible = true,
-                layoutX = layoutX,
-                layoutY = layoutY,
-                pxX = renderPxX,
-                pxY = renderPxY,
-                layoutChanged = layoutChanged,
-                visibilityChanged = visChanged,
-                keepAnimating = false
-            )
-        }
-    }
-
     fun stepFrame(frameTimeNs: Long): FrameResult {
         synchronized(lock) {
             if (!targetVisible) {
