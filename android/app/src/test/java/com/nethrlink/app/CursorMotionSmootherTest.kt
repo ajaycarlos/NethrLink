@@ -337,4 +337,11 @@ class CursorMotionSmootherTest {
         val f2 = smoother.stepFrame(1_016_000_000L)
         assertFalse(f2.visibilityChanged)
     }
+
+    @Test
+    fun microDensityScaleClampsSafelyForLowDpi() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 0.5f)
+        assertTrue(smoother.currentHotspotPx() > 0f)
+    }
 }
