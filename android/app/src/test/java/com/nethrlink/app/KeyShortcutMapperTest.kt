@@ -239,4 +239,11 @@ class KeyShortcutMapperTest {
         val action = KeyShortcutMapper.resolveAccessibilityAction(ev)
         assertTrue(action == AccessibilityAction.NONE || action == AccessibilityAction.FORWARD_DELETE || action == AccessibilityAction.NAV_RIGHT)
     }
+
+    @Test
+    fun resolvesMediaAndVolumeKeysToAndroidKeyCodes() {
+        assertEquals(KeyEvent.KEYCODE_VOLUME_UP, KeyShortcutMapper.toAndroidKeyCode(HidKey.VOLUME_UP))
+        assertEquals(KeyEvent.KEYCODE_VOLUME_DOWN, KeyShortcutMapper.toAndroidKeyCode(HidKey.VOLUME_DOWN))
+        assertEquals(KeyEvent.KEYCODE_VOLUME_MUTE, KeyShortcutMapper.toAndroidKeyCode(HidKey.MUTE))
+    }
 }
