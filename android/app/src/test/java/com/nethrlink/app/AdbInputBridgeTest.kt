@@ -178,4 +178,10 @@ class AdbInputBridgeTest {
     fun rejectsSubThresholdMicroScrollCommands() {
         assertEquals(null, AdbInputBridge.buildScrollCommand(400f, 670f, 0.00001f, -0.00001f))
     }
+
+    @Test
+    fun buildsPointerCancelAndRejectsBlankAction() {
+        assertEquals("PTR CANCEL 10.0 20.0", AdbInputBridge.buildPointerCommand("CANCEL", 10f, 20f))
+        assertEquals(null, AdbInputBridge.buildPointerCommand("", 10f, 20f))
+    }
 }
