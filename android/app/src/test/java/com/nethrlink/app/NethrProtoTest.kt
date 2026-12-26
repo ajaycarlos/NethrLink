@@ -227,4 +227,10 @@ class NethrProtoTest {
         assertEquals(0x03, dec.modifiers)
         assertEquals(0x1F680, dec.unicodeCp)
     }
+
+    @Test
+    fun textPayloadRoundTripsMultibyteUtf8Strings() {
+        val raw = NethrProto.serializeText("NethrLink ✓ café 🚀")
+        assertEquals("NethrLink ✓ café 🚀", NethrProto.deserializeText(raw))
+    }
 }
