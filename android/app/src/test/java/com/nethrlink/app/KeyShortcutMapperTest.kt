@@ -215,4 +215,13 @@ class KeyShortcutMapperTest {
         )
         assertEquals(AccessibilityAction.NONE, KeyShortcutMapper.resolveAccessibilityAction(releaseShift))
     }
+
+    @Test
+    fun mapsModifierBitmasksToAndroidMetaStates() {
+        val ctrlShift = KeyShortcutMapper.toAndroidMetaState(KeyShortcutMapper.MOD_CTRL or KeyShortcutMapper.MOD_SHIFT)
+        assertTrue((ctrlShift and KeyEvent.META_CTRL_ON) != 0)
+        assertTrue((ctrlShift and KeyEvent.META_SHIFT_ON) != 0)
+        val altMeta = KeyShortcutMapper.toAndroidMetaState(KeyShortcutMapper.MOD_ALT)
+        assertTrue((altMeta and KeyEvent.META_ALT_ON) != 0)
+    }
 }
