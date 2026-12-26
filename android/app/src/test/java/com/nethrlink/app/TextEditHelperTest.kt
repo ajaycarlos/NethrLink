@@ -719,4 +719,17 @@ class TextEditHelperTest {
         assertEquals("world", delRange.newText)
         assertEquals(0, delRange.cursorStart)
     }
+
+    @Test
+    fun lineHomeAndLineEndNavigationStayWithinBounds() {
+        val navHome = TextEditHelper.computeCaretNavigation(
+            "abc", 2, 2, KeyShortcutMapper.AccessibilityAction.NAV_HOME, shift = true, ctrl = false
+        )
+        assertEquals(Pair(2, 0), navHome)
+
+        val navEnd = TextEditHelper.computeCaretNavigation(
+            "abc", 1, 1, KeyShortcutMapper.AccessibilityAction.NAV_END, shift = false, ctrl = false
+        )
+        assertEquals(Pair(3, 3), navEnd)
+    }
 }
