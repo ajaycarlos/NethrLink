@@ -656,4 +656,13 @@ class ScrollGestureHelperTest {
         val coast = engine.step(0.016f, nowMs = t + 50L)
         assertTrue(coast.dxPx < 0f && coast.active)
     }
+
+    @Test
+    fun horizontalAccumulatorReversesCleanlyOnSignFlip() {
+        val acc = ScrollGestureHelper.ScrollAccumulator()
+        acc.pushSmoothDelta(deltaX = 60, deltaY = 0, gain = 1.45f, isDiscreteWheel = false)
+        acc.pushSmoothDelta(deltaX = -45, deltaY = 0, gain = 1.45f, isDiscreteWheel = false)
+        val step = acc.consumeStep(minStepPx = 1f)!!
+        assertTrue("Expected positive touch dx after negative deltaX reversal, got ${step.first}", step.first > 0f)
+    }
 }
