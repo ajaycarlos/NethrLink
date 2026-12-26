@@ -184,4 +184,9 @@ class AdbInputBridgeTest {
         assertEquals("PTR CANCEL 10.0 20.0", AdbInputBridge.buildPointerCommand("CANCEL", 10f, 20f))
         assertEquals(null, AdbInputBridge.buildPointerCommand("", 10f, 20f))
     }
+
+    @Test
+    fun encodesCarriageReturnsAndTabsInBridgeText() {
+        assertEquals("a\rb\tc", AdbInputBridge.encodeBridgeText("ab	c"))
+    }
 }
