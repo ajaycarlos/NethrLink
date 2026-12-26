@@ -774,4 +774,11 @@ class TextEditHelperTest {
         assertFalse(res.changed)
         assertEquals("hello", res.newText)
     }
+
+    @Test
+    fun insertAtSelectionHandlesEmptyInsertionGracefully() {
+        val res = TextEditHelper.insertAtSelection("hello", 2, 2, "")
+        assertEquals("hello", res.newText)
+        assertEquals(2, res.cursorStart)
+    }
 }
