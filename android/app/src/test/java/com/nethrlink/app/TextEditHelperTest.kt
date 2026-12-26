@@ -706,4 +706,17 @@ class TextEditHelperTest {
         )
         assertEquals(Pair(0, 6), rightSel)
     }
+
+    @Test
+    fun backspaceAndDeleteHandleSelectedRangesCleanly() {
+        val bsRange = TextEditHelper.backspaceAtSelection("hello world", 5, 11)
+        assertTrue(bsRange.changed)
+        assertEquals("hello", bsRange.newText)
+        assertEquals(5, bsRange.cursorStart)
+
+        val delRange = TextEditHelper.deleteForwardAtSelection("hello world", 0, 6)
+        assertTrue(delRange.changed)
+        assertEquals("world", delRange.newText)
+        assertEquals(0, delRange.cursorStart)
+    }
 }
