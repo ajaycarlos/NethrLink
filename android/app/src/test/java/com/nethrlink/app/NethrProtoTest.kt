@@ -195,4 +195,20 @@ class NethrProtoTest {
     fun pointerScrollRejectsTruncatedPayloads() {
         assertEquals(null, NethrProto.deserializePointerScroll(ByteArray(7)))
     }
+
+    @Test
+    fun pointerButtonDecodesButtonIdsAndPressedFlag() {
+        val raw = java.nio.ByteBuffer.allocate(6).order(java.nio.ByteOrder.BIG_ENDIAN)
+            .put(3.toByte())
+            .put(1.toByte())
+            .putShort(12345.toShort())
+            .putShort(54321.toShort())
+            .array()
+        val dec = NethrProto.deserializePointerButton(raw)
+        assertNotNull(dec)
+        assertEquals(3, dec!!.button)
+        assertEquals(true, dec.pressed)
+        assertEquals(12345, dec.normX)
+        assertEquals(54321, dec.normY)
+    }
 }
