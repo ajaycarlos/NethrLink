@@ -138,6 +138,7 @@ class NethrAccessibilityService : AccessibilityService() {
     private var pendingScrollReanchor = false
     private var pendingIdleScrollRelease = false
     private var scrollIsDiscreteWheel = false
+    private var scrollIsHorizontalDominant = false
     private var scrollCurX = 0f
     private var scrollCurY = 0f
     private var lastScrollAnchorX = 0f
@@ -694,13 +695,14 @@ class NethrAccessibilityService : AccessibilityService() {
             return
         }
 
+        val isHorizontalDominant = kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY)
         scrollIsDiscreteWheel = isDiscreteWheel
         lastScrollAnchorX = clampScreenX(pxX)
         lastScrollAnchorY = clampScreenY(pxY)
         lastScrollInputDeltaX = deltaX
         lastScrollInputDeltaY = deltaY
 
-        if (AdbInputBridge.isBridgeActiveCached()) {
+        if (AdbInputBridge.isBridgeActiveCached() && !isHorizontalDominant) {
             if (activeScrollStroke != null || scrollStrokeInFlight) {
                 scrollGestureEpoch++
                 mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
@@ -708,12 +710,18 @@ class NethrAccessibilityService : AccessibilityService() {
                 scrollStrokeInFlight = false
                 pendingScrollReanchor = false
                 pendingIdleScrollRelease = false
+                scrollIsHorizontalDominant = false
                 scrollAccumulator.reset()
             }
             momentumEngine.pushImpulse(deltaX, deltaY, nowMs, isDiscreteWheel)
             scheduleAdbScrollFrame()
             return
         }
+
+        if (isHorizontalDominant) {
+            cancelAdbScrollStream()
+        }
+        scrollIsHorizontalDominant = isHorizontalDominant
 
         scrollVelocityTracker.recordCanonicalSample(deltaX, deltaY, nowMs, isDiscreteWheel)
         val gain = if (isDiscreteWheel) {
@@ -893,6 +901,7 @@ class NethrAccessibilityService : AccessibilityService() {
         pendingScrollReanchor = false
         pendingIdleScrollRelease = false
         scrollIsDiscreteWheel = false
+        scrollIsHorizontalDominant = false
     }
 
     private fun pumpScrollGesture() {
