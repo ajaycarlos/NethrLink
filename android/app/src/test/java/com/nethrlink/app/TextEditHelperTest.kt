@@ -740,4 +740,11 @@ class TextEditHelperTest {
         assertEquals(3, r.cursorStart)
         assertEquals(3, r.cursorEnd)
     }
+
+    @Test
+    fun normalizeSelectionClampsNegativeAndInvertedIndices() {
+        assertEquals(Pair(5, 5), TextEditHelper.normalizeSelection(5, -1, 3))
+        assertEquals(Pair(2, 5), TextEditHelper.normalizeSelection(5, 99, 2))
+        assertEquals(Pair(0, 0), TextEditHelper.normalizeSelection(-3, 0, 1))
+    }
 }
