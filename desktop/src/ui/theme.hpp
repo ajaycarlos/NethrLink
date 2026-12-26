@@ -13,23 +13,23 @@ namespace nethrlink::desktop::ui {
 inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
 
-// Shared NethrLink design system tokens (synced with Android Material 3 theme)
-inline constexpr ImVec4 kColCanvasBg          = ImVec4(0.051f, 0.055f, 0.075f, 1.0f); // #0D0E13
-inline constexpr ImVec4 kColSurface1          = ImVec4(0.082f, 0.090f, 0.125f, 1.0f); // #151720
-inline constexpr ImVec4 kColSurface2          = ImVec4(0.110f, 0.122f, 0.169f, 1.0f); // #1C1F2B
-inline constexpr ImVec4 kColSurface3          = ImVec4(0.145f, 0.161f, 0.220f, 1.0f); // #252938
-inline constexpr ImVec4 kColBorderSubtle      = ImVec4(0.165f, 0.184f, 0.259f, 1.0f); // #2A2F42
+// Shared Obsidian Desk design tokens (synced with Android Material 3 theme)
+inline constexpr ImVec4 kColCanvasBg          = ImVec4(0.035f, 0.035f, 0.043f, 1.0f); // #09090B
+inline constexpr ImVec4 kColSurface1          = ImVec4(0.067f, 0.067f, 0.078f, 1.0f); // #111114
+inline constexpr ImVec4 kColSurface2          = ImVec4(0.094f, 0.094f, 0.110f, 1.0f); // #18181C
+inline constexpr ImVec4 kColSurface3          = ImVec4(0.133f, 0.133f, 0.157f, 1.0f); // #222228
+inline constexpr ImVec4 kColBorderSubtle      = ImVec4(0.153f, 0.153f, 0.176f, 1.0f); // #27272D
+inline constexpr ImVec4 kColBorderActive      = ImVec4(0.247f, 0.247f, 0.282f, 1.0f); // #3F3F48
 
-inline constexpr ImVec4 kColAccentViolet      = ImVec4(0.486f, 0.302f, 1.000f, 1.0f); // #7C4DFF
-inline constexpr ImVec4 kColAccentVioletHover = ImVec4(0.580f, 0.420f, 1.000f, 1.0f); // #946BFF
-inline constexpr ImVec4 kColAccentMagenta     = ImVec4(0.753f, 0.420f, 1.000f, 1.0f); // #C06BFF
-inline constexpr ImVec4 kColSuccessEmerald    = ImVec4(0.180f, 0.902f, 0.651f, 1.0f); // #2EE6A6
-inline constexpr ImVec4 kColWarningAmber      = ImVec4(0.961f, 0.718f, 0.259f, 1.0f); // #F5B742
-inline constexpr ImVec4 kColErrorCrimson      = ImVec4(0.957f, 0.357f, 0.412f, 1.0f); // #F45B69
+inline constexpr ImVec4 kColAccentPrimary     = ImVec4(0.231f, 0.510f, 0.965f, 1.0f); // #3B82F6
+inline constexpr ImVec4 kColAccentHover       = ImVec4(0.322f, 0.576f, 0.973f, 1.0f); // #5293F8
+inline constexpr ImVec4 kColSuccessEmerald    = ImVec4(0.204f, 0.827f, 0.600f, 1.0f); // #34D399
+inline constexpr ImVec4 kColWarningAmber      = ImVec4(0.918f, 0.702f, 0.031f, 1.0f); // #EAB308
+inline constexpr ImVec4 kColErrorCrimson      = ImVec4(0.937f, 0.267f, 0.267f, 1.0f); // #EF4444
 
-inline constexpr ImVec4 kColTextPrimary       = ImVec4(0.945f, 0.953f, 0.976f, 1.0f); // #F1F3F9
-inline constexpr ImVec4 kColTextSecondary     = ImVec4(0.627f, 0.651f, 0.729f, 1.0f); // #A0A6BA
-inline constexpr ImVec4 kColTextMuted         = ImVec4(0.431f, 0.455f, 0.545f, 1.0f); // #6E748B
+inline constexpr ImVec4 kColTextPrimary       = ImVec4(0.929f, 0.929f, 0.937f, 1.0f); // #EDEDEF
+inline constexpr ImVec4 kColTextSecondary     = ImVec4(0.604f, 0.604f, 0.643f, 1.0f); // #9A9AA4
+inline constexpr ImVec4 kColTextMuted         = ImVec4(0.388f, 0.388f, 0.431f, 1.0f); // #63636E
 
 struct UiFonts {
     ImFont* sans_small = nullptr;
