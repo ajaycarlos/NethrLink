@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
  * discrete packet step-judder without introducing noticeable cursor lag.
  */
 class CursorMotionSmoother(
-    private val tauSec: Float = 0.0065f,
+    private val tauSec: Float = 0.0075f,
     private val snapJumpThresholdPx: Float = 260f,
     private val settleEpsilonPx: Float = 0.35f
 ) {
