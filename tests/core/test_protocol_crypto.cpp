@@ -350,3 +350,8 @@ TEST_CASE("NethrProto FrameDecoder flags error on corrupted magic bytes", "[prot
     REQUIRE_FALSE(dec.next_packet(out, err));
     REQUIRE(err);
 }
+
+TEST_CASE("Crypto sha256 produces deterministic NIST vector for empty input", "[crypto]") {
+    auto digest = crypto::sha256(std::span<const uint8_t>{});
+    REQUIRE(crypto::to_hex(digest) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+}
