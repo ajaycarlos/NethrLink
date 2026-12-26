@@ -262,4 +262,12 @@ class KeyShortcutMapperTest {
         assertEquals(AccessibilityAction.NAV_HOME, KeyShortcutMapper.resolveAccessibilityAction(home))
         assertEquals(AccessibilityAction.NAV_END, KeyShortcutMapper.resolveAccessibilityAction(end))
     }
+
+    @Test
+    fun mapsDigitsZeroThroughNineToAndroidKeyStrokes() {
+        for (d in '0'..'9') {
+            val mapped = KeyShortcutMapper.charToAndroidKeyStroke(d.code)
+            assertTrue("Expected digit $d mapping", mapped != null && mapped.second == 0)
+        }
+    }
 }
