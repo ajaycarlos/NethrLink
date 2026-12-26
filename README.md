@@ -38,7 +38,7 @@ python3 scripts/generate_assets.py
 ```bash
 ./scripts/build_linux.sh
 ```
-Produces native binary, runs CTest unit tests, and builds `.deb`, `AppImage`, and `.tar.gz` packages in `dist/linux/`.
+Produces native binary, runs CTest unit tests, and builds `nethrlink_8.0.0_amd64.deb`, `NethrLink-x86_64.AppImage`, and `NethrLink-8.0.0-linux-x86_64.tar.gz` in `dist/linux/`.
 
 ### 3. Cross-Compile Windows Binaries (`x64` & `x86`)
 ```bash
