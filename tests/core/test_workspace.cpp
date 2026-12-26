@@ -214,3 +214,28 @@ TEST_CASE("WorkspaceEngine prevents cursor trapping when returning from taller t
     REQUIRE(tr->crossed_edge == Edge::Left);
     REQUIRE(tr->target_logical_y < 768.0);
 }
+
+TEST_CASE("WorkspaceEngine handles Top and Bottom monitor edge transitions", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "Main", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080,
+        .active_edges = Edge::Bottom
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:bottom-tab", .name = "SM-X115", .is_pc = false,
+        .x = 290.0, .y = 1080.0, .width_px = 1340, .height_px = 800,
+        .active_edges = Edge::Top
+    });
+
+    auto to_tab = ws.evaluate_crossing("pc-0", 960.0, 1085.0);
+    REQUIRE(to_tab.has_value());
+    REQUIRE(to_tab->target_id == "adb:bottom-tab");
+    REQUIRE(to_tab->crossed_edge == Edge::Bottom);
+    REQUIRE(to_tab->target_logical_x == Catch::Approx(670.0).margin(1.0));
+
+    auto back_pc = ws.evaluate_crossing("adb:bottom-tab", 670.0, -5.0);
+    REQUIRE(back_pc.has_value());
+    REQUIRE(back_pc->target_id == "pc-0");
+    REQUIRE(back_pc->crossed_edge == Edge::Top);
+}
