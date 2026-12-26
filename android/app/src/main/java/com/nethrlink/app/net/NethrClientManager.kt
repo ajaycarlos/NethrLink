@@ -36,7 +36,7 @@ data class ConnectionUiState(
     val transportLabel: String = "Disconnected",
     val peerName: String = "",
     val latencyMs: Double = 0.0,
-    val statusMessage: String = "Waiting for PC link (USB or Wi-Fi)"
+    val statusMessage: String = "Waiting for USB cable (ADB)"
 )
 
 interface InputDispatchListener {
@@ -118,18 +118,7 @@ class NethrClientManager internal constructor(
     private class ClientSession(
         val generation: Long,
         val tcpSocket: Socket,
-        val udpSocket: DatagramSocket,
-        val isUsb: Boolean = false,
-        @Volatile var peerHost: String = "",
-        @Volatile var peerUdpPort: Int = 55124,
-        @Volatile var tcpJob: Job? = null,
-        @Volatile var udpJob: Job? = null,
-        @Volatile var sessionKey: ByteArray? = null,
-        @Volatile var encryptionActive: Boolean = false,
-        @Volatile var lastUdpSeq: Long = -1L,
-        @Volatile var lastReleaseAllAtMs: Long = 0L,
-        @Volatile var udpMoveSuppressedAfterRelease: Boolean = false,
-        @Volatile var lastPointerTcpTsUs: Long = 0L
+        @Volatile var tcpJob: Job? = null
     )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -396,13 +385,13 @@ class NethrClientManager internal constructor(
                             client.keepAlive = true
                             client.soTimeout = 6500
                         }
-                        val session = installNewSession(client, null, isUsb = true, peerHost = "127.0.0.1")
+                        val session = installNewSession(client, null)
                         if (session == null) {
                             runCatching { client.close() }
                             continue
                         }
                         session.tcpJob = scope.launch {
-                            handleTcpSession(session, isUsb = true, pin = "", peerHost = "127.0.0.1")
+                            handleTcpSession(session)
                         }
                     }
                 } catch (e: Throwable) {
@@ -424,22 +413,11 @@ class NethrClientManager internal constructor(
 
     private fun installNewSession(
         tcpSocket: Socket,
-        existingTcpJob: Job?,
-        isUsb: Boolean = false,
-        peerHost: String = ""
+        existingTcpJob: Job?
     ): ClientSession? {
-        val udpSock = try {
-            DatagramSocket()
-        } catch (e: Throwable) {
-            bridge.log("Failed to allocate UDP socket: ${e.message}", e)
-            return null
-        }
         val session = ClientSession(
             generation = sessionGen.incrementAndGet(),
             tcpSocket = tcpSocket,
-            udpSocket = udpSock,
-            isUsb = isUsb,
-            peerHost = peerHost,
             tcpJob = existingTcpJob
         )
         val old: ClientSession?
@@ -453,12 +431,8 @@ class NethrClientManager internal constructor(
 
     private fun closeSessionResources(session: ClientSession?) {
         if (session == null) return
-        runCatching { session.udpJob?.cancel() }
         runCatching { session.tcpJob?.cancel() }
         runCatching { session.tcpSocket.close() }
-        runCatching { session.udpSocket.close() }
-        session.encryptionActive = false
-        session.sessionKey = null
         for ((_, inc) in incomingTransfers) {
             runCatching { inc.sink.abort() }
         }
@@ -484,7 +458,7 @@ class NethrClientManager internal constructor(
         return wasCurrent
     }
 
-    private fun notifyDisconnectedUi(statusMessage: String = "Waiting for PC link (USB or Wi-Fi)") {
+    private fun notifyDisconnectedUi(statusMessage: String = "Waiting for USB cable (ADB)") {
         runCatching { listener.onReleaseAll() }
         runCatching { listener.onCursorState(0, 0, false) }
         _uiState.value = ConnectionUiState(
@@ -494,26 +468,18 @@ class NethrClientManager internal constructor(
         )
     }
 
-    private fun handleTcpSession(session: ClientSession, isUsb: Boolean, pin: String, peerHost: String) {
+    private fun handleTcpSession(session: ClientSession) {
         val sock = session.tcpSocket
-        val udpSock = session.udpSocket
-        var pairCompleted = false
-        var suppressReconnect = false
         try {
             if (currentSession !== session || sock.isClosed) return
 
-            val localUdpPort = udpSock.localPort
             val out = sock.getOutputStream()
             val inp = sock.getInputStream()
 
-            var peerName = if (isUsb) "PC (USB ADB)" else peerHost
-            var peerUdpPort = 55124
-            session.peerHost = peerHost
-            session.peerUdpPort = peerUdpPort
+            var peerName = "PC (USB ADB)"
 
             val helloBytes = NethrProto.serializeHello(
                 NethrProto.HelloPayload(
-                    udpPort = localUdpPort,
                     capabilities = 0x1F,
                     deviceId = deviceId,
                     deviceName = bridge.deviceName()
@@ -523,8 +489,7 @@ class NethrClientManager internal constructor(
                 return
             }
 
-            if (isUsb && currentSession === session) {
-                pairCompleted = true
+            if (currentSession === session) {
                 runCatching { listener.onSessionStarted() }
                 _uiState.value = ConnectionUiState(
                     connected = true,
@@ -534,37 +499,6 @@ class NethrClientManager internal constructor(
                 )
                 if (!sendDisplayMetrics(session, out)) {
                     return
-                }
-            }
-
-            session.udpJob = scope.launch {
-                val uBuf = ByteArray(2048)
-                while (isActive && currentSession === session && !udpSock.isClosed) {
-                    try {
-                        val dp = DatagramPacket(uBuf, uBuf.size)
-                        udpSock.receive(dp)
-                        if (currentSession !== session) break
-                        val (pkt, consumed) = NethrProto.tryDecode(dp.data, 0, dp.length)
-                        if (pkt != null && consumed > 0) {
-                            if (pkt.header.msgType == NethrProto.MsgType.HEARTBEAT) {
-                                val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
-                                NethrProto.deserializeHeartbeat(plain)?.let { ts ->
-                                    sendUdpHeartbeatAck(session, ts)
-                                }
-                                continue
-                            }
-                            val seq = pkt.header.seq
-                            if (seq <= session.lastUdpSeq) continue
-                            session.lastUdpSeq = seq
-                            val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
-                            dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = true, headerTimestampUs = pkt.header.timestampUs)
-                        }
-                    } catch (e: Throwable) {
-                        if (!isActive || currentSession !== session || udpSock.isClosed) {
-                            break
-                        }
-                        delay(25L)
-                    }
                 }
             }
 
@@ -589,74 +523,19 @@ class NethrClientManager internal constructor(
                     if (consumed == 0 || pkt == null) break
                     offset += consumed
 
-                    val plain = decryptPayloadIfNeeded(session, pkt) ?: continue
                     when (pkt.header.msgType) {
                         NethrProto.MsgType.HELLO -> {
-                            NethrProto.deserializeHello(plain)?.let { h ->
-                                if (h.deviceName.isNotEmpty()) peerName = h.deviceName
-                                if (h.udpPort > 0) {
-                                    peerUdpPort = h.udpPort
-                                    session.peerUdpPort = h.udpPort
+                            NethrProto.deserializeHello(pkt.payload)?.let { h ->
+                                if (h.deviceName.isNotEmpty()) {
+                                    peerName = h.deviceName
+                                    if (currentSession === session) {
+                                        _uiState.value = _uiState.value.copy(peerName = peerName)
+                                    }
                                 }
                             }
                         }
-                        NethrProto.MsgType.PAIR_CHALLENGE -> {
-                            val nonce = NethrProto.deserializePairChallenge(plain)
-                            if (nonce != null && !isUsb) {
-                                val proof = NethrCrypto.computePairingProof(pin, nonce, deviceId)
-                                val resp = NethrProto.serializePairResponse(deviceId, proof)
-                                if (!sendTcpPacket(session, out, NethrProto.MsgType.PAIR_RESPONSE, resp)) {
-                                    return
-                                }
-                                session.sessionKey = NethrCrypto.hkdfSha256(
-                                    nonce,
-                                    pin.toByteArray(StandardCharsets.UTF_8),
-                                    "nethrlink-session-v1".toByteArray(StandardCharsets.UTF_8)
-                                )
-                            }
-                        }
-                        NethrProto.MsgType.PAIR_OK -> {
-                            session.encryptionActive = true
-                            pairCompleted = true
-                            lastWifiTarget = WifiTarget(peerHost, sock.port, pin)
-                            if (currentSession === session) {
-                                runCatching { listener.onSessionStarted() }
-                                _uiState.value = ConnectionUiState(
-                                    connected = true,
-                                    transportLabel = "Wi-Fi Encrypted",
-                                    peerName = peerName,
-                                    statusMessage = "Connected to $peerName"
-                                )
-                            }
-                            if (!sendDisplayMetrics(session, out)) {
-                                return
-                            }
-                            sendUdpHeartbeatAck(session, 0L)
-                            scope.launch {
-                                delay(150L)
-                                if (currentSession === session && !udpSock.isClosed) {
-                                    sendUdpHeartbeatAck(session, 0L)
-                                }
-                            }
-                        }
-                        NethrProto.MsgType.PAIR_FAIL -> {
-                            suppressReconnect = true
-                            lastWifiTarget = null
-                            if (currentSession === session) {
-                                _uiState.value = ConnectionUiState(
-                                    connected = false,
-                                    transportLabel = "Disconnected",
-                                    statusMessage = "Invalid 6-digit PIN"
-                                )
-                            }
-                            return
-                        }
-                        NethrProto.MsgType.DISCONNECT -> {
-                            suppressReconnect = true
-                            lastWifiTarget = null
-                            return
-                        }
-                        else -> dispatchIncoming(session, pkt.header.msgType, plain, out, fromUdp = false, headerTimestampUs = pkt.header.timestampUs)
+                        NethrProto.MsgType.DISCONNECT -> return
+                        else -> dispatchIncoming(session, pkt.header.msgType, pkt.payload, out)
                     }
                 }
                 if (offset > 0) {
@@ -667,72 +546,24 @@ class NethrClientManager internal constructor(
         } catch (t: Throwable) {
             bridge.log("Session gen=${session.generation} closed: ${t.message}")
         } finally {
-            val wasCurrent = cleanupSessionIfCurrent(session)
-            val target = lastWifiTarget
-            if (wasCurrent && !isUsb && pairCompleted && !suppressReconnect && !manualDisconnect.get() && target != null) {
-                scheduleWifiAutoReconnect(target)
-            }
+            cleanupSessionIfCurrent(session)
         }
-    }
-
-    private fun decryptPayloadIfNeeded(session: ClientSession, pkt: NethrProto.Packet): ByteArray? {
-        val isEnc = (pkt.header.flags and NethrProto.FLAG_ENCRYPTED) != 0
-        if (!isEnc || !session.encryptionActive) return pkt.payload
-        val key = session.sessionKey ?: return null
-        val isUdp = (pkt.header.flags and NethrProto.FLAG_UDP_FRAME) != 0
-        val nonce = ByteArray(12)
-        val seq = pkt.header.seq
-        if (isUdp) {
-            nonce[0] = 0x55
-            nonce[1] = ((seq ushr 16) and 0xFF).toByte()
-            nonce[2] = ((seq ushr 8) and 0xFF).toByte()
-            nonce[3] = (seq and 0xFF).toByte()
-        } else {
-            nonce[0] = ((seq ushr 24) and 0xFF).toByte()
-            nonce[1] = ((seq ushr 16) and 0xFF).toByte()
-            nonce[2] = ((seq ushr 8) and 0xFF).toByte()
-            nonce[3] = (seq and 0xFF).toByte()
-        }
-        val aad = byteArrayOf(pkt.header.msgType.toByte(), pkt.header.version.toByte())
-        return NethrCrypto.aeadDecrypt(key, nonce, aad, pkt.payload)
     }
 
     private fun dispatchIncoming(
         session: ClientSession,
         msgType: Int,
         payload: ByteArray,
-        tcpOut: OutputStream,
-        fromUdp: Boolean = false,
-        headerTimestampUs: Long = 0L
+        tcpOut: OutputStream
     ) {
         if (currentSession !== session) return
         when (msgType) {
             NethrProto.MsgType.POINTER_MOVE -> {
-                if (fromUdp) {
-                    if (session.udpMoveSuppressedAfterRelease &&
-                        ((System.nanoTime() / 1_000_000L) - session.lastReleaseAllAtMs) < 40L
-                    ) {
-                        return
-                    }
-                    if (headerTimestampUs > 0L && session.lastPointerTcpTsUs > 0L &&
-                        headerTimestampUs < session.lastPointerTcpTsUs
-                    ) {
-                        return
-                    }
-                } else {
-                    session.udpMoveSuppressedAfterRelease = false
-                    if (headerTimestampUs > session.lastPointerTcpTsUs) {
-                        session.lastPointerTcpTsUs = headerTimestampUs
-                    }
-                }
                 NethrProto.deserializePointerMove(payload)?.let {
                     runCatching { listener.onCursorState(it.normX, it.normY, it.visible != 0) }
                 }
             }
             NethrProto.MsgType.POINTER_BUTTON -> {
-                if (!fromUdp && headerTimestampUs > session.lastPointerTcpTsUs) {
-                    session.lastPointerTcpTsUs = headerTimestampUs
-                }
                 NethrProto.deserializePointerButton(payload)?.let {
                     runCatching { listener.onPointerButton(it.button, it.pressed, it.normX, it.normY) }
                 }
@@ -757,8 +588,6 @@ class NethrClientManager internal constructor(
                 }
             }
             NethrProto.MsgType.RELEASE_ALL -> {
-                session.lastReleaseAllAtMs = System.nanoTime() / 1_000_000L
-                session.udpMoveSuppressedAfterRelease = true
                 runCatching { listener.onReleaseAll() }
                 runCatching { listener.onCursorState(0, 0, false) }
             }
@@ -967,9 +796,6 @@ class NethrClientManager internal constructor(
             NethrProto.MsgType.HEARTBEAT -> {
                 NethrProto.deserializeHeartbeat(payload)?.let { ts ->
                     sendTcpPacket(session, tcpOut, NethrProto.MsgType.HEARTBEAT_ACK, NethrProto.serializeHeartbeat(ts))
-                    if (!session.isUsb && session.peerUdpPort > 0) {
-                        sendUdpHeartbeatAck(session, ts)
-                    }
                 }
             }
         }
@@ -985,42 +811,13 @@ class NethrClientManager internal constructor(
             synchronized(out) {
                 if (currentSession !== session || session.tcpSocket.isClosed) return false
                 val seq = txSeq.getAndIncrement()
-                var finalPayload = payload
-                var flags = 0
-                val key = session.sessionKey
-                if (session.encryptionActive && key != null) {
-                    val nonce = ByteArray(12)
-                    nonce[0] = ((seq ushr 24) and 0xFF).toByte()
-                    nonce[1] = ((seq ushr 16) and 0xFF).toByte()
-                    nonce[2] = ((seq ushr 8) and 0xFF).toByte()
-                    nonce[3] = (seq and 0xFF).toByte()
-                    val aad = byteArrayOf(msgType.toByte(), NethrProto.VERSION.toByte())
-                    finalPayload = NethrCrypto.aeadEncrypt(key, nonce, aad, payload)
-                    flags = flags or NethrProto.FLAG_ENCRYPTED
-                }
-                val wire = NethrProto.encodePacket(msgType, seq, System.nanoTime() / 1000L, finalPayload, flags)
+                val wire = NethrProto.encodePacket(msgType, seq, System.nanoTime() / 1000L, payload, 0)
                 out.write(wire)
                 out.flush()
                 true
             }
         } catch (_: Throwable) {
             false
-        }
-    }
-
-    private fun sendUdpHeartbeatAck(session: ClientSession, tsUs: Long) {
-        if (session.peerHost.isEmpty() || session.peerUdpPort <= 0 || session.udpSocket.isClosed) return
-        val hb = NethrProto.encodePacket(
-            NethrProto.MsgType.HEARTBEAT_ACK,
-            txSeq.getAndIncrement(),
-            System.nanoTime() / 1000L,
-            NethrProto.serializeHeartbeat(tsUs),
-            NethrProto.FLAG_UDP_FRAME
-        )
-        runCatching {
-            session.udpSocket.send(
-                DatagramPacket(hb, hb.size, InetAddress.getByName(session.peerHost), session.peerUdpPort)
-            )
         }
     }
 
