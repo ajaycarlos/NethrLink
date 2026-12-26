@@ -233,4 +233,13 @@ class NethrProtoTest {
         val raw = NethrProto.serializeText("NethrLink ✓ café 🚀")
         assertEquals("NethrLink ✓ café 🚀", NethrProto.deserializeText(raw))
     }
+
+    @Test
+    fun tryDecodeRejectsUnsupportedProtocolVersion() {
+        val wire = NethrProto.encodePacket(NethrProto.MsgType.HEARTBEAT, 1L, 1L)
+        wire[2] = 99.toByte()
+        val (pkt, consumed) = NethrProto.tryDecode(wire, 0, wire.size)
+        assertEquals(null, pkt)
+        assertEquals(-1, consumed)
+    }
 }
