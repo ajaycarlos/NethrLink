@@ -224,4 +224,15 @@ class MultiFingerGestureHelperTest {
         assertEquals(pan.start1X, pan.start2X, 0.5f)
         assertTrue(kotlin.math.abs(pan.start2Y - pan.start1Y) > 20f)
     }
+
+    @Test
+    fun twoFingerAccumulatorCoalescesHorizontalMicroTicks() {
+        val acc = MultiFingerGestureHelper.MultiFingerAccumulator()
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER, 6, 0, 400f, 670f, false)
+        assertNull(acc.consumeIfReady(minUnits = 15))
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER, 12, 0, 400f, 670f, false)
+        val res = acc.consumeIfReady(minUnits = 15)!!
+        assertEquals(18, res.second)
+        assertEquals(0, res.third)
+    }
 }
