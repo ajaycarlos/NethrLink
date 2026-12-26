@@ -228,9 +228,19 @@ class NethrLinkService : Service(), InputDispatchListener {
     override fun onCursorState(normX: Int, normY: Int, visible: Boolean) {
         if (isServiceDestroyed) return
         CursorOverlayController.updateCursorTarget(normX, normY, visible)
+        if (visible) {
+            val epoch = inputEpoch.get()
+            mainHandler.post {
+                if (isServiceDestroyed || epoch != inputEpoch.get()) return@post
+                val (px, py) = CursorOverlayController.normToPx(normX, normY)
+                NethrAccessibilityService.current()?.handlePointerMove(px, py)
+            }
+        }
     }
 
     override fun onPointerButton(button: Int, pressed: Boolean, normX: Int, normY: Int) {
+        if (isServiceDestroyed) return
+        CursorOverlayController.updateCursorTarget(normX, normY, true)
         val epoch = inputEpoch.get()
         mainHandler.post {
             if (isServiceDestroyed || epoch != inputEpoch.get()) return@post

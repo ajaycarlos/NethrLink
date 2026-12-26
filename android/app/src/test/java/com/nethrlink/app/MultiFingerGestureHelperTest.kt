@@ -163,4 +163,32 @@ class MultiFingerGestureHelperTest {
         assertEquals(-dx1, dx2, 0.5f)
         assertEquals(-dy1, dy2, 0.5f)
     }
+
+    @Test
+    fun multiFingerAccumulatorCoalescesMicroStepsAndResetsOnReversalOrModeSwitch() {
+        val acc = MultiFingerGestureHelper.MultiFingerAccumulator()
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.PINCH, 0, 8, 400f, 600f, isDiscreteWheel = false)
+        assertNull(acc.consumeIfReady(minUnits = 15))
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.PINCH, 0, 10, 402f, 604f, isDiscreteWheel = false)
+        val zoomIn = acc.consumeIfReady(minUnits = 15)
+        assertNotNull(zoomIn)
+        assertEquals(MultiFingerGestureHelper.MultiFingerMode.PINCH, zoomIn!!.first)
+        assertEquals(18, zoomIn.third)
+
+        // Direction reversal clears opposite remainder immediately
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.PINCH, 0, 10, 400f, 600f, isDiscreteWheel = false)
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.PINCH, 0, -20, 400f, 600f, isDiscreteWheel = false)
+        val zoomOut = acc.consumeIfReady(minUnits = 15)
+        assertNotNull(zoomOut)
+        assertEquals(-20, zoomOut!!.third)
+
+        // Switching to two-finger pan discards any leftover pinch delta
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.PINCH, 0, 10, 400f, 600f, isDiscreteWheel = false)
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER, -30, 0, 420f, 620f, isDiscreteWheel = false)
+        val pan = acc.consumeIfReady(minUnits = 15)
+        assertNotNull(pan)
+        assertEquals(MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER, pan!!.first)
+        assertEquals(-30, pan.second)
+        assertEquals(0, pan.third)
+    }
 }

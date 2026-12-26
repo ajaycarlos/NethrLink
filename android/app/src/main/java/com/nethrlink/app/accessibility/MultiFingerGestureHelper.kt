@@ -23,6 +23,93 @@ object MultiFingerGestureHelper {
         val durationMs: Long
     )
 
+    enum class MultiFingerMode {
+        NONE,
+        PINCH,
+        TWO_FINGER
+    }
+
+    /**
+     * Coalesces rapid `Ctrl+Scroll` (pinch) and `Alt+Scroll` (two-finger pan) events while a
+     * dual-stroke gesture is in flight so sub-threshold touchpad ticks are preserved and direction
+     * reversals reset residual opposite-direction deltas immediately.
+     */
+    class MultiFingerAccumulator {
+        var activeMode: MultiFingerMode = MultiFingerMode.NONE
+            private set
+        private var pendingDx: Int = 0
+        private var pendingDy: Int = 0
+        var anchorX: Float = 0f
+            private set
+        var anchorY: Float = 0f
+            private set
+        var discreteWheel: Boolean = false
+            private set
+
+        fun push(
+            mode: MultiFingerMode,
+            deltaX: Int,
+            deltaY: Int,
+            pxX: Float,
+            pxY: Float,
+            isDiscreteWheel: Boolean
+        ) {
+            if (mode == MultiFingerMode.NONE) return
+            if (!pxX.isFinite() || !pxY.isFinite()) return
+            if (deltaX == 0 && deltaY == 0) return
+
+            if (activeMode != mode) {
+                pendingDx = 0
+                pendingDy = 0
+                activeMode = mode
+            }
+            if ((deltaX > 0 && pendingDx < 0) || (deltaX < 0 && pendingDx > 0)) {
+                pendingDx = 0
+            }
+            if ((deltaY > 0 && pendingDy < 0) || (deltaY < 0 && pendingDy > 0)) {
+                pendingDy = 0
+            }
+            pendingDx = (pendingDx + deltaX).coerceIn(-2400, 2400)
+            pendingDy = (pendingDy + deltaY).coerceIn(-2400, 2400)
+            anchorX = pxX
+            anchorY = pxY
+            discreteWheel = isDiscreteWheel
+        }
+
+        fun consumeIfReady(minUnits: Int = 15): Triple<MultiFingerMode, Int, Int>? {
+            return when (activeMode) {
+                MultiFingerMode.NONE -> null
+                MultiFingerMode.PINCH -> {
+                    if (abs(pendingDy) < minUnits) return null
+                    val dy = pendingDy
+                    pendingDx = 0
+                    pendingDy = 0
+                    Triple(MultiFingerMode.PINCH, 0, dy)
+                }
+                MultiFingerMode.TWO_FINGER -> {
+                    if (abs(pendingDx) < minUnits && abs(pendingDy) < minUnits) return null
+                    val dx = pendingDx
+                    val dy = pendingDy
+                    pendingDx = 0
+                    pendingDy = 0
+                    Triple(MultiFingerMode.TWO_FINGER, dx, dy)
+                }
+            }
+        }
+
+        fun hasPending(minUnits: Int = 15): Boolean = when (activeMode) {
+            MultiFingerMode.NONE -> false
+            MultiFingerMode.PINCH -> abs(pendingDy) >= minUnits
+            MultiFingerMode.TWO_FINGER -> abs(pendingDx) >= minUnits || abs(pendingDy) >= minUnits
+        }
+
+        fun reset() {
+            activeMode = MultiFingerMode.NONE
+            pendingDx = 0
+            pendingDy = 0
+        }
+    }
+
     fun safeMarginPx(screenWidth: Int, screenHeight: Int, density: Float): Float {
         val d = density.coerceAtLeast(1f)
         val desired = 24f * d

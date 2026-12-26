@@ -377,8 +377,6 @@ object CursorOverlayController {
             }
         }
 
-        NethrAccessibilityService.current()?.handlePointerMove(step.pxX, step.pxY)
-
         if (step.keepAnimating) {
             scheduleNextChoreographerFrameOnMain()
         }
