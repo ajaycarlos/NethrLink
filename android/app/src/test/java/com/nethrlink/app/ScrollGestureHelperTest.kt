@@ -673,4 +673,14 @@ class ScrollGestureHelperTest {
         assertEquals(1.0f, hRight, 0.01f)
         assertEquals(-1.0f, hLeft, 0.01f)
     }
+
+    @Test
+    fun touchSlopBreakinPreservesPureHorizontalDirection() {
+        val (bxLeft, byLeft) = ScrollGestureHelper.applyTouchSlopBreakin(-20f, 0f)
+        assertTrue(bxLeft < -30f)
+        assertEquals(0f, byLeft, 0.001f)
+        val (bxRight, byRight) = ScrollGestureHelper.applyTouchSlopBreakin(20f, 0f)
+        assertTrue(bxRight > 30f)
+        assertEquals(0f, byRight, 0.001f)
+    }
 }
