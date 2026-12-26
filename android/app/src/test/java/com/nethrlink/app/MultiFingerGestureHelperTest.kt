@@ -259,4 +259,10 @@ class MultiFingerGestureHelperTest {
         val m = MultiFingerGestureHelper.safeMarginPx(200, 300, 4.0f)
         assertEquals(28f, m, 0.5f)
     }
+
+    @Test
+    fun twoFingerPanRejectsNonFiniteCenterCoordinates() {
+        assertNull(MultiFingerGestureHelper.computeTwoFingerPan(Float.NaN, 400f, 120, 0, 800, 1340, 1.5f, false))
+        assertNull(MultiFingerGestureHelper.computeTwoFingerPan(400f, Float.POSITIVE_INFINITY, 120, 0, 800, 1340, 1.5f, false))
+    }
 }
