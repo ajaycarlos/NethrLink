@@ -758,4 +758,13 @@ class TextEditHelperTest {
         assertEquals("ab", history.popForWindow(1)!!.previousText)
         assertEquals(null, history.popForWindow(1))
     }
+
+    @Test
+    fun undoHistoryIsolatesSnapshotsByWindowId() {
+        val history = TextEditHelper.UndoHistory(maxEntries = 4)
+        history.push(TextEditHelper.UndoSnapshot(10, "win10", 5, 5))
+        history.push(TextEditHelper.UndoSnapshot(20, "win20", 5, 5))
+        assertEquals("win20", history.popForWindow(20)!!.previousText)
+        assertEquals(null, history.popForWindow(20))
+    }
 }
