@@ -564,8 +564,8 @@ TEST_CASE("InputStateMachine maps Ctrl+Scroll to pinch zoom and Alt+Scroll to tw
 TEST_CASE("InputStateMachine releases held modifiers and mouse buttons on RemoteAndroid exit", "[state]") {
     WorkspaceEngine ws;
     ws.set_screens({
-        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
-        ScreenNode{.id = "tab-1", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "tab-1", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
     });
     InputStateMachine sm(ws);
     sm.sync_local_cursor("pc-0", 1915.0, 300.0);
@@ -592,8 +592,8 @@ TEST_CASE("InputStateMachine releases held modifiers and mouse buttons on Remote
 TEST_CASE("InputStateMachine supports double-click and live drag without coordinate drift", "[state]") {
     WorkspaceEngine ws;
     ws.set_screens({
-        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
-        ScreenNode{.id = "tab-1", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "tab-1", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
     });
     InputStateMachine sm(ws);
     sm.sync_local_cursor("pc-0", 1915.0, 500.0);
@@ -626,8 +626,8 @@ TEST_CASE("InputStateMachine supports double-click and live drag without coordin
 TEST_CASE("InputStateMachine reclaims PC control immediately on remote disconnect", "[state]") {
     WorkspaceEngine ws;
     ws.set_screens({
-        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
-        ScreenNode{.id = "adb:tab", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "adb:tab", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
     });
     InputStateMachine sm(ws);
     sm.sync_local_cursor("pc-0", 1915.0, 350.0);
@@ -644,8 +644,8 @@ TEST_CASE("InputStateMachine reclaims PC control immediately on remote disconnec
 TEST_CASE("InputStateMachine forwards Alt+Tab and Super shortcuts with accurate modifier bitmasks", "[state]") {
     WorkspaceEngine ws;
     ws.set_screens({
-        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
-        ScreenNode{.id = "tab", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "tab", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
     });
     InputStateMachine sm(ws);
     sm.sync_local_cursor("pc-0", 1915.0, 200.0);
@@ -662,7 +662,7 @@ TEST_CASE("InputStateMachine forwards Alt+Tab and Super shortcuts with accurate 
 
 TEST_CASE("InputStateMachine suppresses remote actions while ControlOwner is LocalPc", "[state]") {
     WorkspaceEngine ws;
-    ws.set_screens({ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .width_px = 1920, .height_px = 1080}});
+    ws.set_screens({ScreenNode{.id = "pc-0", .is_pc = true, .width_px = 1920, .height_px = 1080, .connected = true}});
     InputStateMachine sm(ws);
     sm.sync_local_cursor("pc-0", 500.0, 500.0);
 
@@ -674,8 +674,8 @@ TEST_CASE("InputStateMachine suppresses remote actions while ControlOwner is Loc
 TEST_CASE("InputStateMachine ignores non-finite pointer and scroll deltas", "[state]") {
     WorkspaceEngine ws;
     ws.set_screens({
-        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
-        ScreenNode{.id = "tab", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "tab", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
     });
     InputStateMachine sm(ws);
     sm.sync_local_cursor("pc-0", 1915.0, 200.0);
