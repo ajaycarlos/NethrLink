@@ -265,4 +265,10 @@ class MultiFingerGestureHelperTest {
         assertNull(MultiFingerGestureHelper.computeTwoFingerPan(Float.NaN, 400f, 120, 0, 800, 1340, 1.5f, false))
         assertNull(MultiFingerGestureHelper.computeTwoFingerPan(400f, Float.POSITIVE_INFINITY, 120, 0, 800, 1340, 1.5f, false))
     }
+
+    @Test
+    fun pinchZoomRejectsTinyPositiveOrNegativeScreenHeights() {
+        assertNull(MultiFingerGestureHelper.computePinchZoom(100f, 100f, 120, 800, 3, 1.5f, true))
+        assertNull(MultiFingerGestureHelper.computePinchZoom(100f, 100f, -120, 0, 800, 1.5f, true))
+    }
 }
