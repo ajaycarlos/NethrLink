@@ -306,3 +306,9 @@ TEST_CASE("NethrProto PointerScroll round-trips signed horizontal deltas and fla
     REQUIRE(dec.norm_y == 32768);
     REQUIRE(dec.flags == proto::PointerScrollPayload::kFlagTwoFinger);
 }
+
+TEST_CASE("NethrProto PointerScroll rejects truncated byte payloads", "[proto]") {
+    std::array<uint8_t, 6> short_buf{};
+    proto::PointerScrollPayload dec;
+    REQUIRE_FALSE(proto::deserialize(short_buf, dec));
+}
