@@ -3,7 +3,7 @@
 `scripts/build_windows.sh` populates `dist/windows/msix-staging/` with the complete Desktop Bridge (`runFullTrust`) MSIX layout:
 - `nethrlink.exe` (statically linked x64 binary)
 - `assets/` (bundled Inter & JetBrains Mono fonts + Nether Portal icons)
-- `AppxManifest.xml` (configured with `internetClient`, `privateNetworkClientServer`, and `runFullTrust`)
+- `AppxManifest.xml` (configured with `internetClient` and `runFullTrust`)
 - `Assets/` (`StoreLogo.png`, `Square44x44Logo.png`, `Square150x150Logo.png`, `Wide310x150Logo.png` + `@2x`/`@4x` scale variants)
 
 ## Creating & Signing the `.msix` / `.msixbundle` on Windows 10/11 SDK
