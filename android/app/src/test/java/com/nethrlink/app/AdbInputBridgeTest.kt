@@ -79,4 +79,31 @@ class AdbInputBridgeTest {
         assertEquals(null, AdbInputBridge.buildScrollCommand(Float.NaN, 670f, 0f, 1f))
         assertEquals(null, AdbInputBridge.buildScrollCommand(400f, 670f, 0f, Float.POSITIVE_INFINITY))
     }
+
+    @Test
+    fun encodesCtrlAndShiftCombinationCommandsAccurately() {
+        val copyCmds = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = KeyShortcutMapper.HidKey.C,
+                pressed = true,
+                modifiers = KeyShortcutMapper.MOD_CTRL,
+                unicodeCp = 'c'.code
+            )
+        )
+        assertEquals(1, copyCmds.size)
+        val expectedMeta = KeyShortcutMapper.toAndroidMetaState(KeyShortcutMapper.MOD_CTRL)
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_C} $expectedMeta", copyCmds[0])
+
+        val shiftEnterDown = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = KeyShortcutMapper.HidKey.ENTER,
+                pressed = true,
+                modifiers = KeyShortcutMapper.MOD_SHIFT,
+                unicodeCp = '\n'.code
+            )
+        )
+        assertEquals(1, shiftEnterDown.size)
+        val shiftMeta = KeyShortcutMapper.toAndroidMetaState(KeyShortcutMapper.MOD_SHIFT)
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_ENTER} $shiftMeta", shiftEnterDown[0])
+    }
 }
