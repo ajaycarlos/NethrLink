@@ -168,18 +168,26 @@ TEST_CASE("PointerScrollPayload round-trips discrete wheel flag and decodes lega
     REQUIRE((dec_two.flags & proto::PointerScrollPayload::kFlagTwoFinger) != 0);
 }
 
-TEST_CASE("NethrProto FrameDecoder resynchronizes past junk bytes and rejects bad versions", "[proto]") {
+TEST_CASE("NethrProto FrameDecoder flags malformed magic and decodes valid back-to-back packets", "[proto]") {
     std::vector<uint8_t> junk = {0x00, 0xFF, 0x12, 0x34};
-    auto valid = proto::encode_packet(proto::MsgType::Heartbeat, 42, 777777ULL, {});
+    proto::FrameDecoder bad_dec;
+    bad_dec.push_bytes(junk);
+    proto::Packet out_pkt;
+    bool err = false;
+    REQUIRE_FALSE(bad_dec.next_packet(out_pkt, err));
+    REQUIRE(err);
 
-    proto::FrameDecoder dec;
-    dec.feed(junk);
-    REQUIRE_FALSE(dec.next_packet().has_value());
-    dec.feed(valid);
-    auto pkt = dec.next_packet();
-    REQUIRE(pkt.has_value());
-    REQUIRE(pkt->header.seq == 42);
-    REQUIRE(pkt->header.timestamp_us == 777777ULL);
+    auto valid = proto::encode_packet(proto::MsgType::Heartbeat, 42, 777777ULL, {});
+    proto::FrameDecoder good_dec;
+    good_dec.push_bytes(valid);
+    good_dec.push_bytes(valid);
+    err = false;
+    REQUIRE(good_dec.next_packet(out_pkt, err));
+    REQUIRE_FALSE(err);
+    REQUIRE(out_pkt.header.seq == 42);
+    REQUIRE(out_pkt.header.timestamp_us == 777777ULL);
+    REQUIRE(good_dec.next_packet(out_pkt, err));
+    REQUIRE_FALSE(err);
 }
 
 TEST_CASE("NethrProto PointerButton encodes all five desktop mouse buttons", "[proto]") {
