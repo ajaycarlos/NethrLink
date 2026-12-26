@@ -111,4 +111,11 @@ class MultiFingerGestureHelperTest {
         val touchZoom = MultiFingerGestureHelper.computePinchZoom(670f, 400f, 40, 1340, 800, 1.5f, isDiscreteWheel = false)!!
         assertTrue(touchZoom.durationMs < wheelZoom.durationMs)
     }
+
+    @Test
+    fun twoFingerPanRejectsTooSmallScreenDimensionsSafely() {
+        assertNull(MultiFingerGestureHelper.computePinchZoom(2f, 2f, 120, 4, 4, 1f, true))
+        assertNull(MultiFingerGestureHelper.computeTwoFingerPan(2f, 2f, 0, -120, 4, 4, 1f, true))
+        assertNull(MultiFingerGestureHelper.computePinchZoom(Float.NaN, 100f, 120, 800, 1340, 1.5f, true))
+    }
 }
