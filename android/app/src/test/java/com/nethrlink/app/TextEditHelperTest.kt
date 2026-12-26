@@ -809,4 +809,12 @@ class TextEditHelperTest {
         )
         assertEquals("nethrlink.dev", eff)
     }
+
+    @Test
+    fun backspaceWithSelectedRangeDeletesEntireSelection() {
+        val res = TextEditHelper.backspaceAtSelection("abcdef", 1, 4)
+        assertTrue(res.changed)
+        assertEquals("aef", res.newText)
+        assertEquals(1, res.cursorStart)
+    }
 }
