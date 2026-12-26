@@ -163,4 +163,16 @@ class KeyShortcutMapperTest {
         assertEquals(AccessibilityAction.NAV_HOME, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.HOME)))
         assertEquals(AccessibilityAction.NAV_END, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.END, KeyShortcutMapper.MOD_SHIFT)))
     }
+
+    @Test
+    fun mapsAllDesktopCommonEditingShortcutsWithoutConflict() {
+        fun ctrl(code: Int, ch: Char) = NethrProto.KeyEventPayload(
+            keyCode = code, pressed = true, modifiers = KeyShortcutMapper.MOD_CTRL, unicodeCp = ch.code
+        )
+        assertEquals(AccessibilityAction.SELECT_ALL, KeyShortcutMapper.resolveAccessibilityAction(ctrl(HidKey.A, 'a')))
+        assertEquals(AccessibilityAction.COPY, KeyShortcutMapper.resolveAccessibilityAction(ctrl(HidKey.C, 'c')))
+        assertEquals(AccessibilityAction.CUT, KeyShortcutMapper.resolveAccessibilityAction(ctrl(HidKey.X, 'x')))
+        assertEquals(AccessibilityAction.PASTE, KeyShortcutMapper.resolveAccessibilityAction(ctrl(HidKey.V, 'v')))
+        assertEquals(AccessibilityAction.UNDO, KeyShortcutMapper.resolveAccessibilityAction(ctrl(HidKey.Z, 'z')))
+    }
 }
