@@ -564,4 +564,41 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun dispatchesHorizontalPointerScrollPacketToListenerWithZeroFlags() {
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = TestBridge(), usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val payload = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
+                    .putShort((-240).toShort())
+                    .putShort(0.toShort())
+                    .putShort(32768.toShort())
+                    .putShort(32768.toShort())
+                    .put(0.toByte())
+                    .array()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_SCROLL, 1L, 100L, payload))
+                out.flush()
+                val w = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w && listener.scrollEvents.isEmpty()) {
+                    Thread.sleep(15L)
+                }
+                assertEquals(1, listener.scrollEvents.size)
+                assertEquals(Triple(-240, 0, 0), listener.scrollEvents[0])
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
