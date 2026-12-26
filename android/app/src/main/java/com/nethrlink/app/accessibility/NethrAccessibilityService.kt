@@ -944,8 +944,11 @@ class NethrAccessibilityService : AccessibilityService() {
         if (existing == null) {
             isContinuation = false
             val (bx, by) = ScrollGestureHelper.applyTouchSlopBreakin(rawDx, rawDy, scrollBreakinPx())
+            val isHorizStart = kotlin.math.abs(rawDx) > kotlin.math.abs(rawDy)
             val (anchorX, anchorY) = if (pendingScrollReanchor) {
                 ScrollGestureHelper.computeReanchorAnchor(lastScrollAnchorX, lastScrollAnchorY, rawDx, rawDy, sw, sh, density)
+            } else if (isHorizStart) {
+                ScrollGestureHelper.computeReanchorAnchor(lastScrollAnchorX, lastScrollAnchorY, rawDx, 0f, sw, sh, density)
             } else {
                 Pair(lastScrollAnchorX, lastScrollAnchorY)
             }
