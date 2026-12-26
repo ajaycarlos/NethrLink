@@ -14,7 +14,7 @@ BEGIN
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "NethrLink"
-            VALUE "FileDescription",  "NethrLink Cross-Device Cursor & Keyboard Portal"
+            VALUE "FileDescription",  "NethrLink Cross-Device Cursor & Keyboard Bridge"
             VALUE "FileVersion",      "7.5.0.0"
             VALUE "InternalName",     "nethrlink"
             VALUE "OriginalFilename", "nethrlink.exe"
