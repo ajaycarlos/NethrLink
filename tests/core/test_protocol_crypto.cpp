@@ -269,5 +269,5 @@ TEST_CASE("NethrProto Sha256Stream incremental feed matches one-shot sha256", "[
     crypto::Sha256Stream stream;
     stream.update(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(data.data()), 10));
     stream.update(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(data.data() + 10), data.size() - 10));
-    REQUIRE(stream.finalize() == oneshot);
+    REQUIRE(stream.finish() == oneshot);
 }
