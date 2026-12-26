@@ -720,3 +720,17 @@ TEST_CASE("InputStateMachine tracks Ctrl+Scroll even when RightCtrl is held", "[
     REQUIRE((pinch[0].scroll_flags & 0x02) != 0);
     sm.on_key_event(KeyCode::RightCtrl, false);
 }
+
+TEST_CASE("InputStateMachine clamps remote cursor coordinates when entering via local pointer abs", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "tab", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1918.0, 500.0);
+    sm.on_local_pointer_abs("pc-0", 2500.0, 500.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE(sm.cursor_x() >= 0.0);
+    REQUIRE(sm.cursor_x() <= 800.0);
+}
