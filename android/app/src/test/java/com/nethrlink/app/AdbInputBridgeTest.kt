@@ -165,4 +165,12 @@ class AdbInputBridgeTest {
         assertEquals(null, AdbInputBridge.buildPointerCommand("DOWN", Float.NaN, 100f))
         assertEquals(null, AdbInputBridge.buildPointerCommand("UP", 100f, Float.POSITIVE_INFINITY))
     }
+
+    @Test
+    fun buildsHorizontalScrollCommandsWithSignedNotches() {
+        val cmdPos = AdbInputBridge.buildScrollCommand(400f, 670f, 1.25f, 0f)
+        assertEquals("SCROLL 400.0 670.0 1.2500 0.0000", cmdPos)
+        val cmdNeg = AdbInputBridge.buildScrollCommand(400f, 670f, -1.25f, 0f)
+        assertEquals("SCROLL 400.0 670.0 -1.2500 0.0000", cmdNeg)
+    }
 }
