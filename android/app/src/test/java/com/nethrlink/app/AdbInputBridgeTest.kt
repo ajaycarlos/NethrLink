@@ -203,4 +203,17 @@ b	c"))
         )
         assertEquals(listOf("KEY DOWN ${KeyEvent.KEYCODE_MOVE_HOME} 0"), homeCmd)
     }
+
+    @Test
+    fun ignoresUnknownKeyReleaseWithoutUnicodeFallback() {
+        val unknownUp = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = 0,
+                pressed = false,
+                modifiers = 0,
+                unicodeCp = 'z'.code
+            )
+        )
+        assertTrue(unknownUp.isEmpty())
+    }
 }
