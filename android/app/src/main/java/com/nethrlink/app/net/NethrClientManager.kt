@@ -21,14 +21,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.OutputStream
-import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
-import java.net.UnknownHostException
-import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -135,24 +132,13 @@ class NethrClientManager internal constructor(
         @Volatile var lastPointerTcpTsUs: Long = 0L
     )
 
-    private data class WifiTarget(
-        val hostIp: String,
-        val tcpPort: Int,
-        val pin: String
-    )
-
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         bridge.log("Unhandled coroutine exception", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private var usbServerJob: Job? = null
-    private var pendingConnectJob: Job? = null
-    private var reconnectJob: Job? = null
     private val manualDisconnect = AtomicBoolean(false)
-
-    @Volatile
-    private var lastWifiTarget: WifiTarget? = null
 
     @Volatile
     private var usbServerSocket: ServerSocket? = null
@@ -200,13 +186,6 @@ class NethrClientManager internal constructor(
 
     fun stopAll() {
         manualDisconnect.set(true)
-        lastWifiTarget = null
-        synchronized(sessionLock) {
-            reconnectJob?.cancel()
-            reconnectJob = null
-            pendingConnectJob?.cancel()
-            pendingConnectJob = null
-        }
         disconnect()
         usbServerJob?.cancel()
         usbServerJob = null
@@ -381,140 +360,13 @@ class NethrClientManager internal constructor(
 
     fun disconnect() {
         manualDisconnect.set(true)
-        lastWifiTarget = null
         val old: ClientSession?
         synchronized(sessionLock) {
-            reconnectJob?.cancel()
-            reconnectJob = null
-            pendingConnectJob?.cancel()
-            pendingConnectJob = null
             old = currentSession
             currentSession = null
         }
         closeSessionResources(old)
         notifyDisconnectedUi()
-    }
-
-    fun connectWifi(hostIp: String, tcpPort: Int, pin: String) {
-        manualDisconnect.set(false)
-        synchronized(sessionLock) {
-            reconnectJob?.cancel()
-            reconnectJob = null
-        }
-        connectWifiInternal(hostIp, tcpPort, pin, isReconnect = false)
-    }
-
-    private fun connectWifiInternal(hostIp: String, tcpPort: Int, pin: String, isReconnect: Boolean) {
-        val prevConnect: Job?
-        val old: ClientSession?
-        synchronized(sessionLock) {
-            prevConnect = pendingConnectJob
-            old = currentSession
-            currentSession = null
-        }
-        prevConnect?.cancel()
-        closeSessionResources(old)
-        notifyDisconnectedUi(
-            if (isReconnect) "Reconnecting to $hostIp:$tcpPort..." else "Connecting to $hostIp:$tcpPort..."
-        )
-
-        val job = scope.launch {
-            var sock: Socket? = null
-            try {
-                sock = Socket()
-                sock.tcpNoDelay = true
-                sock.keepAlive = true
-                sock.connect(InetSocketAddress(hostIp, tcpPort), 5000)
-                sock.soTimeout = 6500
-                if (!isActive) {
-                    runCatching { sock.close() }
-                    return@launch
-                }
-                val session = installNewSession(sock, coroutineContext[Job], isUsb = false, peerHost = hostIp)
-                if (session == null) {
-                    runCatching { sock.close() }
-                    return@launch
-                }
-                handleTcpSession(session, isUsb = false, pin = pin, peerHost = hostIp)
-            } catch (e: Throwable) {
-                runCatching { sock?.close() }
-                if (isActive && !manualDisconnect.get()) {
-                    val userMsg = formatWifiConnectError(hostIp, tcpPort, e)
-                    bridge.log(userMsg, e)
-                    _uiState.value = ConnectionUiState(
-                        connected = false,
-                        transportLabel = "Disconnected",
-                        statusMessage = userMsg
-                    )
-                }
-            }
-        }
-        synchronized(sessionLock) {
-            pendingConnectJob = job
-        }
-    }
-
-    private fun scheduleWifiAutoReconnect(target: WifiTarget) {
-        if (manualDisconnect.get()) return
-        synchronized(sessionLock) {
-            if (reconnectJob?.isActive == true) return
-            reconnectJob = scope.launch {
-                val delays = longArrayOf(1000L, 2000L, 4000L, 6000L, 8000L)
-                for ((idx, waitMs) in delays.withIndex()) {
-                    if (!isActive || manualDisconnect.get() || currentSession != null) return@launch
-                    _uiState.value = ConnectionUiState(
-                        connected = false,
-                        transportLabel = "Reconnecting",
-                        statusMessage = "Wi-Fi link interrupted — reconnecting (${idx + 1}/${delays.size})..."
-                    )
-                    delay(waitMs)
-                    if (!isActive || manualDisconnect.get() || currentSession != null) return@launch
-                    var sock: Socket? = null
-                    try {
-                        sock = Socket()
-                        sock.tcpNoDelay = true
-                        sock.keepAlive = true
-                        sock.connect(InetSocketAddress(target.hostIp, target.tcpPort), 4000)
-                        sock.soTimeout = 6500
-                        if (!isActive || manualDisconnect.get()) {
-                            runCatching { sock.close() }
-                            return@launch
-                        }
-                        val session = installNewSession(
-                            sock,
-                            coroutineContext[Job],
-                            isUsb = false,
-                            peerHost = target.hostIp
-                        )
-                        if (session == null) {
-                            runCatching { sock.close() }
-                            continue
-                        }
-                        handleTcpSession(session, isUsb = false, pin = target.pin, peerHost = target.hostIp)
-                        return@launch
-                    } catch (e: Throwable) {
-                        runCatching { sock?.close() }
-                        bridge.log("Wi-Fi reconnect attempt ${idx + 1} failed: ${e.message}")
-                    }
-                }
-                if (isActive && !manualDisconnect.get() && currentSession == null) {
-                    notifyDisconnectedUi("Wi-Fi connection lost — tap Scan QR or Connect to retry")
-                }
-            }
-        }
-    }
-
-    internal companion object {
-        fun formatWifiConnectError(hostIp: String, tcpPort: Int, e: Throwable): String = when (e) {
-            is SocketTimeoutException ->
-                "Wi-Fi connect timed out to $hostIp:$tcpPort — check desktop firewall (allow TCP $tcpPort in UFW/Windows Firewall), verify same Wi-Fi, or disable router AP isolation."
-            is ConnectException ->
-                "Wi-Fi connection refused at $hostIp:$tcpPort — ensure NethrLink Desktop is running and listening on TCP $tcpPort."
-            is UnknownHostException, is IllegalArgumentException ->
-                "Wi-Fi connect failed: invalid host '$hostIp' or port $tcpPort."
-            else ->
-                "Wi-Fi connect failed ($hostIp:$tcpPort): ${e.message ?: e::class.java.simpleName}"
-        }
     }
 
     /** Exposed for unit tests to bind an ephemeral port (0) and inspect the actual bound port. */
