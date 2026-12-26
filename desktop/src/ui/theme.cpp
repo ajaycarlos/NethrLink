@@ -35,13 +35,13 @@ void apply_nether_portal_theme(const std::string& assets_dir, UiFonts& out_fonts
     }
 
     ImGuiStyle& style = ImGui::GetStyle();
-    style.WindowRounding = 10.0f;
-    style.ChildRounding = 12.0f;
-    style.FrameRounding = 8.0f;
-    style.PopupRounding = 12.0f;
-    style.GrabRounding = 6.0f;
+    style.WindowRounding = 8.0f;
+    style.ChildRounding = 8.0f;
+    style.FrameRounding = 6.0f;
+    style.PopupRounding = 10.0f;
+    style.GrabRounding = 4.0f;
     style.TabRounding = 6.0f;
-    style.ScrollbarRounding = 8.0f;
+    style.ScrollbarRounding = 6.0f;
     style.WindowBorderSize = 1.0f;
     style.ChildBorderSize = 1.0f;
     style.FrameBorderSize = 1.0f;
@@ -49,7 +49,7 @@ void apply_nether_portal_theme(const std::string& assets_dir, UiFonts& out_fonts
     style.ItemInnerSpacing = ImVec2(8.0f, 6.0f);
     style.WindowPadding = ImVec2(16.0f, 16.0f);
     style.FramePadding = ImVec2(12.0f, 7.0f);
-    style.ScrollbarSize = 10.0f;
+    style.ScrollbarSize = 8.0f;
 
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_WindowBg]             = kColCanvasBg;
@@ -61,24 +61,24 @@ void apply_nether_portal_theme(const std::string& assets_dir, UiFonts& out_fonts
     colors[ImGuiCol_TextDisabled]         = kColTextMuted;
     colors[ImGuiCol_FrameBg]              = kColSurface2;
     colors[ImGuiCol_FrameBgHovered]       = kColSurface3;
-    colors[ImGuiCol_FrameBgActive]        = ImVec4(0.20f, 0.22f, 0.31f, 1.0f);
+    colors[ImGuiCol_FrameBgActive]        = kColBorderActive;
     colors[ImGuiCol_TitleBg]              = kColCanvasBg;
     colors[ImGuiCol_TitleBgActive]        = kColSurface1;
     colors[ImGuiCol_Button]               = kColSurface2;
-    colors[ImGuiCol_ButtonHovered]        = kColAccentViolet;
-    colors[ImGuiCol_ButtonActive]         = kColAccentVioletHover;
-    colors[ImGuiCol_Header]               = ImVec4(0.22f, 0.19f, 0.38f, 0.85f);
-    colors[ImGuiCol_HeaderHovered]        = kColAccentViolet;
-    colors[ImGuiCol_HeaderActive]         = kColAccentVioletHover;
-    colors[ImGuiCol_CheckMark]            = kColSuccessEmerald;
-    colors[ImGuiCol_SliderGrab]           = kColAccentViolet;
-    colors[ImGuiCol_SliderGrabActive]     = kColSuccessEmerald;
+    colors[ImGuiCol_ButtonHovered]        = kColSurface3;
+    colors[ImGuiCol_ButtonActive]         = kColBorderActive;
+    colors[ImGuiCol_Header]               = kColSurface2;
+    colors[ImGuiCol_HeaderHovered]        = kColSurface3;
+    colors[ImGuiCol_HeaderActive]         = kColBorderActive;
+    colors[ImGuiCol_CheckMark]            = kColAccentPrimary;
+    colors[ImGuiCol_SliderGrab]           = kColAccentPrimary;
+    colors[ImGuiCol_SliderGrabActive]     = kColAccentHover;
     colors[ImGuiCol_Separator]            = kColBorderSubtle;
-    colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.05f, 0.055f, 0.075f, 0.0f);
+    colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.035f, 0.035f, 0.043f, 0.0f);
     colors[ImGuiCol_ScrollbarGrab]        = kColSurface3;
-    colors[ImGuiCol_ScrollbarGrabHovered] = kColAccentViolet;
-    colors[ImGuiCol_ScrollbarGrabActive]  = kColAccentVioletHover;
-    colors[ImGuiCol_ModalWindowDimBg]     = ImVec4(0.02f, 0.025f, 0.04f, 0.80f);
+    colors[ImGuiCol_ScrollbarGrabHovered] = kColBorderActive;
+    colors[ImGuiCol_ScrollbarGrabActive]  = kColAccentPrimary;
+    colors[ImGuiCol_ModalWindowDimBg]     = ImVec4(0.02f, 0.02f, 0.03f, 0.78f);
 }
 
 } // namespace nethrlink::desktop::ui
