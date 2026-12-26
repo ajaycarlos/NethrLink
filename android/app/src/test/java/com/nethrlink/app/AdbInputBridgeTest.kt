@@ -106,4 +106,29 @@ class AdbInputBridgeTest {
         val shiftMeta = KeyShortcutMapper.toAndroidMetaState(KeyShortcutMapper.MOD_SHIFT)
         assertEquals("KEY DOWN ${KeyEvent.KEYCODE_ENTER} $shiftMeta", shiftEnterDown[0])
     }
+
+    @Test
+    fun buildsAltTabAndEscapeCommandsWithoutDroppingModifiers() {
+        val altTab = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = KeyShortcutMapper.HidKey.TAB,
+                pressed = true,
+                modifiers = KeyShortcutMapper.MOD_ALT,
+                unicodeCp = 0
+            )
+        )
+        assertEquals(1, altTab.size)
+        val altMeta = KeyShortcutMapper.toAndroidMetaState(KeyShortcutMapper.MOD_ALT)
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_TAB} $altMeta", altTab[0])
+
+        val escUp = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = KeyShortcutMapper.HidKey.ESCAPE,
+                pressed = false,
+                modifiers = 0,
+                unicodeCp = 0
+            )
+        )
+        assertEquals(listOf("KEY UP ${KeyEvent.KEYCODE_ESCAPE} 0"), escUp)
+    }
 }
