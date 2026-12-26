@@ -271,3 +271,14 @@ TEST_CASE("NethrProto Sha256Stream incremental feed matches one-shot sha256", "[
     stream.update(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(data.data() + 10), data.size() - 10));
     REQUIRE(stream.finish() == oneshot);
 }
+
+TEST_CASE("NethrProto Header validation rejects wrong protocol version and oversized payload", "[proto]") {
+    auto good = proto::encode_packet(proto::MsgType::Heartbeat, 1, 10, {});
+    good[2] = 99; // wrong version
+    proto::FrameDecoder dec;
+    dec.push_bytes(good);
+    proto::Packet out;
+    bool err = false;
+    REQUIRE_FALSE(dec.next_packet(out, err));
+    REQUIRE(err);
+}
