@@ -10,11 +10,9 @@ NethrLink makes a computer and one or more Android devices feel like one continu
 
 - **Cursor-Driven Seamless Handoff:** Moving the cursor past any configured screen edge transfers both mouse and keyboard input together to the adjacent Android device. Returning across the edge immediately restores control to the PC.
 - **Unified Input Guarantee:** Mouse and keyboard always travel together—never split across devices.
-- **Simultaneous Multi-Device Workspace:** Connect multiple Android devices simultaneously over mixed USB and Wi-Fi transports, arranged freely on a 2D canvas with DPI/scaling and orientation awareness.
-- **Dual Connectivity:**
-  - **USB Mode:** Auto-detects Android devices via ADB (`adb forward`) with guided USB debugging setup and automatic reconnect.
-  - **Wi-Fi Mode:** LAN auto-discovery via mDNS / UDP broadcast + QR code & 6-digit PIN pairing, using authenticated encrypted TCP for control/state and low-latency sequenced UDP for pointer/key frames.
-- **Reliability & Safety:** Real-time link latency (`ms`), active portal edge glow, global emergency panic hotkey (`Ctrl+Alt+Shift+Esc`) to reclaim PC input immediately, and one-click Disconnect on both Desktop and Android.
+- **Simultaneous Multi-Device Workspace:** Connect multiple Android devices simultaneously over USB (ADB), arranged freely on a 2D canvas with DPI/scaling and orientation awareness.
+- **Direct Wired USB Transport:** Auto-detects Android devices via ADB (`adb forward`) over loopback TCP for consistent low-jitter cursor tracking, shortcuts, multi-finger gestures, and file transfers.
+- **Reliability & Safety:** Real-time link latency (`ms`), active transition edge strips, global emergency panic hotkey (`Ctrl+Alt+Shift+Esc`) to reclaim PC input immediately, and one-click Disconnect on both Desktop and Android.
 
 ## Architecture
 
