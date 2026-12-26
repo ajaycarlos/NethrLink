@@ -235,4 +235,13 @@ class MultiFingerGestureHelperTest {
         assertEquals(18, res.second)
         assertEquals(0, res.third)
     }
+
+    @Test
+    fun twoFingerAccumulatorClearsHorizontalRemainderOnReversal() {
+        val acc = MultiFingerGestureHelper.MultiFingerAccumulator()
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER, 20, 0, 400f, 670f, false)
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER, -18, 0, 400f, 670f, false)
+        val res = acc.consumeIfReady(minUnits = 15)!!
+        assertEquals(-18, res.second)
+    }
 }
