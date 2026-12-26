@@ -326,4 +326,15 @@ class CursorMotionSmootherTest {
         assertTrue(jump.pxX > 400f)
         assertTrue(jump.pxY > 600f)
     }
+
+    @Test
+    fun repeatedHideDoesNotReportSpuriousVisibilityChange() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.0f)
+        val f1 = smoother.stepFrame(1_000_000_000L)
+        assertFalse(f1.visibilityChanged)
+        smoother.updateTarget(0, 0, false)
+        val f2 = smoother.stepFrame(1_016_000_000L)
+        assertFalse(f2.visibilityChanged)
+    }
 }
