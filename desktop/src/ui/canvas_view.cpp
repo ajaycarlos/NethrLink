@@ -17,7 +17,7 @@ ImU32 col_u32(const ImVec4& c, float alpha_mul = 1.0f) {
 void render_workspace_canvas(
     WorkspaceEngine& workspace,
     const InputStateMachine& state_machine,
-    const PortalGlowState& glow,
+    const TransitionGlowState& glow,
     std::string& selected_screen_id,
     const UiFonts& fonts,
     const UiActions& actions,
