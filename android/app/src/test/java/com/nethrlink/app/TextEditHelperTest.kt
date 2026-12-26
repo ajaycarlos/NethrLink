@@ -797,4 +797,16 @@ class TextEditHelperTest {
         )
         assertEquals(Pair(0, 0), nav)
     }
+
+    @Test
+    fun extractEffectiveEditableTextPreservesRealUserTextWhenHintDiffers() {
+        val eff = TextEditHelper.extractEffectiveEditableText(
+            rawText = "nethrlink.dev",
+            hintText = "Search or type web address",
+            isShowingHint = false,
+            selStart = 13,
+            selEnd = 13
+        )
+        assertEquals("nethrlink.dev", eff)
+    }
 }
