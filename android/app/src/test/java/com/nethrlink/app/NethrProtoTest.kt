@@ -138,4 +138,17 @@ class NethrProtoTest {
         assertEquals(fcWire.size, consumed)
         assertEquals(NethrProto.MsgType.FILE_CANCEL, pkt?.header?.msgType)
     }
+
+    @Test
+    fun partialBufferReturnsZeroConsumedAndCorruptMagicReturnsNegativeOne() {
+        val hb = NethrProto.encodePacket(NethrProto.MsgType.HEARTBEAT, 1L, 10L)
+        val (nullPkt, zero) = NethrProto.tryDecode(hb, 0, 5)
+        assertEquals(null, nullPkt)
+        assertEquals(0, zero)
+
+        val bad = byteArrayOf(0x00, 0x00) + hb.copyOfRange(2, hb.size)
+        val (badPkt, neg) = NethrProto.tryDecode(bad, 0, bad.size)
+        assertEquals(null, badPkt)
+        assertEquals(-1, neg)
+    }
 }
