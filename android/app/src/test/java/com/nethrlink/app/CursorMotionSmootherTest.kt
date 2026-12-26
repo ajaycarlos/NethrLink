@@ -196,4 +196,17 @@ class CursorMotionSmootherTest {
         val micro2 = smoother.stepFrame(ts)
         assertEquals(smoother.normToPx(32932, 32768).first, micro2.pxX, 0.4f)
     }
+
+    @Test
+    fun clampsOutOfRangeNormalizedCoordinatesAtCorners() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        val (minX, minY) = smoother.normToPx(-50, -100)
+        assertEquals(0f, minX, 0.01f)
+        assertEquals(0f, minY, 0.01f)
+
+        val (maxX, maxY) = smoother.normToPx(70000, 99999)
+        assertEquals(799f, maxX, 0.5f)
+        assertEquals(1339f, maxY, 0.5f)
+    }
 }
