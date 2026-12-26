@@ -506,4 +506,62 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun sendClipboardTransmitsClipboardSyncPacketToConnectedPeer() {
+        val listener = TestListener()
+        val manager = NethrClientManager(
+            listener = listener,
+            bridge = TestBridge(),
+            usbListenPort = 0
+        )
+        try {
+            manager.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(20L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val inp = sock.getInputStream()
+                val connDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(manager.uiState.value.connected)
+
+                manager.sendClipboard("clipboard payload from android")
+                val buf = ByteArray(4096)
+                var len = 0
+                val readDeadline = System.currentTimeMillis() + 2000L
+                var foundClipboard: String? = null
+                while (System.currentTimeMillis() < readDeadline && foundClipboard == null) {
+                    if (inp.available() > 0) {
+                        val n = inp.read(buf, len, buf.size - len)
+                        if (n > 0) {
+                            len += n
+                            var off = 0
+                            while (off < len) {
+                                val (pkt, consumed) = NethrProto.tryDecode(buf, off, len - off)
+                                if (consumed <= 0 || pkt == null) break
+                                off += consumed
+                                if (pkt.header.msgType == NethrProto.MsgType.CLIPBOARD_SYNC) {
+                                    foundClipboard = NethrProto.deserializeText(pkt.payload)
+                                }
+                            }
+                        }
+                    } else {
+                        Thread.sleep(15L)
+                    }
+                }
+                assertEquals("clipboard payload from android", foundClipboard)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
