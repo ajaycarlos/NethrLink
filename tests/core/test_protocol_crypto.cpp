@@ -288,3 +288,21 @@ TEST_CASE("Crypto to_hex encodes byte spans as lowercase hexadecimal", "[crypto]
     REQUIRE(crypto::to_hex(bytes) == "000aafff");
     REQUIRE(crypto::to_hex(std::span<const uint8_t>{}).empty());
 }
+
+TEST_CASE("NethrProto PointerScroll round-trips signed horizontal deltas and flags", "[proto]") {
+    proto::PointerScrollPayload s{
+        .delta_x = -360,
+        .delta_y = 0,
+        .norm_x = 32768,
+        .norm_y = 32768,
+        .flags = proto::PointerScrollPayload::kFlagTwoFinger
+    };
+    auto raw = proto::serialize(s);
+    proto::PointerScrollPayload dec;
+    REQUIRE(proto::deserialize(raw, dec));
+    REQUIRE(dec.delta_x == -360);
+    REQUIRE(dec.delta_y == 0);
+    REQUIRE(dec.norm_x == 32768);
+    REQUIRE(dec.norm_y == 32768);
+    REQUIRE(dec.flags == proto::PointerScrollPayload::kFlagTwoFinger);
+}
