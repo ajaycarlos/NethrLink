@@ -34,4 +34,12 @@ class AccessibilityStatusTest {
             )
         )
     }
+
+    @Test
+    fun `matches service entry regardless of position in colon delimited setting`() {
+        val single = "$pkg/$svc"
+        val end = "com.a/.Svc:$pkg/.accessibility.NethrAccessibilityService"
+        assertTrue(NethrAccessibilityService.isEnabledInSettingsString(single, pkg, svc))
+        assertTrue(NethrAccessibilityService.isEnabledInSettingsString(end, pkg, svc))
+    }
 }
