@@ -2,7 +2,6 @@ package com.nethrlink.app.net
 
 import android.content.Context
 import android.net.Uri
-import android.net.wifi.WifiManager
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
@@ -64,7 +63,6 @@ internal interface PlatformBridge {
     fun deviceName(): String
     fun displayMetrics(): NethrProto.DisplayMetricsPayload
     fun log(msg: String, err: Throwable? = null)
-    fun setWifiLockEnabled(enabled: Boolean) {}
     fun openIncomingFileSink(fileName: String, mimeType: String): IncomingFileSink? = null
     fun readOutgoingFileSource(uri: Uri): OutgoingFileSource? = null
 }
@@ -74,32 +72,6 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
         runCatching {
             Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrNull() ?: "android-${Build.MODEL}"
-    }
-
-    private val wifiLock: WifiManager.WifiLock? by lazy {
-        runCatching {
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                @Suppress("DEPRECATION")
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            }
-            wm?.createWifiLock(mode, "NethrLink:WifiPortal")?.apply {
-                setReferenceCounted(false)
-            }
-        }.getOrNull()
-    }
-
-    override fun setWifiLockEnabled(enabled: Boolean) {
-        runCatching {
-            val lock = wifiLock ?: return@runCatching
-            if (enabled) {
-                if (!lock.isHeld) lock.acquire()
-            } else {
-                if (lock.isHeld) lock.release()
-            }
-        }
     }
 
     override fun deviceId(): String = cachedDeviceId
@@ -240,7 +212,6 @@ class NethrClientManager internal constructor(
         usbServerJob = null
         runCatching { usbServerSocket?.close() }
         usbServerSocket = null
-        bridge.setWifiLockEnabled(false)
     }
 
     fun notifyDisplayMetricsChanged() {
@@ -421,7 +392,6 @@ class NethrClientManager internal constructor(
             currentSession = null
         }
         closeSessionResources(old)
-        bridge.setWifiLockEnabled(false)
         notifyDisconnectedUi()
     }
 
@@ -465,7 +435,6 @@ class NethrClientManager internal constructor(
                     runCatching { sock.close() }
                     return@launch
                 }
-                bridge.setWifiLockEnabled(true)
                 handleTcpSession(session, isUsb = false, pin = pin, peerHost = hostIp)
             } catch (e: Throwable) {
                 runCatching { sock?.close() }
@@ -521,7 +490,6 @@ class NethrClientManager internal constructor(
                             runCatching { sock.close() }
                             continue
                         }
-                        bridge.setWifiLockEnabled(true)
                         handleTcpSession(session, isUsb = false, pin = target.pin, peerHost = target.hostIp)
                         return@launch
                     } catch (e: Throwable) {
@@ -659,9 +627,6 @@ class NethrClientManager internal constructor(
         }
         closeSessionResources(session)
         if (wasCurrent) {
-            if (!session.isUsb) {
-                bridge.setWifiLockEnabled(false)
-            }
             notifyDisconnectedUi()
         }
         return wasCurrent
