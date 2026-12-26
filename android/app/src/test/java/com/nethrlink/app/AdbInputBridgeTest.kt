@@ -131,4 +131,9 @@ class AdbInputBridgeTest {
         )
         assertEquals(listOf("KEY UP ${KeyEvent.KEYCODE_ESCAPE} 0"), escUp)
     }
+
+    @Test
+    fun encodeBridgeTextEscapesNewlinesTabsAndBackslashesDeterministically() {
+        assertEquals("line1\\nline2\\t\\\\end", AdbInputBridge.encodeBridgeText("line1\nline2\t\\end"))
+    }
 }
