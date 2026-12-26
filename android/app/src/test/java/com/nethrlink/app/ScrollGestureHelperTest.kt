@@ -503,4 +503,10 @@ class ScrollGestureHelperTest {
         val step = acc.consumeStep(minStepPx = 1.0f)
         assertTrue("Accumulated delta should emit once >= 1.0px", step != null && step.second <= -1.0f)
     }
+
+    @Test
+    fun computeSwipeSegmentReturnsNullForZeroOrTinyScrollDeltas() {
+        assertEquals(null, ScrollGestureHelper.computeSwipeSegment(0, 0, 400f, 600f, 800, 1340, 1.5f))
+        assertEquals(null, ScrollGestureHelper.computeSwipeSegmentFromPx(0f, 0f, 400f, 600f, 800, 1340, 1.5f))
+    }
 }
