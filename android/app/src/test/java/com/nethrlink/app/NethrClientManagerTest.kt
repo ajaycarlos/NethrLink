@@ -601,4 +601,40 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun dispatchesPositiveHorizontalScrollAndPreservesTwoFingerFlag() {
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = TestBridge(), usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val payload = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
+                    .putShort(360.toShort())
+                    .putShort(0.toShort())
+                    .putShort(16000.toShort())
+                    .putShort(32768.toShort())
+                    .put(NethrProto.SCROLL_FLAG_TWO_FINGER.toByte())
+                    .array()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_SCROLL, 2L, 200L, payload))
+                out.flush()
+                val w = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w && listener.scrollEvents.isEmpty()) {
+                    Thread.sleep(15L)
+                }
+                assertEquals(Triple(360, 0, NethrProto.SCROLL_FLAG_TWO_FINGER), listener.scrollEvents[0])
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
