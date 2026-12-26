@@ -184,4 +184,15 @@ class KeyShortcutMapperTest {
             assertTrue("Expected non-null KeyEvent mapping for '$ch'", mapped != null)
         }
     }
+
+    @Test
+    fun identifiesFunctionKeysAndSystemCombosAccurately() {
+        fun key(code: Int, mods: Int = 0) =
+            NethrProto.KeyEventPayload(keyCode = code, pressed = true, modifiers = mods, unicodeCp = 0)
+
+        assertEquals(AccessibilityAction.BACK, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.ESCAPE)))
+        assertEquals(AccessibilityAction.QUICK_SETTINGS, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.Q, KeyShortcutMapper.MOD_SUPER)))
+        assertEquals(KeyEvent.KEYCODE_F1, KeyShortcutMapper.toAndroidKeyCode(HidKey.F1))
+        assertEquals(KeyEvent.KEYCODE_F12, KeyShortcutMapper.toAndroidKeyCode(HidKey.F12))
+    }
 }
