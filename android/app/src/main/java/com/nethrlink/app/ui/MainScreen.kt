@@ -19,21 +19,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.LaptopMac
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.WarningAmber
@@ -44,12 +39,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,11 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nethrlink.app.net.ConnectionUiState
@@ -206,23 +195,20 @@ private fun NethrTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(NethrColors.AccentViolet, NethrColors.AccentMagenta)
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = NethrColors.Surface2,
+                    border = BorderStroke(1.dp, NethrColors.BorderSubtle),
+                    modifier = Modifier.size(36.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Computer,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Computer,
+                            contentDescription = null,
+                            tint = NethrColors.TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
                 Column {
                     Text(
@@ -230,7 +216,7 @@ private fun NethrTopBar(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "Cursor & Keyboard Portal",
+                        text = "Wired USB Input Bridge",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -240,20 +226,20 @@ private fun NethrTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                val pillColor = when {
+                val statusColor = when {
                     connected -> NethrColors.SuccessEmerald
                     reconnecting -> NethrColors.WarningAmber
                     else -> NethrColors.TextMuted
                 }
-                val pillLabel = when {
-                    connected -> "Linked"
-                    reconnecting -> "Reconnecting"
+                val statusLabel = when {
+                    connected -> "Connected"
+                    reconnecting -> "Syncing"
                     else -> "Standby"
                 }
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = pillColor.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, pillColor.copy(alpha = 0.45f))
+                    shape = RoundedCornerShape(8.dp),
+                    color = NethrColors.Surface2,
+                    border = BorderStroke(1.dp, NethrColors.BorderSubtle)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -262,14 +248,14 @@ private fun NethrTopBar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
-                                .background(pillColor)
+                                .background(statusColor)
                         )
                         Text(
-                            text = pillLabel,
+                            text = statusLabel,
                             style = MaterialTheme.typography.labelMedium,
-                            color = pillColor
+                            color = NethrColors.TextSecondary
                         )
                     }
                 }
@@ -304,15 +290,15 @@ private fun ConnectionHeroCard(
         )
 
     val borderColor = when {
-        connectionState.connected -> NethrColors.SuccessEmerald.copy(alpha = 0.7f)
-        isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.65f)
+        connectionState.connected -> NethrColors.BorderActive
+        isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.6f)
         else -> NethrColors.BorderSubtle
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = NethrColors.Surface1,
-        border = BorderStroke(1.2.dp, borderColor),
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -378,15 +364,15 @@ private fun ConnectionHeroCard(
             )
 
             if (connectionState.connected) {
-                OutlinedButton(
-                    onClick = onDisconnect,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, NethrColors.ErrorCrimson.copy(alpha = 0.6f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NethrColors.ErrorCrimson),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                ) {
+            OutlinedButton(
+                onClick = onDisconnect,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, NethrColors.BorderActive),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = NethrColors.ErrorCrimson),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+            ) {
                     Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Disconnect", fontWeight = FontWeight.SemiBold)
@@ -409,13 +395,13 @@ private fun PermissionsReadinessCard(
     val allReady = hasOverlayPermission && hasAccessibilityPermission
     if (allReady) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             color = NethrColors.Surface1,
-            border = BorderStroke(1.dp, NethrColors.SuccessEmerald.copy(alpha = 0.35f)),
+            border = BorderStroke(1.dp, NethrColors.BorderSubtle),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -423,12 +409,12 @@ private fun PermissionsReadinessCard(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
                     tint = NethrColors.SuccessEmerald,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("All permissions active", style = MaterialTheme.typography.titleMedium)
+                    Text("Permissions Active", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Pointer overlay and touch/keyboard control are ready.",
+                        "Pointer overlay and Accessibility input injection are ready.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -438,7 +424,7 @@ private fun PermissionsReadinessCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = NethrColors.Surface1,
         border = BorderStroke(1.dp, NethrColors.WarningAmber.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth()
@@ -452,20 +438,20 @@ private fun PermissionsReadinessCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(Icons.Default.WarningAmber, contentDescription = null, tint = NethrColors.WarningAmber)
-                Text("Finish Setup to Enable Input", style = MaterialTheme.typography.titleMedium)
+                Text("Permissions Required", style = MaterialTheme.typography.titleMedium)
             }
             PermissionRow(
                 icon = Icons.Default.Layers,
                 title = "Cursor Pointer Overlay",
-                subtitle = "Shows the cursor arrow across apps.",
+                subtitle = "Draws the desktop pointer across apps.",
                 granted = hasOverlayPermission,
                 actionLabel = "Grant",
                 onAction = onRequestOverlay
             )
             PermissionRow(
                 icon = Icons.Default.AccessibilityNew,
-                title = "Touch & Keyboard Service",
-                subtitle = "Enable NethrLink Input Portal in Accessibility.",
+                title = "Input Control Service",
+                subtitle = "Enable NethrLink Input Service in Accessibility.",
                 granted = hasAccessibilityPermission,
                 actionLabel = "Enable",
                 onAction = onRequestAccessibility
@@ -522,8 +508,8 @@ private fun PermissionRow(
             } else {
                 Button(
                     onClick = onAction,
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentViolet),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentPrimary),
                     modifier = Modifier.height(36.dp)
                 ) {
                     Text(actionLabel, style = MaterialTheme.typography.labelLarge)
@@ -536,7 +522,7 @@ private fun PermissionRow(
 @Composable
 private fun UsbSetupCard() {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = NethrColors.Surface1,
         border = BorderStroke(1.dp, NethrColors.BorderSubtle),
         modifier = Modifier.fillMaxWidth()
@@ -545,13 +531,13 @@ private fun UsbSetupCard() {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Connect via USB (ADB)", style = MaterialTheme.typography.titleMedium)
+            Text("USB (ADB) Connection", style = MaterialTheme.typography.titleMedium)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.Usb, contentDescription = null, tint = NethrColors.SuccessEmerald, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Usb, contentDescription = null, tint = NethrColors.TextSecondary, modifier = Modifier.size(18.dp))
                 Text(
                     "Enable USB Debugging in Developer Options, plug in your USB cable, accept the prompt, and click Connect on NethrLink Desktop.",
                     style = MaterialTheme.typography.bodySmall,
@@ -569,7 +555,7 @@ private fun FileTransferCard(
     onSendFiles: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = NethrColors.Surface1,
         border = BorderStroke(1.dp, NethrColors.BorderSubtle),
         modifier = Modifier.fillMaxWidth()
@@ -579,22 +565,22 @@ private fun FileTransferCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(Icons.Default.Folder, contentDescription = null, tint = NethrColors.AccentMagenta)
+                Icon(Icons.Default.Folder, contentDescription = null, tint = NethrColors.TextSecondary, modifier = Modifier.size(18.dp))
                 Text("File Sharing", style = MaterialTheme.typography.titleMedium)
             }
             Text(
-                text = "Received files save to Downloads/NethrLink. You can also share directly from any app via Share -> NethrLink.",
+                text = "Received files save to Downloads/NethrLink. Share from any app via Android Share -> NethrLink.",
                 style = MaterialTheme.typography.bodySmall,
                 color = NethrColors.TextSecondary
             )
             OutlinedButton(
                 onClick = onSendFiles,
                 enabled = connected,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, if (connected) NethrColors.AccentViolet else NethrColors.BorderSubtle),
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, if (connected) NethrColors.AccentPrimary else NethrColors.BorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(42.dp)
             ) {
                 Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
@@ -660,7 +646,7 @@ private fun FileTransferCard(
 @Composable
 private fun GetDesktopBannerCard(onOpenQr: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = NethrColors.Surface1,
         border = BorderStroke(1.dp, NethrColors.BorderSubtle),
         modifier = Modifier
@@ -672,19 +658,20 @@ private fun GetDesktopBannerCard(onOpenQr: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(NethrColors.AccentViolet.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = NethrColors.Surface2,
+                border = BorderStroke(1.dp, NethrColors.BorderSubtle),
+                modifier = Modifier.size(40.dp)
             ) {
-                Icon(Icons.Default.QrCode2, contentDescription = null, tint = NethrColors.AccentMagenta)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.QrCode2, contentDescription = null, tint = NethrColors.TextSecondary, modifier = Modifier.size(20.dp))
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Need NethrLink on another PC?", style = MaterialTheme.typography.titleMedium)
+                Text("Get NethrLink Desktop", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Show the GitHub Releases QR code for Windows & Linux installers.",
+                    "Open the GitHub Releases QR code for Windows and Linux installers.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NethrColors.TextSecondary
                 )
