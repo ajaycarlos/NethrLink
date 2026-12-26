@@ -1,6 +1,5 @@
 package com.nethrlink.app
 
-import com.nethrlink.app.crypto.NethrCrypto
 import com.nethrlink.app.net.IncomingFileSink
 import com.nethrlink.app.net.InputDispatchListener
 import com.nethrlink.app.net.NethrClientManager
@@ -9,16 +8,11 @@ import com.nethrlink.app.proto.NethrProto
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.net.ConnectException
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
-import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
@@ -103,8 +97,7 @@ class NethrClientManagerTest {
         val manager = NethrClientManager(
             listener = listener,
             bridge = TestBridge(),
-            usbListenPort = 0,
-            enableDiscovery = false
+            usbListenPort = 0
         )
 
         val uncaught = CopyOnWriteArrayList<Throwable>()
@@ -167,8 +160,7 @@ class NethrClientManagerTest {
         val manager = NethrClientManager(
             listener = listener,
             bridge = bridge,
-            usbListenPort = 0,
-            enableDiscovery = false
+            usbListenPort = 0
         )
         try {
             manager.startListeners()
@@ -227,258 +219,12 @@ class NethrClientManagerTest {
     }
 
     @Test
-    fun parsesDiscoveryBeaconBoundPortsAndFormatsActionableWifiErrors() {
-        val parsed = NethrClientManager.parseDiscoveryBeacon(
-            "NETHRLINK_DISCOVER|1|CarlosPC|10.55.204.145|41234|41235",
-            senderAddress = "10.55.204.145",
-            nowMs = 1234L
-        )
-        assertNotNull(parsed)
-        assertEquals("CarlosPC", parsed!!.hostName)
-        assertEquals("10.55.204.145", parsed.ip)
-        assertEquals(41234, parsed.tcpPort)
-        assertEquals(41235, parsed.udpPort)
-
-        // Falls back to UDP packet sender IP if beacon carried loopback
-        val fallbackIp = NethrClientManager.parseDiscoveryBeacon(
-            "NETHRLINK_DISCOVER|1|CarlosPC|127.0.0.1|55123|55124",
-            senderAddress = "192.168.93.99",
-            nowMs = 1234L
-        )
-        assertNotNull(fallbackIp)
-        assertEquals("192.168.93.99", fallbackIp!!.ip)
-
-        assertNull(NethrClientManager.parseDiscoveryBeacon("INVALID|1|foo", "1.2.3.4", 1234L))
-
-        val timeoutMsg = NethrClientManager.formatWifiConnectError(
-            "10.55.204.145",
-            55123,
-            SocketTimeoutException("failed after 5000ms")
-        )
-        assertTrue(timeoutMsg.contains("10.55.204.145:55123"))
-        assertTrue(timeoutMsg.contains("firewall", ignoreCase = true))
-
-        val refusedMsg = NethrClientManager.formatWifiConnectError(
-            "10.55.204.145",
-            41234,
-            ConnectException("Connection refused")
-        )
-        assertTrue(refusedMsg.contains("41234"))
-        assertTrue(refusedMsg.contains("refused", ignoreCase = true))
-    }
-
-    @Test
-    fun wifiConnectCompletesHandshakeOnCustomBoundPort() {
-        val listener = TestListener()
-        val bridge = TestBridge()
-        val manager = NethrClientManager(
-            listener = listener,
-            bridge = bridge,
-            usbListenPort = 0,
-            enableDiscovery = false
-        )
-        val pin = "482910"
-        val nonce = ByteArray(16) { (it + 1).toByte() }
-        val server = ServerSocket(0)
-        val port = server.localPort
-        val serverErr = CopyOnWriteArrayList<Throwable>()
-
-        val serverThread = Thread {
-            try {
-                server.accept().use { client ->
-                    val out = client.getOutputStream()
-                    val inp = client.getInputStream()
-
-                    val hello = NethrProto.serializeHello(
-                        NethrProto.HelloPayload(55124, 0x1F, "nethrlink-desktop", "CarlosPC")
-                    )
-                    out.write(NethrProto.encodePacket(NethrProto.MsgType.HELLO, 1L, 100L, hello))
-
-                    val chBuf = ByteBuffer.allocate(2 + nonce.size).order(ByteOrder.BIG_ENDIAN)
-                        .putShort(nonce.size.toShort()).put(nonce).array()
-                    out.write(NethrProto.encodePacket(NethrProto.MsgType.PAIR_CHALLENGE, 2L, 101L, chBuf))
-                    out.flush()
-
-                    val acc = ByteArray(4096)
-                    var accLen = 0
-                    var authenticated = false
-                    while (!authenticated) {
-                        val n = inp.read(acc, accLen, acc.size - accLen)
-                        if (n <= 0) break
-                        accLen += n
-                        var off = 0
-                        while (off < accLen) {
-                            val (pkt, consumed) = NethrProto.tryDecode(acc, off, accLen - off)
-                            if (consumed <= 0 || pkt == null) break
-                            off += consumed
-                            if (pkt.header.msgType == NethrProto.MsgType.PAIR_RESPONSE) {
-                                val buf = ByteBuffer.wrap(pkt.payload).order(ByteOrder.BIG_ENDIAN)
-                                val idLen = buf.short.toInt() and 0xFFFF
-                                val idBytes = ByteArray(idLen)
-                                buf.get(idBytes)
-                                val macLen = buf.short.toInt() and 0xFFFF
-                                val macBytes = ByteArray(macLen)
-                                buf.get(macBytes)
-                                val expected = NethrCrypto.computePairingProof(
-                                    pin, nonce, String(idBytes)
-                                )
-                                assertArrayEquals(expected, macBytes)
-                                out.write(NethrProto.encodePacket(NethrProto.MsgType.PAIR_OK, 3L, 102L, ByteArray(0)))
-                                out.flush()
-                                authenticated = true
-                            }
-                        }
-                        if (off > 0) {
-                            System.arraycopy(acc, off, acc, 0, accLen - off)
-                            accLen -= off
-                        }
-                    }
-                    Thread.sleep(200L)
-                }
-            } catch (t: Throwable) {
-                serverErr.add(t)
-            }
-        }.apply { isDaemon = true; start() }
-
-        try {
-            manager.connectWifi("127.0.0.1", port, pin)
-            val deadline = System.currentTimeMillis() + 3000L
-            while (System.currentTimeMillis() < deadline && !manager.uiState.value.connected) {
-                Thread.sleep(20L)
-            }
-            assertTrue("Expected Wi-Fi encrypted session on port $port", manager.uiState.value.connected)
-            assertEquals("Wi-Fi Encrypted", manager.uiState.value.transportLabel)
-            assertEquals("CarlosPC", manager.uiState.value.peerName)
-            assertTrue("Server error: $serverErr", serverErr.isEmpty())
-        } finally {
-            runCatching { manager.stopAll() }
-            runCatching { server.close() }
-            serverThread.join(1000L)
-        }
-    }
-
-    @Test
-    fun wifiSessionRepliesToHeartbeatAndAutoReconnectsOnUnexpectedDrop() {
-        val listener = TestListener()
-        val bridge = TestBridge()
-        val manager = NethrClientManager(
-            listener = listener,
-            bridge = bridge,
-            usbListenPort = 0,
-            enableDiscovery = false
-        )
-        val pin = "193847"
-        val nonce = ByteArray(16) { (it + 3).toByte() }
-        val server = ServerSocket(0)
-        val port = server.localPort
-        val acceptedCount = AtomicInteger(0)
-        val hbAckSeen = AtomicInteger(0)
-
-        val serverThread = Thread {
-            try {
-                while (acceptedCount.get() < 2) {
-                    val client = server.accept()
-                    val idx = acceptedCount.incrementAndGet()
-                    client.use { c ->
-                        val out = c.getOutputStream()
-                        val inp = c.getInputStream()
-                        val hello = NethrProto.serializeHello(
-                            NethrProto.HelloPayload(55124, 0x1F, "nethrlink-desktop", "CarlosPC")
-                        )
-                        out.write(NethrProto.encodePacket(NethrProto.MsgType.HELLO, 1L, 100L, hello))
-                        val chBuf = ByteBuffer.allocate(2 + nonce.size).order(ByteOrder.BIG_ENDIAN)
-                            .putShort(nonce.size.toShort()).put(nonce).array()
-                        out.write(NethrProto.encodePacket(NethrProto.MsgType.PAIR_CHALLENGE, 2L, 101L, chBuf))
-                        out.flush()
-
-                        val acc = ByteArray(4096)
-                        var accLen = 0
-                        var authed = false
-                        var sessionKey: ByteArray? = null
-                        while (true) {
-                            val n = inp.read(acc, accLen, acc.size - accLen)
-                            if (n <= 0) break
-                            accLen += n
-                            var off = 0
-                            while (off < accLen) {
-                                val (pkt, consumed) = NethrProto.tryDecode(acc, off, accLen - off)
-                                if (consumed <= 0 || pkt == null) break
-                                off += consumed
-                                if (pkt.header.msgType == NethrProto.MsgType.PAIR_RESPONSE) {
-                                    val buf = ByteBuffer.wrap(pkt.payload).order(ByteOrder.BIG_ENDIAN)
-                                    val idLen = buf.short.toInt() and 0xFFFF
-                                    val idBytes = ByteArray(idLen)
-                                    buf.get(idBytes)
-                                    sessionKey = NethrCrypto.hkdfSha256(
-                                        nonce,
-                                        pin.toByteArray(),
-                                        "nethrlink-session-v1".toByteArray()
-                                    )
-                                    out.write(NethrProto.encodePacket(NethrProto.MsgType.PAIR_OK, 3L, 102L, ByteArray(0)))
-                                    // Send encrypted heartbeat immediately after PAIR_OK
-                                    val hbNonce = ByteArray(12).apply { this[3] = 4 }
-                                    val aad = byteArrayOf(NethrProto.MsgType.HEARTBEAT.toByte(), NethrProto.VERSION.toByte())
-                                    val encHb = NethrCrypto.aeadEncrypt(
-                                        sessionKey!!, hbNonce, aad, NethrProto.serializeHeartbeat(9999L)
-                                    )
-                                    out.write(
-                                        NethrProto.encodePacket(
-                                            NethrProto.MsgType.HEARTBEAT, 4L, 103L, encHb, NethrProto.FLAG_ENCRYPTED
-                                        )
-                                    )
-                                    out.flush()
-                                    authed = true
-                                } else if (pkt.header.msgType == NethrProto.MsgType.HEARTBEAT_ACK) {
-                                    hbAckSeen.incrementAndGet()
-                                    if (idx == 1 && authed) {
-                                        // Simulate unexpected Wi-Fi drop without DISCONNECT frame
-                                        return@use
-                                    }
-                                    if (idx == 2) {
-                                        Thread.sleep(300L)
-                                        return@Thread
-                                    }
-                                }
-                            }
-                            if (off > 0) {
-                                System.arraycopy(acc, off, acc, 0, accLen - off)
-                                accLen -= off
-                            }
-                        }
-                    }
-                }
-            } catch (_: Throwable) {
-            }
-        }.apply { isDaemon = true; start() }
-
-        try {
-            manager.connectWifi("127.0.0.1", port, pin)
-            val deadline = System.currentTimeMillis() + 6000L
-            while (System.currentTimeMillis() < deadline && acceptedCount.get() < 2) {
-                Thread.sleep(30L)
-            }
-            assertEquals("Expected automatic Wi-Fi reconnect after unexpected drop", 2, acceptedCount.get())
-            assertTrue("Expected HEARTBEAT_ACK response", hbAckSeen.get() >= 1)
-            val connDeadline = System.currentTimeMillis() + 3000L
-            while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
-                Thread.sleep(20L)
-            }
-            assertTrue(manager.uiState.value.connected)
-        } finally {
-            runCatching { manager.stopAll() }
-            runCatching { server.close() }
-            serverThread.join(1000L)
-        }
-    }
-
-    @Test
     fun usbSessionDispatchesPointerButtonsAnd2DScrollFlagsAccurately() {
         val listener = TestListener()
         val manager = NethrClientManager(
             listener = listener,
             bridge = TestBridge(),
-            usbListenPort = 0,
-            enableDiscovery = false
+            usbListenPort = 0
         )
         try {
             manager.startListeners()
@@ -532,8 +278,7 @@ class NethrClientManagerTest {
         val manager = NethrClientManager(
             listener = listener,
             bridge = TestBridge(),
-            usbListenPort = 0,
-            enableDiscovery = false
+            usbListenPort = 0
         )
         try {
             manager.startListeners()
