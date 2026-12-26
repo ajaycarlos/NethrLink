@@ -45,7 +45,6 @@ object CursorOverlayController {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val smoother = CursorMotionSmoother()
     private val mainDispatchPending = AtomicBoolean(false)
-    private val immediateDispatchPending = AtomicBoolean(false)
     private val frameScheduled = AtomicBoolean(false)
     private val lifecycleGen = AtomicLong(0L)
 
@@ -132,14 +131,10 @@ object CursorOverlayController {
     private val mainDispatchRunnable = Runnable {
         mainDispatchPending.set(false)
         if (!serviceActive) return@Runnable
-        if (immediateDispatchPending.getAndSet(false) || cursorView == null || !smoother.isTargetVisible()) {
-            mainChoreographer?.removeFrameCallback(frameCallback)
-            mainHandler.removeCallbacks(frameWatchdogRunnable)
-            frameScheduled.set(false)
-            onVSyncFrame(System.nanoTime())
-        } else {
-            scheduleNextChoreographerFrameOnMain()
-        }
+        mainChoreographer?.removeFrameCallback(frameCallback)
+        mainHandler.removeCallbacks(frameWatchdogRunnable)
+        frameScheduled.set(false)
+        onVSyncFrame(System.nanoTime())
     }
 
     fun initialize(context: Context) {
@@ -263,27 +258,6 @@ object CursorOverlayController {
 
     fun normToPx(normX: Int, normY: Int): Pair<Float, Float> = smoother.normToPx(normX, normY)
 
-    fun snapTo(normX: Int, normY: Int): Pair<Float, Float> {
-        if (!serviceActive || Looper.myLooper() != Looper.getMainLooper()) {
-            return smoother.normToPx(normX, normY)
-        }
-        val snapped = smoother.snapToTarget(normX, normY) ?: return smoother.normToPx(normX, normY)
-        if (cursorView == null || !isViewHealthyOrAttaching(cursorView) || shouldUpgradeToAccessibilityHost()) {
-            if (cursorView != null) {
-                removeOverlayInternal()
-                smoother.invalidateCommittedLayout()
-            }
-            refreshDisplayBounds()
-            ensureBestOverlayHost(
-                initialX = snapped.layoutX,
-                initialY = snapped.layoutY,
-                initialVisible = true
-            )
-        }
-        applyVisibleFrame(snapped)
-        return Pair(snapped.pxX, snapped.pxY)
-    }
-
     fun updateCursorTarget(normX: Int, normY: Int, visible: Boolean) {
         if (!serviceActive) return
         val enteredRemote = smoother.updateTarget(normX, normY, visible)
@@ -302,7 +276,7 @@ object CursorOverlayController {
             mainHandler.removeCallbacks(verifyVisibilityRunnable)
             mainHandler.postDelayed(verifyVisibilityRunnable, 90L)
         }
-        requestMainCursorDispatch(immediate = enteredRemote || !visible || cursorView == null)
+        requestMainCursorDispatch()
     }
 
     fun attachIfPermitted() {
@@ -313,22 +287,15 @@ object CursorOverlayController {
         }
     }
 
-    private fun requestMainCursorDispatch(immediate: Boolean = false) {
+    private fun requestMainCursorDispatch() {
         if (!serviceActive) return
-        if (immediate) {
-            immediateDispatchPending.set(true)
-        }
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (immediate || immediateDispatchPending.getAndSet(false) || cursorView == null || !smoother.isTargetVisible()) {
-                mainDispatchPending.set(false)
-                mainChoreographer?.removeFrameCallback(frameCallback)
-                mainHandler.removeCallbacks(frameWatchdogRunnable)
-                frameScheduled.set(false)
-                onVSyncFrame(System.nanoTime())
-            } else {
-                scheduleNextChoreographerFrameOnMain()
-            }
-        } else if ((immediate || !frameScheduled.get()) && mainDispatchPending.compareAndSet(false, true)) {
+            mainDispatchPending.set(false)
+            mainChoreographer?.removeFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            frameScheduled.set(false)
+            onVSyncFrame(System.nanoTime())
+        } else if (mainDispatchPending.compareAndSet(false, true)) {
             mainHandler.post(mainDispatchRunnable)
         }
     }
