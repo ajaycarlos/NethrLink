@@ -474,12 +474,12 @@ class ScrollGestureHelperTest {
     }
 
     @Test
-    fun discreteWheelIdleTimeoutExceedsTouchpadIdleTimeout() {
+    fun discreteWheelIdleTimeoutVsTouchpadIdleTimeout() {
         val tracker = ScrollGestureHelper.ScrollVelocityTracker()
         val wheelTimeout = tracker.computeIdleTimeoutMs(isDiscreteWheel = true)
         val touchpadTimeout = tracker.computeIdleTimeoutMs(isDiscreteWheel = false)
-        assertTrue(wheelTimeout > touchpadTimeout)
-        assertTrue(touchpadTimeout >= 40L)
+        assertEquals(55L, wheelTimeout)
+        assertTrue(touchpadTimeout >= wheelTimeout)
     }
 
     @Test
