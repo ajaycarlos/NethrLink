@@ -272,4 +272,14 @@ class CursorMotionSmootherTest {
         // Subsequent moves while already visible return false (did not just enter visibility)
         assertFalse(smoother.updateTarget(200, 200, true))
     }
+
+    @Test
+    fun setDisplayMetricsScalesHotspotProportionallyWithDensity() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.0f)
+        val hs1 = smoother.currentHotspotPx()
+        smoother.setDisplayMetrics(800, 1340, 2.5f)
+        val hs2 = smoother.currentHotspotPx()
+        assertEquals(hs1 * 2.5f, hs2, 0.01f)
+    }
 }
