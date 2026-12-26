@@ -678,4 +678,18 @@ class TextEditHelperTest {
         assertEquals("hi ", deleted.newText)
         assertEquals(3, deleted.cursorStart)
     }
+
+    @Test
+    fun undoHistoryIsolatesWindowsAndEnforcesCapacityLimit() {
+        val history = TextEditHelper.UndoHistory(maxEntries = 2)
+        history.push(TextEditHelper.UndoSnapshot(windowId = 1, previousText = "one", selStart = 3, selEnd = 3))
+        history.push(TextEditHelper.UndoSnapshot(windowId = 1, previousText = "two", selStart = 3, selEnd = 3))
+        history.push(TextEditHelper.UndoSnapshot(windowId = 1, previousText = "three", selStart = 5, selEnd = 5))
+        history.push(TextEditHelper.UndoSnapshot(windowId = 2, previousText = "other", selStart = 5, selEnd = 5))
+
+        assertEquals("other", history.popForWindow(2)?.previousText)
+        assertEquals("three", history.popForWindow(1)?.previousText)
+        assertEquals("two", history.popForWindow(1)?.previousText)
+        assertEquals(null, history.popForWindow(1))
+    }
 }
