@@ -366,4 +366,52 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun textUtf8AndClipboardSyncPacketsInvokeListenerCleanly() {
+        val listener = TestListener()
+        val manager = NethrClientManager(
+            listener = listener,
+            bridge = TestBridge(),
+            usbListenPort = 0
+        )
+        val receivedText = CopyOnWriteArrayList<String>()
+        val receivedClip = CopyOnWriteArrayList<String>()
+        val capturingListener = object : InputDispatchListener by listener {
+            override fun onTextUtf8(text: String) { receivedText.add(text) }
+            override fun onClipboardSync(text: String) { receivedClip.add(text) }
+        }
+        val capMgr = NethrClientManager(
+            listener = capturingListener,
+            bridge = TestBridge(),
+            usbListenPort = 0
+        )
+        try {
+            capMgr.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = capMgr.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(20L)
+            }
+            assertTrue(port > 0)
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.TEXT_UTF8, 1L, 100L, NethrProto.serializeText("Hello Tablet 👍")))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.CLIPBOARD_SYNC, 2L, 101L, NethrProto.serializeText("Copied URL")))
+                out.flush()
+
+                val rxDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < rxDeadline && (receivedText.isEmpty() || receivedClip.isEmpty())) {
+                    Thread.sleep(15L)
+                }
+                assertEquals(listOf("Hello Tablet 👍"), receivedText.toList())
+                assertEquals(listOf("Copied URL"), receivedClip.toList())
+            }
+        } finally {
+            runCatching { capMgr.stopAll() }
+            runCatching { manager.stopAll() }
+        }
+    }
 }
