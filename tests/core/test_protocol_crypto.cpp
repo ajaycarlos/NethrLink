@@ -312,3 +312,15 @@ TEST_CASE("NethrProto PointerScroll rejects truncated byte payloads", "[proto]")
     proto::PointerScrollPayload dec;
     REQUIRE_FALSE(proto::deserialize(short_buf, dec));
 }
+
+TEST_CASE("NethrProto PointerMove preserves negative relative deltas", "[proto]") {
+    proto::PointerMovePayload m{.norm_x = 1234, .norm_y = 5678, .dx_px = -45, .dy_px = 19, .visible = 1};
+    auto raw = proto::serialize(m);
+    proto::PointerMovePayload dec;
+    REQUIRE(proto::deserialize(raw, dec));
+    REQUIRE(dec.norm_x == 1234);
+    REQUIRE(dec.norm_y == 5678);
+    REQUIRE(dec.dx_px == -45);
+    REQUIRE(dec.dy_px == 19);
+    REQUIRE(dec.visible == 1);
+}
