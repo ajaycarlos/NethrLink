@@ -46,7 +46,7 @@ struct AppConfig {
     bool show_releases_qr_modal = false;
 };
 
-struct PortalGlowState {
+struct TransitionGlowState {
     float intensity = 0.0f; // 0..1 animated fade
     Edge edge = Edge::None;
     std::string target_name;
