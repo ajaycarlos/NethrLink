@@ -20,7 +20,3 @@ if(MSVC)
 else()
     target_compile_options(nethrlink_core PRIVATE -Wall -Wextra -Wpedantic)
 endif()
-
-if(WIN32)
-    target_link_libraries(nethrlink_core PUBLIC bcrypt)
-endif()
