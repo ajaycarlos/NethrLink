@@ -402,6 +402,7 @@ public:
         if (XQueryPointer(dpy_, root_, &root_ret, &child_ret, &rx, &ry, &wx, &wy, &qmask)) {
             last_q_x_ = rx;
             last_q_y_ = ry;
+            last_q_mask_ = qmask;
         }
         XSync(dpy_, False);
 
@@ -539,6 +540,7 @@ public:
             int rx = 0, ry = 0, wx = 0, wy = 0;
             unsigned int mask = 0;
             if (XQueryPointer(dpy_, root_, &root_ret, &child_ret, &rx, &ry, &wx, &wy, &mask)) {
+                last_q_mask_ = mask;
                 if (rx != last_q_x_ || ry != last_q_y_) {
                     int prev_x = last_q_x_;
                     int prev_y = last_q_y_;
@@ -547,7 +549,8 @@ public:
                     if (const auto* mon = find_monitor_at(rx, ry)) {
                         double lx = rx - mon->x;
                         double ly = ry - mon->y;
-                        if (!xi2_ready_ && !in_warp_cooldown()) {
+                        const bool local_btn_held = (mask & (Button1Mask | Button2Mask | Button3Mask)) != 0;
+                        if (!xi2_ready_ && !in_warp_cooldown() && !local_btn_held) {
                             // Fallback when XI2 RawMotion is unavailable: if moving onto outer boundary, nudge past edge
                             if (rx >= static_cast<int>(mon->right()) - 1 && prev_x < rx && is_outer_edge(*mon, rx, ry, Edge::Right)) {
                                 lx = mon->logical_width() + 1.0;
@@ -636,26 +639,29 @@ public:
                         refresh_xi2_scroll_devices(false);
                     } else if (ev.xcookie.evtype == XI_Motion && remote_capture_ && pointer_grabbed_xi2_) {
                         auto* xiev = static_cast<XIDeviceEvent*>(ev.xcookie.data);
-                        const int rx = static_cast<int>(std::llround(xiev->root_x));
-                        const int ry = static_cast<int>(std::llround(xiev->root_y));
-                        bool skip_warp_motion = false;
-                        if (warp_in_flight_ &&
-                            static_cast<long>(xiev->serial - remote_warp_serial_) >= 0) {
-                            warp_in_flight_ = false;
-                            remote_last_x_ = center_x_;
-                            remote_last_y_ = center_y_;
-                            if (rx == center_x_ && ry == center_y_) {
-                                skip_warp_motion = true;
+                        const double rx = xiev->root_x;
+                        const double ry = xiev->root_y;
+                        if (std::isfinite(rx) && std::isfinite(ry)) {
+                            bool skip_warp_motion = false;
+                            if (warp_in_flight_ &&
+                                static_cast<long>(xiev->serial - remote_warp_serial_) >= 0) {
+                                warp_in_flight_ = false;
+                                remote_last_x_ = static_cast<double>(center_x_);
+                                remote_last_y_ = static_cast<double>(center_y_);
+                                if (std::abs(rx - static_cast<double>(center_x_)) <= 0.5 &&
+                                    std::abs(ry - static_cast<double>(center_y_)) <= 0.5) {
+                                    skip_warp_motion = true;
+                                }
                             }
-                        }
-                        if (!skip_warp_motion && callbacks_.on_remote_pointer_delta) {
-                            const double dx = static_cast<double>(rx - remote_last_x_);
-                            const double dy = static_cast<double>(ry - remote_last_y_);
-                            remote_last_x_ = rx;
-                            remote_last_y_ = ry;
-                            if (dx != 0.0 || dy != 0.0) {
-                                accum_dx += dx;
-                                accum_dy += dy;
+                            if (!skip_warp_motion && callbacks_.on_remote_pointer_delta) {
+                                const double dx = rx - remote_last_x_;
+                                const double dy = ry - remote_last_y_;
+                                remote_last_x_ = rx;
+                                remote_last_y_ = ry;
+                                if (dx != 0.0 || dy != 0.0) {
+                                    accum_dx += dx;
+                                    accum_dy += dy;
+                                }
                             }
                         }
                         // Extract smooth scroll valuators (touchpad & high-res mouse wheels)
@@ -673,7 +679,9 @@ public:
                                     if (axis->has_last) {
                                         const double delta = cur_val - axis->last_value;
                                         const double notches = delta / axis->increment;
-                                        if (std::abs(notches) <= 30.0) {
+                                        const double max_notches = axis->first_after_seed ? 8.0 : 30.0;
+                                        axis->first_after_seed = false;
+                                        if (std::abs(notches) <= max_notches) {
                                             if (axis->scroll_type == XIScrollTypeVertical) {
                                                 scroll_dy -= notches;
                                             } else if (axis->scroll_type == XIScrollTypeHorizontal) {
@@ -708,6 +716,16 @@ public:
                     } else if ((ev.xcookie.evtype == XI_ButtonPress || ev.xcookie.evtype == XI_ButtonRelease) &&
                                remote_capture_ && pointer_grabbed_xi2_) {
                         auto* xiev = static_cast<XIDeviceEvent*>(ev.xcookie.data);
+                        if (!warp_in_flight_ && std::isfinite(xiev->root_x) && std::isfinite(xiev->root_y)) {
+                            const double dx = xiev->root_x - remote_last_x_;
+                            const double dy = xiev->root_y - remote_last_y_;
+                            if (std::abs(dx) > 1e-4 || std::abs(dy) > 1e-4) {
+                                remote_last_x_ = xiev->root_x;
+                                remote_last_y_ = xiev->root_y;
+                                accum_dx += dx;
+                                accum_dy += dy;
+                            }
+                        }
                         flush_remote_motion();
                         if (remote_capture_) {
                             const bool down = (ev.xcookie.evtype == XI_ButtonPress);
@@ -762,7 +780,8 @@ public:
                                 accum_dx += dx;
                                 accum_dy += dy;
                             }
-                        } else if (!remote_capture_ && (dx != 0.0 || dy != 0.0) && !in_warp_cooldown()) {
+                        } else if (!remote_capture_ && (dx != 0.0 || dy != 0.0) && !in_warp_cooldown() &&
+                                   (last_q_mask_ & (Button1Mask | Button2Mask | Button3Mask)) == 0) {
                             local_raw_moved = true;
                             // X11 clamps XQueryPointer inside [mon->x, mon->right()-1].
                             // When already at an outer screen boundary and user pushes outward,
@@ -824,6 +843,16 @@ public:
             switch (ev.type) {
                 case ButtonPress:
                 case ButtonRelease: {
+                    if (!warp_in_flight_) {
+                        const double dx = static_cast<double>(ev.xbutton.x_root) - remote_last_x_;
+                        const double dy = static_cast<double>(ev.xbutton.y_root) - remote_last_y_;
+                        if (dx != 0.0 || dy != 0.0) {
+                            remote_last_x_ = static_cast<double>(ev.xbutton.x_root);
+                            remote_last_y_ = static_cast<double>(ev.xbutton.y_root);
+                            accum_dx += dx;
+                            accum_dy += dy;
+                        }
+                    }
                     flush_remote_motion();
                     if (!remote_capture_) break;
                     bool down = (ev.type == ButtonPress);
@@ -909,16 +938,16 @@ public:
                         if (warp_in_flight_ &&
                             static_cast<long>(ev.xmotion.serial - remote_warp_serial_) >= 0) {
                             warp_in_flight_ = false;
-                            remote_last_x_ = center_x_;
-                            remote_last_y_ = center_y_;
+                            remote_last_x_ = static_cast<double>(center_x_);
+                            remote_last_y_ = static_cast<double>(center_y_);
                             if (ev.xmotion.x_root == center_x_ && ev.xmotion.y_root == center_y_) {
                                 break;
                             }
                         }
-                        double dx = static_cast<double>(ev.xmotion.x_root - remote_last_x_);
-                        double dy = static_cast<double>(ev.xmotion.y_root - remote_last_y_);
-                        remote_last_x_ = ev.xmotion.x_root;
-                        remote_last_y_ = ev.xmotion.y_root;
+                        double dx = static_cast<double>(ev.xmotion.x_root) - remote_last_x_;
+                        double dy = static_cast<double>(ev.xmotion.y_root) - remote_last_y_;
+                        remote_last_x_ = static_cast<double>(ev.xmotion.x_root);
+                        remote_last_y_ = static_cast<double>(ev.xmotion.y_root);
                         if (dx != 0.0 || dy != 0.0) {
                             accum_dx += dx;
                             accum_dy += dy;
@@ -939,6 +968,7 @@ public:
             int rx = 0, ry = 0, wx = 0, wy = 0;
             unsigned int mask = 0;
             if (XQueryPointer(dpy_, root_, &root_ret, &child_ret, &rx, &ry, &wx, &wy, &mask)) {
+                last_q_mask_ = mask;
                 if (rx != last_q_x_ || ry != last_q_y_) {
                     last_q_x_ = rx;
                     last_q_y_ = ry;
@@ -953,8 +983,8 @@ public:
 
         // Keep the grabbed pointer away from root screen boundaries so relative deltas never clamp.
         if (remote_capture_ && pointer_grabbed_ && !warp_in_flight_ &&
-            (std::abs(remote_last_x_ - center_x_) > 120 ||
-             std::abs(remote_last_y_ - center_y_) > 120)) {
+            (std::abs(remote_last_x_ - static_cast<double>(center_x_)) > 120.0 ||
+             std::abs(remote_last_y_ - static_cast<double>(center_y_)) > 120.0)) {
             remote_warp_serial_ = NextRequest(dpy_);
             warp_in_flight_ = true;
             XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, center_x_, center_y_);
@@ -987,8 +1017,12 @@ public:
             }
 
             disable_cinnamon_gestures_if_enabled();
-            drain_grabbed_events();
             warp_remote_to_center();
+            XSync(dpy_, False);
+            drain_grabbed_events();
+            warp_in_flight_ = false;
+            remote_last_x_ = static_cast<double>(center_x_);
+            remote_last_y_ = static_cast<double>(center_y_);
             if (verbose_) {
                 std::fprintf(stderr,
                     "[NethrLink][Hook] Remote capture ON: ptr_grab=%d(xi2=%d) XGrabKeyboard=%d center=(%d,%d)\n",
@@ -1029,7 +1063,7 @@ public:
         if (!dpy_) return;
         int ix = static_cast<int>(std::llround(gx));
         int iy = static_cast<int>(std::llround(gy));
-        set_warp_cooldown(10);
+        set_warp_cooldown(50);
         XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, ix, iy);
         last_q_x_ = ix;
         last_q_y_ = iy;
@@ -1295,11 +1329,11 @@ private:
 
     void warp_remote_to_center() {
         if (!dpy_) return;
-        set_warp_cooldown(15);
+        set_warp_cooldown(20);
         remote_warp_serial_ = NextRequest(dpy_);
         warp_in_flight_ = true;
-        remote_last_x_ = center_x_;
-        remote_last_y_ = center_y_;
+        remote_last_x_ = static_cast<double>(center_x_);
+        remote_last_y_ = static_cast<double>(center_y_);
         XWarpPointer(dpy_, 0L, root_, 0, 0, 0, 0, center_x_, center_y_);
         XFlush(dpy_);
     }
@@ -1310,6 +1344,11 @@ private:
         while (XCheckMaskEvent(dpy_, PointerMotionMask, &ev)) {
             // discard synthetic warp motion
         }
+        while (XCheckTypedEvent(dpy_, GenericEvent, &ev)) {
+            if (XGetEventData(dpy_, &ev.xcookie)) {
+                XFreeEventData(dpy_, &ev.xcookie);
+            }
+        }
     }
 
     struct ScrollAxisState {
@@ -1319,6 +1358,7 @@ private:
         double increment = 120.0;
         double last_value = 0.0;
         bool has_last = false;
+        bool first_after_seed = false;
         bool is_touchpad = false;
     };
 
@@ -1444,13 +1484,16 @@ private:
                     if (auto vit = val_by_num.find(sc->number); vit != val_by_num.end()) {
                         st.last_value = vit->second;
                         st.has_last = true;
+                        st.first_after_seed = true;
                     }
                 } else if (auto prev = scroll_axes_.find(key); prev != scroll_axes_.end()) {
                     st.last_value = prev->second.last_value;
                     st.has_last = prev->second.has_last;
+                    st.first_after_seed = prev->second.first_after_seed;
                 } else if (auto vit = val_by_num.find(sc->number); vit != val_by_num.end()) {
                     st.last_value = vit->second;
                     st.has_last = true;
+                    st.first_after_seed = true;
                 }
                 updated[key] = st;
             }
@@ -1594,8 +1637,9 @@ private:
     std::chrono::steady_clock::time_point warp_ignore_until_{};
     int last_q_x_ = 0;
     int last_q_y_ = 0;
-    int remote_last_x_ = 960;
-    int remote_last_y_ = 540;
+    unsigned int last_q_mask_ = 0;
+    double remote_last_x_ = 960.0;
+    double remote_last_y_ = 540.0;
     int center_x_ = 960;
     int center_y_ = 540;
     std::vector<ScreenNode> monitors_;

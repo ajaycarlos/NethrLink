@@ -238,12 +238,13 @@ bool AdbManager::remove_forward(const std::string& serial, uint16_t local_port) 
 
 void AdbManager::ensure_input_daemon(const std::string& serial) {
     int code = -1;
-    // Launch NethrInputDaemon detached under ADB shell (port 55129); if already bound it exits immediately.
+    // Launch NethrInputDaemon detached under ADB shell (port 55129); --ensure-v2 upgrades any legacy daemon.
     std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
         " shell \"pkg=\\$(pm path com.nethrlink.app 2>/dev/null | head -n1 | cut -d: -f2); "
         "if [ -n \\\"\\$pkg\\\" ]; then "
-        "CLASSPATH=\\\"\\$pkg\\\" setsid app_process / com.nethrlink.app.accessibility.NethrInputDaemon "
-        "</dev/null >/dev/null 2>&1 & sleep 0.3; fi\"";
+        "pkill -f 'com.nethrlink.app.accessibility.NethrInputDaemon$' 2>/dev/null || true; "
+        "CLASSPATH=\\\"\\$pkg\\\" setsid app_process / com.nethrlink.app.accessibility.NethrInputDaemon --ensure-v2 "
+        "</dev/null >/dev/null 2>&1 & sleep 0.35; fi\"";
     run_command_capture(cmd, code, &running_);
 }
 

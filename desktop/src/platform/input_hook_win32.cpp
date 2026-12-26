@@ -235,6 +235,7 @@ public:
         if (capture) {
             anchor_x_ = GetSystemMetrics(SM_CXSCREEN) / 2;
             anchor_y_ = GetSystemMetrics(SM_CYSCREEN) / 2;
+            entry_warp_ignore_until_tick_ = GetTickCount64() + 25ULL;
             SetCursorPos(anchor_x_, anchor_y_);
             ShowCursor(FALSE);
         } else {
@@ -442,6 +443,9 @@ private:
                 } else {
                     switch (wparam) {
                         case WM_MOUSEMOVE: {
+                            if (GetTickCount64() <= g_instance->entry_warp_ignore_until_tick_) {
+                                return 1;
+                            }
                             double dx = static_cast<double>(info->pt.x - g_instance->anchor_x_);
                             double dy = static_cast<double>(info->pt.y - g_instance->anchor_y_);
                             if ((dx != 0.0 || dy != 0.0) && g_instance->callbacks_.on_remote_pointer_delta) {
@@ -569,6 +573,7 @@ private:
     bool has_accum_scroll_ = false;
     bool remote_capture_ = false;
     ULONGLONG smooth_scroll_until_tick_ = 0;
+    ULONGLONG entry_warp_ignore_until_tick_ = 0;
     int anchor_x_ = 500;
     int anchor_y_ = 500;
     std::vector<ScreenNode> monitors_;
