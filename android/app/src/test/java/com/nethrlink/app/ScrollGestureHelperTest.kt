@@ -610,4 +610,19 @@ class ScrollGestureHelperTest {
         assertTrue(clip.clippedSegment!!.endX >= 72f)
         assertTrue(clip.remainingDx < 0f)
     }
+
+    @Test
+    fun horizontalKineticReleaseSegmentRespectsSafeBoundsAndSpeedCap() {
+        val release = ScrollGestureHelper.computeKineticReleaseSegment(
+            curX = 400f,
+            curY = 670f,
+            vxPxPerMs = -4.5f,
+            vyPxPerMs = 0f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )!!
+        assertTrue(release.segment.endX < release.segment.startX)
+        assertTrue(release.exitSpeedPxPerMs <= 2.70f)
+    }
 }
