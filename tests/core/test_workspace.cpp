@@ -311,3 +311,14 @@ TEST_CASE("WorkspaceEngine handles vertical clamping when crossing horizontally 
     REQUIRE(cross->target_logical_y >= 0.0);
     REQUIRE(cross->target_logical_y < 1600.0);
 }
+
+TEST_CASE("WorkspaceEngine handles 270-degree display rotation bounds accurately", "[workspace]") {
+    ScreenNode tab{.id = "adb:rot270", .is_pc = false, .width_px = 800, .height_px = 1340, .dpi_scale = 1.0, .orientation = Orientation::Deg270};
+    REQUIRE(tab.oriented_width_px() == 1340);
+    REQUIRE(tab.oriented_height_px() == 800);
+    int px = 0, py = 0;
+    uint16_t nx = 0, ny = 0;
+    WorkspaceEngine::logical_to_device_coords(tab, 670.0, 400.0, px, py, nx, ny);
+    REQUIRE(px == 670);
+    REQUIRE(py == 400);
+}
