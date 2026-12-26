@@ -6,7 +6,7 @@ namespace fs = std::filesystem;
 
 namespace nethrlink::desktop::ui {
 
-void apply_nether_portal_theme(const std::string& assets_dir, UiFonts& out_fonts) {
+void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts) {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
