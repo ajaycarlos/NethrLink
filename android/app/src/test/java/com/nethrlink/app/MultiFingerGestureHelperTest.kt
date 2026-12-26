@@ -244,4 +244,13 @@ class MultiFingerGestureHelperTest {
         val res = acc.consumeIfReady(minUnits = 15)!!
         assertEquals(-18, res.second)
     }
+
+    @Test
+    fun twoFingerAccumulatorResetClearsPendingState() {
+        val acc = MultiFingerGestureHelper.MultiFingerAccumulator()
+        acc.push(MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER, 40, 0, 400f, 670f, false)
+        acc.reset()
+        assertEquals(MultiFingerGestureHelper.MultiFingerMode.NONE, acc.activeMode)
+        assertNull(acc.consumeIfReady(minUnits = 1))
+    }
 }
