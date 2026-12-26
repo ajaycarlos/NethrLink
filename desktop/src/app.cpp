@@ -538,7 +538,7 @@ int DesktopApp::run() {
     io.IniFilename = nullptr;
 
     ui::UiFonts fonts;
-    ui::apply_nether_portal_theme(assets_dir_, fonts);
+    ui::apply_obsidian_theme(assets_dir_, fonts);
 
     ImGui_ImplSDL2_InitForOpenGL(window, gl_ctx);
     ImGui_ImplOpenGL3_Init(glsl_version);
