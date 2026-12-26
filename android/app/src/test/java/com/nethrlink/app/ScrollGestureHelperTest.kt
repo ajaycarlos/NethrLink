@@ -533,4 +533,20 @@ class ScrollGestureHelperTest {
         val (vx2, _) = engine.currentVelocityPxPerSec()
         assertTrue("Horizontal velocity should reverse cleanly ($vx2 <= $vx1)", vx2 < vx1)
     }
+
+    @Test
+    fun horizontalSwipeNearLeftEdgeShiftsStartInwardPast48dp() {
+        val seg = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = 120,
+            deltaY = 0,
+            pxX = 8f,
+            pxY = 670f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )!!
+        val minMargin48dp = 48f * 1.33125f
+        assertTrue(seg.endX >= minMargin48dp)
+        assertTrue(seg.startX > seg.endX)
+    }
 }
