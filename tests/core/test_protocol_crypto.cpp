@@ -217,3 +217,15 @@ TEST_CASE("NethrProto KeyEvent preserves SMP Unicode codepoints and modifier mas
     REQUIRE(dec.modifiers == static_cast<uint8_t>(Modifiers::Shift | Modifiers::Ctrl));
     REQUIRE(dec.unicode_cp == 0x1F680U);
 }
+
+TEST_CASE("NethrProto DisplayMetrics preserves portrait and landscape orientations", "[proto]") {
+    for (uint16_t rot : {uint16_t{0}, uint16_t{90}, uint16_t{180}, uint16_t{270}}) {
+        proto::DisplayMetricsPayload m{.width_px = 800, .height_px = 1340, .density_dpi = 213, .orientation = rot, .battery_pct = 88, .active = 1};
+        auto raw = proto::serialize(m);
+        proto::DisplayMetricsPayload dec;
+        REQUIRE(proto::deserialize(raw, dec));
+        REQUIRE(dec.orientation == rot);
+        REQUIRE(dec.density_dpi == 213);
+        REQUIRE(dec.battery_pct == 88);
+    }
+}
