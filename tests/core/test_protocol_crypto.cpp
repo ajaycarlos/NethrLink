@@ -324,3 +324,18 @@ TEST_CASE("NethrProto PointerMove preserves negative relative deltas", "[proto]"
     REQUIRE(dec.dy_px == 19);
     REQUIRE(dec.visible == 1);
 }
+
+TEST_CASE("NethrProto FrameDecoder handles fragmented two-part packet delivery", "[proto]") {
+    proto::TextPayload tp{.text = "fragmented"};
+    auto wire = proto::encode_packet(proto::MsgType::TextUtf8, 9, 555, proto::serialize(tp));
+    proto::FrameDecoder dec;
+    dec.push_bytes(std::span<const uint8_t>(wire.data(), 10));
+    proto::Packet out;
+    bool err = false;
+    REQUIRE_FALSE(dec.next_packet(out, err));
+    REQUIRE_FALSE(err);
+    dec.push_bytes(std::span<const uint8_t>(wire.data() + 10, wire.size() - 10));
+    REQUIRE(dec.next_packet(out, err));
+    REQUIRE_FALSE(err);
+    REQUIRE(out.header.seq == 9);
+}
