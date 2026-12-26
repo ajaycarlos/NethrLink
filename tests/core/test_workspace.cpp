@@ -348,3 +348,9 @@ TEST_CASE("WorkspaceEngine ScreenNode right and bottom reflect DPI-scaled logica
     REQUIRE(tab.right() == Catch::Approx(1920.0 + 400.0));
     REQUIRE(tab.bottom() == Catch::Approx(100.0 + 670.0));
 }
+
+TEST_CASE("WorkspaceEngine handles 180-degree display rotation dimensions accurately", "[workspace]") {
+    ScreenNode tab{.id = "adb:rot180", .is_pc = false, .width_px = 800, .height_px = 1340, .dpi_scale = 1.0, .orientation = Orientation::Deg180};
+    REQUIRE(tab.oriented_width_px() == 800);
+    REQUIRE(tab.oriented_height_px() == 1340);
+}
