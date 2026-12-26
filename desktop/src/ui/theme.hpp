@@ -53,7 +53,6 @@ struct UiActions {
     std::function<void(const std::string& device_id)> on_disconnect_device;
     std::function<void(const std::string& device_id)> on_rotate_device;
     std::function<void()> on_refresh_adb;
-    std::function<void()> on_regenerate_pin;
     std::function<void()> on_panic_reclaim;
     std::function<void()> on_save_layout;
     std::function<void(const std::string& screen_id, Edge edge, bool enabled)> on_edge_toggled;
@@ -61,8 +60,6 @@ struct UiActions {
     std::function<void(const std::string& device_id)> on_paste_copied_files;
     std::function<void(const std::string& device_id, uint32_t transfer_id)> on_cancel_transfer;
     std::function<void()> on_sync_clipboard_now;
-    std::function<void()> on_copy_firewall_cmd;
-    std::function<void()> on_fix_firewall;
     std::function<void()> on_copy_releases_url;
     std::function<void()> on_complete_onboarding;
     std::function<void()> on_quit_app;
@@ -103,16 +100,6 @@ void render_device_manager_panel(
     size_t copied_files_count = 0
 );
 
-void render_pairing_modal(
-    bool& open,
-    const PairingState& pairing,
-    const FirewallStatus& firewall,
-    const std::string& firewall_feedback,
-    bool firewall_fix_running,
-    const UiFonts& fonts,
-    const UiActions& actions
-);
-
 void render_usb_assistant_modal(
     bool& open,
     bool adb_available,
@@ -131,7 +118,6 @@ void render_releases_qr_modal(
 void render_onboarding_modal(
     bool& open,
     bool adb_available,
-    const FirewallStatus& firewall,
     const std::string& copy_feedback,
     AppConfig& config,
     const UiFonts& fonts,
