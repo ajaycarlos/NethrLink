@@ -16,10 +16,8 @@ constexpr size_t kHeaderSize = 20;
 constexpr uint16_t kMaxPayloadSize = 16384;
 
 enum class Flags : uint8_t {
-    None      = 0,
-    Encrypted = 1 << 0,
-    AckReq    = 1 << 1,
-    UdpFrame  = 1 << 2,
+    None   = 0,
+    AckReq = 1 << 1,
 };
 
 constexpr Flags operator|(Flags a, Flags b) noexcept {
@@ -33,10 +31,6 @@ constexpr bool has_flag(uint8_t mask, Flags f) noexcept {
 enum class MsgType : uint8_t {
     Hello          = 0x01,
     HelloAck       = 0x02,
-    PairChallenge  = 0x03,
-    PairResponse   = 0x04,
-    PairOk         = 0x05,
-    PairFail       = 0x06,
     DisplayMetrics = 0x07,
     PointerMove    = 0x10,
     PointerButton  = 0x11,
@@ -72,7 +66,6 @@ struct Packet {
 };
 
 struct HelloPayload {
-    uint16_t udp_port = 0;
     uint32_t capabilities = 0; // bit 0: pointer, bit 1: keyboard, bit 2: clipboard, bit 3: adb_input
     std::string device_id;
     std::string device_name;
@@ -85,15 +78,6 @@ struct DisplayMetricsPayload {
     uint16_t orientation = 0; // 0, 90, 180, 270
     uint8_t battery_pct = 100;
     uint8_t active = 1;
-};
-
-struct PairChallengePayload {
-    std::vector<uint8_t> nonce; // 16 or 32 bytes
-};
-
-struct PairResponsePayload {
-    std::string device_id;
-    std::vector<uint8_t> hmac_proof; // 32 bytes
 };
 
 struct PointerMovePayload {
@@ -199,12 +183,6 @@ bool deserialize(std::span<const uint8_t> data, HelloPayload& out);
 
 std::vector<uint8_t> serialize(const DisplayMetricsPayload& p);
 bool deserialize(std::span<const uint8_t> data, DisplayMetricsPayload& out);
-
-std::vector<uint8_t> serialize(const PairChallengePayload& p);
-bool deserialize(std::span<const uint8_t> data, PairChallengePayload& out);
-
-std::vector<uint8_t> serialize(const PairResponsePayload& p);
-bool deserialize(std::span<const uint8_t> data, PairResponsePayload& out);
 
 std::vector<uint8_t> serialize(const PointerMovePayload& p);
 bool deserialize(std::span<const uint8_t> data, PointerMovePayload& out);
