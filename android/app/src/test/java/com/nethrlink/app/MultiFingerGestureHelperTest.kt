@@ -118,4 +118,12 @@ class MultiFingerGestureHelperTest {
         assertNull(MultiFingerGestureHelper.computeTwoFingerPan(2f, 2f, 0, -120, 4, 4, 1f, true))
         assertNull(MultiFingerGestureHelper.computePinchZoom(Float.NaN, 100f, 120, 800, 1340, 1.5f, true))
     }
+
+    @Test
+    fun pinchZoomClampsExcessiveNotchDeltaToVisibleSafeSpan() {
+        val margin = MultiFingerGestureHelper.safeMarginPx(800, 1340, 1.5f)
+        val bigZoom = MultiFingerGestureHelper.computePinchZoom(400f, 670f, 2400, 800, 1340, 1.5f, true)!!
+        assertTrue(bigZoom.end1X >= margin && bigZoom.end2X <= 799f - margin)
+        assertTrue(bigZoom.end1Y >= margin && bigZoom.end2Y <= 1339f - margin)
+    }
 }
