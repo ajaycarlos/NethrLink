@@ -665,4 +665,12 @@ class ScrollGestureHelperTest {
         val step = acc.consumeStep(minStepPx = 1f)!!
         assertTrue("Expected positive touch dx after negative deltaX reversal, got ${step.first}", step.first > 0f)
     }
+
+    @Test
+    fun pxToMouseNotchesConvertsBothDirectionsSymmetrically() {
+        val (hRight, _) = ScrollGestureHelper.pxToMouseNotches(-104f, 0f, isDiscreteWheel = false)
+        val (hLeft, _) = ScrollGestureHelper.pxToMouseNotches(104f, 0f, isDiscreteWheel = false)
+        assertEquals(1.0f, hRight, 0.01f)
+        assertEquals(-1.0f, hLeft, 0.01f)
+    }
 }
