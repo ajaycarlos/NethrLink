@@ -152,4 +152,15 @@ class MultiFingerGestureHelperTest {
         assertEquals(400f, startMidX, 2.0f)
         assertEquals(670f, startMidY, 2.0f)
     }
+
+    @Test
+    fun pinchZoomFingersMoveAlongOppositeDiagonalVectors() {
+        val pinch = MultiFingerGestureHelper.computePinchZoom(500f, 500f, 120, 1000, 1000, 1.0f, true)!!
+        val dx1 = pinch.end1X - pinch.start1X
+        val dy1 = pinch.end1Y - pinch.start1Y
+        val dx2 = pinch.end2X - pinch.start2X
+        val dy2 = pinch.end2Y - pinch.start2Y
+        assertEquals(-dx1, dx2, 0.5f)
+        assertEquals(-dy1, dy2, 0.5f)
+    }
 }
