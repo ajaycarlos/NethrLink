@@ -173,4 +173,21 @@ class NethrProtoTest {
         assertEquals(85, buf.get().toInt() and 0xFF)
         assertEquals(1, buf.get().toInt() and 0xFF)
     }
+
+    @Test
+    fun pointerScrollDecodesNegativeAndPositiveHorizontalDeltas() {
+        val buf = java.nio.ByteBuffer.allocate(9).order(java.nio.ByteOrder.BIG_ENDIAN)
+            .putShort((-480).toShort())
+            .putShort(0.toShort())
+            .putShort(32768.toShort())
+            .putShort(32768.toShort())
+            .put(0.toByte())
+            .array()
+        val dec = NethrProto.deserializePointerScroll(buf)
+        assertNotNull(dec)
+        assertEquals(-480, dec!!.deltaX)
+        assertEquals(0, dec.deltaY)
+        assertEquals(32768, dec.normX)
+        assertEquals(0, dec.flags)
+    }
 }
