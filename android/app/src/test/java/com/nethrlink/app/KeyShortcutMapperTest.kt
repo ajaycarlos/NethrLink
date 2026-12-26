@@ -175,4 +175,13 @@ class KeyShortcutMapperTest {
         assertEquals(AccessibilityAction.PASTE, KeyShortcutMapper.resolveAccessibilityAction(ctrl(HidKey.V, 'v')))
         assertEquals(AccessibilityAction.UNDO, KeyShortcutMapper.resolveAccessibilityAction(ctrl(HidKey.Z, 'z')))
     }
+
+    @Test
+    fun mapsAllPrintableAsciiPunctuationToAndroidKeyStrokes() {
+        val sample = "!@#\$%^&*()-_=+[]{};:'\",.<>/?"
+        for (ch in sample) {
+            val mapped = KeyShortcutMapper.charToAndroidKeyStroke(ch.code)
+            assertTrue("Expected non-null KeyEvent mapping for '$ch'", mapped != null)
+        }
+    }
 }
