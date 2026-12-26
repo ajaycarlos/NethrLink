@@ -62,7 +62,7 @@ void render_top_header_bar(
     }
 
     // Right-aligned toolbar actions
-    const float toolbar_w = 532.0f;
+    const float toolbar_w = 416.0f;
     float avail_w = ImGui::GetContentRegionAvail().x;
     if (avail_w > toolbar_w) {
         ImGui::SameLine(ImGui::GetCursorPosX() + avail_w - toolbar_w);
@@ -71,15 +71,10 @@ void render_top_header_bar(
     }
 
     push_accent_button_colors();
-    if (ImGui::Button("Pair Wi-Fi", ImVec2(104.0f, 30.0f))) {
-        config.show_pairing_modal = true;
-    }
-    pop_accent_button_colors();
-
-    ImGui::SameLine();
-    if (ImGui::Button("USB Guide", ImVec2(96.0f, 30.0f))) {
+    if (ImGui::Button("USB Guide", ImVec2(104.0f, 30.0f))) {
         config.show_usb_assistant = true;
     }
+    pop_accent_button_colors();
 
     ImGui::SameLine();
     if (ImGui::Button("Get Android App", ImVec2(132.0f, 30.0f))) {
@@ -135,7 +130,7 @@ void render_device_manager_panel(
     if (!adb_available) {
         ImGui::TextColored(
             kColWarningAmber,
-            "USB ADB tool not found — Wi-Fi pairing works without it."
+            "ADB tool not found — install Android Platform Tools."
         );
     }
 
@@ -144,12 +139,12 @@ void render_device_manager_panel(
     if (devices.empty()) {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, kColSurface2);
         ImGui::BeginChild("EmptyDevicesBox", ImVec2(0, 148), true);
-        ImGui::TextColored(kColTextPrimary, "No devices linked yet");
+        ImGui::TextColored(kColTextPrimary, "No USB devices connected");
         ImGui::Dummy(ImVec2(0.0f, 2.0f));
         ImGui::TextColored(
             kColTextSecondary,
-            "1. Click 'Pair Wi-Fi' above and scan the QR code from NethrLink on Android.\n"
-            "2. Or plug in via USB cable with USB Debugging turned on."
+            "1. Enable USB Debugging on your Android device.\n"
+            "2. Connect via USB cable and click Connect below."
         );
         ImGui::EndChild();
         ImGui::PopStyleColor();
@@ -163,11 +158,7 @@ void render_device_manager_panel(
             ImGui::TextColored(kColTextPrimary, "%s", dev.name.c_str());
             ImGui::SameLine();
             if (fonts.mono) ImGui::PushFont(fonts.mono);
-            if (dev.transport == TransportType::UsbAdb) {
-                ImGui::TextColored(kColSuccessEmerald, "[USB]");
-            } else {
-                ImGui::TextColored(kColAccentMagenta, "[WI-FI]");
-            }
+            ImGui::TextColored(kColSuccessEmerald, "[USB]");
 
             // Friendly Status / Latency / Battery
             if (dev.connected) {
@@ -280,108 +271,6 @@ void render_device_manager_panel(
     }
 
     ImGui::EndChild();
-}
-
-void render_pairing_modal(
-    bool& open,
-    const PairingState& pairing,
-    const FirewallStatus& firewall,
-    const std::string& firewall_feedback,
-    bool firewall_fix_running,
-    const UiFonts& fonts,
-    const UiActions& actions
-) {
-    if (open) {
-        ImGui::OpenPopup("Pair Android Over Wi-Fi");
-    }
-
-    ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    const float modal_h = (firewall.active && !firewall.rule_known_allowed) ? 650.0f : 540.0f;
-    ImGui::SetNextWindowSize(ImVec2(460, modal_h), ImGuiCond_Appearing);
-
-    if (ImGui::BeginPopupModal("Pair Android Over Wi-Fi", &open, ImGuiWindowFlags_NoResize)) {
-        ImGui::TextWrapped("Open NethrLink on your Android device and scan this QR code, or enter the 6-digit PIN manually.");
-        ImGui::Dummy(ImVec2(0.0f, 6.0f));
-
-        float qr_size = 204.0f;
-        float avail_w = ImGui::GetContentRegionAvail().x;
-        ImVec2 cursor = ImGui::GetCursorScreenPos();
-        ImVec2 qr_pos(cursor.x + (avail_w - qr_size) * 0.5f, cursor.y);
-        draw_qr_code(ImGui::GetWindowDrawList(), qr_pos, qr_size, pairing.qr_uri);
-        ImGui::Dummy(ImVec2(avail_w, qr_size + 10.0f));
-
-        // Pairing details card
-        ImGui::PushStyleColor(ImGuiCol_ChildBg, kColSurface2);
-        ImGui::BeginChild("PairingInfoCard", ImVec2(0, 88), true);
-        ImGui::TextColored(kColTextSecondary, "6-Digit Pairing PIN");
-        ImGui::SameLine(180.0f);
-        ImGui::TextColored(kColTextSecondary, "Local Wi-Fi Address");
-
-        if (fonts.mono_large) ImGui::PushFont(fonts.mono_large);
-        ImGui::TextColored(kColSuccessEmerald, "%s", pairing.pin.c_str());
-        if (fonts.mono_large) ImGui::PopFont();
-        ImGui::SameLine(180.0f);
-        if (fonts.mono) ImGui::PushFont(fonts.mono);
-        ImGui::TextColored(kColTextPrimary, "%s:%u", pairing.local_ip.c_str(), pairing.tcp_port);
-        if (fonts.mono) ImGui::PopFont();
-        ImGui::EndChild();
-        ImGui::PopStyleColor();
-
-        if (pairing.local_ip.empty() || pairing.local_ip == "127.0.0.1") {
-            ImGui::Dummy(ImVec2(0.0f, 4.0f));
-            ImGui::TextColored(
-                kColWarningAmber,
-                "No local Wi-Fi IP detected. Connect your PC and Android device to the same Wi-Fi or hotspot."
-            );
-        }
-
-        if (firewall.active && !firewall.rule_known_allowed) {
-            ImGui::Dummy(ImVec2(0.0f, 6.0f));
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, kColSurface2);
-            ImGui::BeginChild("FirewallNotice", ImVec2(0, 122), true);
-            ImGui::TextColored(kColWarningAmber, "Firewall Check (%s):", firewall.backend.c_str());
-            ImGui::TextWrapped("%s", firewall.summary.c_str());
-            if (!firewall.fix_command.empty()) {
-                if (fonts.mono) ImGui::PushFont(fonts.mono);
-                ImGui::TextColored(kColTextMuted, "%s", firewall.fix_command.c_str());
-                if (fonts.mono) ImGui::PopFont();
-            }
-            if (!firewall_feedback.empty()) {
-                ImGui::TextColored(kColSuccessEmerald, "%s", firewall_feedback.c_str());
-            }
-            if (firewall.can_elevate_fix) {
-                if (firewall_fix_running) ImGui::BeginDisabled();
-                push_accent_button_colors();
-                if (ImGui::SmallButton(firewall_fix_running ? "Applying Rule..." : "Allow Ports in Firewall")) {
-                    if (actions.on_fix_firewall) actions.on_fix_firewall();
-                }
-                pop_accent_button_colors();
-                if (firewall_fix_running) ImGui::EndDisabled();
-                ImGui::SameLine();
-            }
-            if (!firewall.fix_command.empty()) {
-                if (ImGui::SmallButton("Copy Command")) {
-                    if (actions.on_copy_firewall_cmd) actions.on_copy_firewall_cmd();
-                }
-            }
-            ImGui::EndChild();
-            ImGui::PopStyleColor();
-        }
-
-        ImGui::Dummy(ImVec2(0.0f, 8.0f));
-        if (ImGui::Button("New PIN", ImVec2(150, 34))) {
-            if (actions.on_regenerate_pin) actions.on_regenerate_pin();
-        }
-        ImGui::SameLine();
-        push_accent_button_colors();
-        if (ImGui::Button("Done", ImVec2(-1, 34))) {
-            open = false;
-            ImGui::CloseCurrentPopup();
-        }
-        pop_accent_button_colors();
-        ImGui::EndPopup();
-    }
 }
 
 void render_usb_assistant_modal(
@@ -502,7 +391,6 @@ void render_releases_qr_modal(
 void render_onboarding_modal(
     bool& open,
     bool adb_available,
-    const FirewallStatus& firewall,
     const std::string& copy_feedback,
     AppConfig& config,
     const UiFonts& fonts,
@@ -579,8 +467,8 @@ void render_onboarding_modal(
             );
             info_card(
                 "ObCard2", kColAccentMagenta,
-                "Encrypted Wi-Fi or Instant USB",
-                "Pair wirelessly using a QR code or 6-digit PIN, or plug in a USB cable for plug-and-play speed."
+                "Direct Wired USB (ADB)",
+                "Plug in a USB cable with USB Debugging enabled for zero-jitter, instant cursor and keyboard control."
             );
             info_card(
                 "ObCard3", kColAccentVioletHover,
@@ -619,41 +507,20 @@ void render_onboarding_modal(
             }
         } else if (step == 2) {
             ImGui::PushFont(fonts.sans_title ? fonts.sans_title : ImGui::GetFont());
-            ImGui::TextColored(kColTextPrimary, "Connect Over Wi-Fi or USB");
+            ImGui::TextColored(kColTextPrimary, "Connect Over USB (ADB)");
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, 6.0f));
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, kColSurface2);
-            ImGui::BeginChild("ObWifiCard", ImVec2(0, 146), true);
-            ImGui::TextColored(kColAccentMagenta, "Option A: Wireless (Wi-Fi)");
+            ImGui::BeginChild("ObUsbCard", ImVec2(0, 148), true);
+            ImGui::TextColored(kColSuccessEmerald, "Wired USB Connection");
             ImGui::TextWrapped(
-                "Make sure your PC and Android device are on the same Wi-Fi network, then click 'Pair Wi-Fi' in the toolbar to show your pairing QR & PIN."
-            );
-            if (firewall.active && !firewall.rule_known_allowed) {
-                ImGui::TextColored(kColWarningAmber, "Tip: Firewall (%s) may need port permission (available in Pair Wi-Fi).", firewall.backend.c_str());
-            } else {
-                ImGui::TextColored(kColSuccessEmerald, "Network listener is ready.");
-            }
-            if (ImGui::SmallButton("Open Pair Wi-Fi Now")) {
-                config.show_pairing_modal = true;
-                open = false;
-                if (actions.on_complete_onboarding) actions.on_complete_onboarding();
-                ImGui::CloseCurrentPopup();
-            }
-            ImGui::EndChild();
-            ImGui::PopStyleColor();
-
-            ImGui::Dummy(ImVec2(0.0f, 6.0f));
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, kColSurface2);
-            ImGui::BeginChild("ObUsbCard", ImVec2(0, 128), true);
-            ImGui::TextColored(kColSuccessEmerald, "Option B: Wired (USB Cable)");
-            ImGui::TextWrapped(
-                "Enable USB Debugging in Android Developer Options, plug in your USB cable, and click Connect next to your device."
+                "Enable USB Debugging in Android Developer Options, plug in your USB cable, accept the RSA fingerprint prompt, and click Connect."
             );
             ImGui::TextColored(
                 adb_available ? kColSuccessEmerald : kColWarningAmber,
                 "ADB Status: %s",
-                adb_available ? "Detected and ready" : "Not detected in PATH (Wi-Fi still works)"
+                adb_available ? "Detected and ready" : "Not detected in PATH — install Android Platform Tools"
             );
             ImGui::EndChild();
             ImGui::PopStyleColor();
