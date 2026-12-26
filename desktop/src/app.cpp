@@ -1115,7 +1115,7 @@ int DesktopApp::run() {
 
                 ImGui::Render();
                 glViewport(0, 0, static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y));
-                glClearColor(0.051f, 0.055f, 0.075f, 1.0f);
+                glClearColor(0.035f, 0.035f, 0.043f, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT);
                 ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
                 SDL_GL_SwapWindow(window);
