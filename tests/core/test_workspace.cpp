@@ -242,9 +242,9 @@ TEST_CASE("WorkspaceEngine handles Top and Bottom monitor edge transitions", "[w
 
 TEST_CASE("WorkspaceEngine handles mixed orientation multi-device chains", "[workspace]") {
     WorkspaceEngine ws;
-    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Left | Edge::Right});
-    ws.upsert_screen(ScreenNode{.id = "adb:left", .is_pc = false, .connected = true, .x = -600.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 800.0 / 600.0, .active_edges = Edge::Right});
-    ws.upsert_screen(ScreenNode{.id = "adb:right", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 1340, .height_px = 800, .active_edges = Edge::Left});
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Left | Edge::Right, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:left", .is_pc = false, .x = -600.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 800.0 / 600.0, .active_edges = Edge::Right, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:right", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 1340, .height_px = 800, .active_edges = Edge::Left, .connected = true});
 
     auto go_left = ws.evaluate_crossing("pc-0", -2.0, 400.0);
     REQUIRE(go_left.has_value());
@@ -257,16 +257,16 @@ TEST_CASE("WorkspaceEngine handles mixed orientation multi-device chains", "[wor
 
 TEST_CASE("WorkspaceEngine handles disabled edges without unintended crossing", "[workspace]") {
     WorkspaceEngine ws;
-    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::None});
-    ws.upsert_screen(ScreenNode{.id = "adb:right", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left});
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::None, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:right", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true});
     REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1925.0, 500.0).has_value());
     REQUIRE_FALSE(ws.explain_crossing_block("pc-0", 1925.0, 500.0).empty());
 }
 
 TEST_CASE("WorkspaceEngine snap_to_nearest_edge snaps adjacent tablet cleanly", "[workspace]") {
     WorkspaceEngine ws;
-    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080});
-    ws.upsert_screen(ScreenNode{.id = "adb:tab", .is_pc = false, .connected = true, .x = 1938.0, .y = 10.0, .width_px = 800, .height_px = 1340});
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:tab", .is_pc = false, .x = 1938.0, .y = 10.0, .width_px = 800, .height_px = 1340, .connected = true});
     ws.snap_to_nearest_edge("adb:tab", 100.0);
     const ScreenNode* snapped = ws.find_screen("adb:tab");
     REQUIRE(snapped != nullptr);
@@ -293,8 +293,8 @@ TEST_CASE("WorkspaceEngine find_screen returns null for unknown ID and non-null 
 
 TEST_CASE("WorkspaceEngine handles device removal without leaving stale active screen links", "[workspace]") {
     WorkspaceEngine ws;
-    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right});
-    ws.upsert_screen(ScreenNode{.id = "adb:tmp", .is_pc = false, .connected = true, .x = 1920.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left});
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:tmp", .is_pc = false, .x = 1920.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true});
     REQUIRE(ws.evaluate_crossing("pc-0", 1925.0, 200.0).has_value());
     ws.remove_screen("adb:tmp");
     REQUIRE(ws.find_screen("adb:tmp") == nullptr);
@@ -303,8 +303,8 @@ TEST_CASE("WorkspaceEngine handles device removal without leaving stale active s
 
 TEST_CASE("WorkspaceEngine handles vertical clamping when crossing horizontally between mismatched heights", "[workspace]") {
     WorkspaceEngine ws;
-    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right});
-    ws.upsert_screen(ScreenNode{.id = "adb:tall", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1600, .active_edges = Edge::Left});
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:tall", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1600, .active_edges = Edge::Left, .connected = true});
 
     auto cross = ws.evaluate_crossing("pc-0", 1922.0, 1070.0);
     REQUIRE(cross.has_value());
