@@ -270,4 +270,9 @@ class KeyShortcutMapperTest {
             assertTrue("Expected digit $d mapping", mapped != null && mapped.second == 0)
         }
     }
+
+    @Test
+    fun rejectsUnknownHidCodeToZeroKeyCode() {
+        assertEquals(0, KeyShortcutMapper.toAndroidKeyCode(0xFFFF))
+    }
 }
