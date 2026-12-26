@@ -214,7 +214,7 @@ void render_workspace_canvas(
 
             const char* badge = drop_highlight
                 ? "DROP TO SEND"
-                : (s.is_pc ? "THIS PC" : (s.transport == TransportType::UsbAdb ? "USB" : "WI-FI"));
+                : (s.is_pc ? "THIS PC" : "USB");
             ImU32 badge_col = (s.is_pc || drop_highlight) ? col_u32(kColSuccessEmerald) : col_u32(kColAccentMagenta);
             dl->AddText(ImVec2(r0.x + 12, r1.y - 24), badge_col, badge);
             if (fonts.mono) ImGui::PopFont();
@@ -222,7 +222,7 @@ void render_workspace_canvas(
     }
 
     if (!has_connected_android) {
-        const char* hint = "No Android screen connected yet — use 'Pair Wi-Fi' or plug in via USB.";
+        const char* hint = "No Android device connected — plug in via USB with Debugging enabled.";
         ImVec2 tsz = ImGui::CalcTextSize(hint);
         dl->AddText(
             ImVec2(canvas_p0.x + (canvas_size.x - tsz.x) * 0.5f, canvas_p1.y - 36.0f),
