@@ -211,4 +211,20 @@ class NethrProtoTest {
         assertEquals(12345, dec.normX)
         assertEquals(54321, dec.normY)
     }
+
+    @Test
+    fun keyEventDecodesSmpUnicodeAndModifierMask() {
+        val raw = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.BIG_ENDIAN)
+            .putShort(40.toShort())
+            .put(1.toByte())
+            .put(0x03.toByte())
+            .putInt(0x1F680)
+            .array()
+        val dec = NethrProto.deserializeKeyEvent(raw)
+        assertNotNull(dec)
+        assertEquals(40, dec!!.keyCode)
+        assertEquals(true, dec.pressed)
+        assertEquals(0x03, dec.modifiers)
+        assertEquals(0x1F680, dec.unicodeCp)
+    }
 }
