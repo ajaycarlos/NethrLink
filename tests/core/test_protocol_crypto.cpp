@@ -181,3 +181,23 @@ TEST_CASE("NethrProto FrameDecoder resynchronizes past junk bytes and rejects ba
     REQUIRE(pkt->header.seq == 42);
     REQUIRE(pkt->header.timestamp_us == 777777ULL);
 }
+
+TEST_CASE("NethrProto PointerButton encodes all five desktop mouse buttons", "[proto]") {
+    const MouseButton buttons[] = {
+        MouseButton::Left,
+        MouseButton::Right,
+        MouseButton::Middle,
+        MouseButton::Back,
+        MouseButton::Forward
+    };
+    for (MouseButton b : buttons) {
+        proto::PointerButtonPayload p{.button = b, .pressed = 1, .norm_x = 1234, .norm_y = 5678};
+        auto raw = proto::serialize(p);
+        proto::PointerButtonPayload dec;
+        REQUIRE(proto::deserialize(raw, dec));
+        REQUIRE(dec.button == b);
+        REQUIRE(dec.pressed == 1);
+        REQUIRE(dec.norm_x == 1234);
+        REQUIRE(dec.norm_y == 5678);
+    }
+}
