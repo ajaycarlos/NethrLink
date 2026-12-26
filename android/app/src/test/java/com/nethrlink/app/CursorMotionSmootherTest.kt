@@ -243,4 +243,23 @@ class CursorMotionSmootherTest {
         assertEquals(steady.pxY, after.pxY, 0.5f)
         assertTrue(after.layoutChanged || first.layoutChanged)
     }
+
+    @Test
+    fun baselineConvergenceReachesExactTargetWithinFewFrames() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(1340, 800, 1.33125f)
+        smoother.updateTarget(40000, 30000, true)
+        var ts = 1_000_000_000L
+        smoother.stepFrame(ts)
+        ts += 16_666_666L
+        smoother.updateTarget(45000, 35000, true)
+        var last = smoother.stepFrame(ts)
+        repeat(4) {
+            ts += 16_666_666L
+            last = smoother.stepFrame(ts)
+        }
+        val expected = smoother.normToPx(45000, 35000)
+        assertEquals(expected.first, last.pxX, 1.0f)
+        assertEquals(expected.second, last.pxY, 1.0f)
+    }
 }
