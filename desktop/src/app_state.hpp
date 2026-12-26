@@ -24,7 +24,7 @@ struct ManagedDevice {
     std::string name;
     TransportType transport = TransportType::UsbAdb;
     AdbDeviceStatus adb_status = AdbDeviceStatus::Ready;
-    std::string address;     // IP:port for Wi-Fi, serial for ADB
+    std::string address;     // ADB device serial
     int width_px = 1080;
     int height_px = 2400;
     int density_dpi = 420;
@@ -36,30 +36,11 @@ struct ManagedDevice {
     std::string status_message;
 };
 
-struct PairingState {
-    std::string pin;
-    std::string session_token_hex;
-    std::string local_ip;
-    uint16_t tcp_port = 55123;
-    uint16_t udp_port = 55124;
-    std::string qr_uri;
-};
-
-struct FirewallStatus {
-    bool active = false;
-    bool rule_known_allowed = false;
-    bool can_elevate_fix = false;
-    std::string backend;      // "ufw", "windows-firewall", "none"
-    std::string summary;
-    std::string fix_command;
-};
-
 struct AppConfig {
     bool clipboard_sync = true;
     bool minimize_to_tray = true;
     bool start_minimized = false;
     bool show_usb_assistant = false;
-    bool show_pairing_modal = false;
     bool onboarding_completed = false;
     bool show_onboarding_modal = false;
     bool show_releases_qr_modal = false;
