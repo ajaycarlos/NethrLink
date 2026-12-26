@@ -65,7 +65,7 @@ struct UiActions {
     std::function<void()> on_quit_app;
 };
 
-void apply_nether_portal_theme(const std::string& assets_dir, UiFonts& out_fonts);
+void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts);
 
 void render_top_header_bar(
     const WorkspaceEngine& workspace,
@@ -78,7 +78,7 @@ void render_top_header_bar(
 void render_workspace_canvas(
     WorkspaceEngine& workspace,
     const InputStateMachine& state_machine,
-    const PortalGlowState& glow,
+    const TransitionGlowState& glow,
     std::string& selected_screen_id,
     const UiFonts& fonts,
     const UiActions& actions,
