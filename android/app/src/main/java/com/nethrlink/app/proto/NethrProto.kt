@@ -10,17 +10,11 @@ object NethrProto {
     const val HEADER_SIZE: Int = 20
     const val MAX_PAYLOAD_SIZE: Int = 16384
 
-    const val FLAG_ENCRYPTED: Int = 1 shl 0
     const val FLAG_ACK_REQ: Int = 1 shl 1
-    const val FLAG_UDP_FRAME: Int = 1 shl 2
 
     object MsgType {
         const val HELLO = 0x01
         const val HELLO_ACK = 0x02
-        const val PAIR_CHALLENGE = 0x03
-        const val PAIR_RESPONSE = 0x04
-        const val PAIR_OK = 0x05
-        const val PAIR_FAIL = 0x06
         const val DISPLAY_METRICS = 0x07
         const val POINTER_MOVE = 0x10
         const val POINTER_BUTTON = 0x11
@@ -61,7 +55,6 @@ object NethrProto {
     data class Packet(val header: Header, val payload: ByteArray)
 
     data class HelloPayload(
-        val udpPort: Int,
         val capabilities: Int,
         val deviceId: String,
         val deviceName: String
@@ -190,8 +183,7 @@ object NethrProto {
     fun serializeHello(p: HelloPayload): ByteArray {
         val idBytes = p.deviceId.toByteArray(StandardCharsets.UTF_8)
         val nameBytes = p.deviceName.toByteArray(StandardCharsets.UTF_8)
-        val buf = ByteBuffer.allocate(2 + 4 + 2 + idBytes.size + 2 + nameBytes.size).order(ByteOrder.BIG_ENDIAN)
-        buf.putShort(p.udpPort.toShort())
+        val buf = ByteBuffer.allocate(4 + 2 + idBytes.size + 2 + nameBytes.size).order(ByteOrder.BIG_ENDIAN)
         buf.putInt(p.capabilities)
         buf.putShort(idBytes.size.toShort())
         buf.put(idBytes)
@@ -201,9 +193,8 @@ object NethrProto {
     }
 
     fun deserializeHello(payload: ByteArray): HelloPayload? {
-        if (payload.size < 10) return null
+        if (payload.size < 8) return null
         val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
-        val udpPort = buf.short.toInt() and 0xFFFF
         val caps = buf.int
         val idLen = buf.short.toInt() and 0xFFFF
         if (buf.remaining() < idLen + 2) return null
@@ -214,7 +205,6 @@ object NethrProto {
         val nameBytes = ByteArray(nameLen)
         buf.get(nameBytes)
         return HelloPayload(
-            udpPort,
             caps,
             String(idBytes, StandardCharsets.UTF_8),
             String(nameBytes, StandardCharsets.UTF_8)
@@ -229,26 +219,6 @@ object NethrProto {
         buf.putShort(m.orientation.toShort())
         buf.put(m.batteryPct.toByte())
         buf.put(m.active.toByte())
-        return buf.array()
-    }
-
-    fun deserializePairChallenge(payload: ByteArray): ByteArray? {
-        if (payload.size < 2) return null
-        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
-        val len = buf.short.toInt() and 0xFFFF
-        if (buf.remaining() < len) return null
-        val nonce = ByteArray(len)
-        buf.get(nonce)
-        return nonce
-    }
-
-    fun serializePairResponse(deviceId: String, hmacProof: ByteArray): ByteArray {
-        val idBytes = deviceId.toByteArray(StandardCharsets.UTF_8)
-        val buf = ByteBuffer.allocate(2 + idBytes.size + 2 + hmacProof.size).order(ByteOrder.BIG_ENDIAN)
-        buf.putShort(idBytes.size.toShort())
-        buf.put(idBytes)
-        buf.putShort(hmacProof.size.toShort())
-        buf.put(hmacProof)
         return buf.array()
     }
 
