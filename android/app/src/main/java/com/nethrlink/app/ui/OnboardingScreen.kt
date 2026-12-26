@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -42,7 +41,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -142,11 +140,11 @@ fun OnboardingScreen(
                             Box(
                                 modifier = Modifier
                                     .padding(horizontal = 4.dp)
-                                    .height(8.dp)
+                                    .height(4.dp)
                                     .width(if (selected) 24.dp else 8.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(2.dp))
                                     .background(
-                                        if (selected) NethrColors.AccentViolet else NethrColors.Surface3
+                                        if (selected) NethrColors.AccentPrimary else NethrColors.Surface3
                                     )
                             )
                         }
@@ -161,11 +159,11 @@ fun OnboardingScreen(
                                 onClick = {
                                     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, NethrColors.BorderSubtle),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .height(46.dp)
                             ) {
                                 Text("Back", color = NethrColors.TextPrimary)
                             }
@@ -180,14 +178,14 @@ fun OnboardingScreen(
                                     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                                 }
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isLast) NethrColors.SuccessEmerald else NethrColors.AccentViolet,
-                                contentColor = if (isLast) NethrColors.CanvasBg else Color.White
+                                containerColor = NethrColors.AccentPrimary,
+                                contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .weight(if (pagerState.currentPage > 0) 1.6f else 1f)
-                                .height(48.dp)
+                                .height(46.dp)
                         ) {
                             Text(
                                 text = if (isLast) "Open Dashboard" else "Continue",
@@ -216,23 +214,20 @@ private fun WelcomeStep() {
         verticalArrangement = Arrangement.spacedBy(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Box(
-            modifier = Modifier
-                .size(88.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        listOf(NethrColors.AccentViolet, NethrColors.AccentMagenta)
-                    )
-                ),
-            contentAlignment = Alignment.Center
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = NethrColors.Surface2,
+            border = BorderStroke(1.dp, NethrColors.BorderActive),
+            modifier = Modifier.size(72.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.Devices,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(44.dp)
-            )
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Devices,
+                    contentDescription = null,
+                    tint = NethrColors.TextPrimary,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
         }
 
         Text(
@@ -324,7 +319,7 @@ private fun PermissionsStep(
         PermissionActionCard(
             icon = Icons.Default.AccessibilityNew,
             title = "Input Control Service",
-            description = "Enable NethrLink Input Portal in Accessibility so clicks, gestures, and keys work.",
+            description = "Enable NethrLink Input Service in Accessibility so clicks, gestures, and keys work.",
             granted = hasAccessibilityPermission,
             actionLabel = "Open Accessibility",
             onAction = onRequestAccessibility
@@ -478,8 +473,8 @@ private fun PermissionActionCard(
             if (!granted) {
                 Button(
                     onClick = onAction,
-                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentViolet),
-                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentPrimary),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(actionLabel, fontWeight = FontWeight.SemiBold)
