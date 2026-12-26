@@ -983,15 +983,28 @@ class NethrAccessibilityService : AccessibilityService() {
                     screenHeight = sh,
                     density = density
                 )
-                scrollAccumulator.pushPixelDelta(clipped.remainingDx, clipped.remainingDy)
-                if (clipped.clippedSegment != null) {
-                    seg = clipped.clippedSegment
-                    isContinuation = true
-                    willContinue = false
-                    reanchorAfterThisStroke = true
+                if (scrollIsHorizontalDominant) {
+                    scrollAccumulator.reset()
+                    if (clipped.clippedSegment != null) {
+                        seg = clipped.clippedSegment
+                        isContinuation = true
+                        willContinue = false
+                        reanchorAfterThisStroke = false
+                    } else {
+                        releaseScrollGesture(reanchorAfter = false, preserveMomentum = false)
+                        return
+                    }
                 } else {
-                    releaseScrollGesture(reanchorAfter = true, preserveMomentum = true)
-                    return
+                    scrollAccumulator.pushPixelDelta(clipped.remainingDx, clipped.remainingDy)
+                    if (clipped.clippedSegment != null) {
+                        seg = clipped.clippedSegment
+                        isContinuation = true
+                        willContinue = false
+                        reanchorAfterThisStroke = true
+                    } else {
+                        releaseScrollGesture(reanchorAfter = true, preserveMomentum = true)
+                        return
+                    }
                 }
             } else {
                 seg = cont.segment ?: return
