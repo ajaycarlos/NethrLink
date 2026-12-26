@@ -156,4 +156,15 @@ class InputTargetSelectorTest {
         )
         assertEquals(listOf(23), ordered.map { it.windowId })
     }
+
+    @Test
+    fun scoresFocusedEditableHigherThanUnfocusedEditableSibling() {
+        val focused = NodeDescriptor(
+            isEnabled = true, isEditable = true, isFocused = true, isFocusable = true,
+            isVisibleToUser = true, supportsSetText = true, supportsPaste = true,
+            className = "android.widget.EditText"
+        )
+        val unfocused = focused.copy(isFocused = false)
+        assertTrue(InputTargetSelector.scoreCandidate(focused, requireFocused = false) > InputTargetSelector.scoreCandidate(unfocused, requireFocused = false))
+    }
 }
