@@ -238,3 +238,17 @@ TEST_CASE("NethrProto FileCancel round-trips transfer ID and reason string", "[p
     REQUIRE(dec.transfer_id == 42);
     REQUIRE(dec.reason == "User cancelled");
 }
+
+TEST_CASE("NethrProto ClipboardSync and TextUtf8 decode empty and multiline UTF-8 strings", "[proto]") {
+    proto::TextPayload empty_tp{.text = ""};
+    auto empty_raw = proto::serialize(empty_tp);
+    proto::TextPayload dec_empty;
+    REQUIRE(proto::deserialize(empty_raw, dec_empty));
+    REQUIRE(dec_empty.text.empty());
+
+    proto::TextPayload multi{.text = "Line 1\nLine 2\t✓"};
+    auto multi_raw = proto::serialize(multi);
+    proto::TextPayload dec_multi;
+    REQUIRE(proto::deserialize(multi_raw, dec_multi));
+    REQUIRE(dec_multi.text == "Line 1\nLine 2\t✓");
+}
