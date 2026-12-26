@@ -136,4 +136,10 @@ class AdbInputBridgeTest {
     fun encodeBridgeTextEscapesNewlinesTabsAndBackslashesDeterministically() {
         assertEquals("line1\\nline2\\t\\\\end", AdbInputBridge.encodeBridgeText("line1\nline2\t\\end"))
     }
+
+    @Test
+    fun filterNonFiniteCoordinatesFromDispatchSwipe() {
+        assertEquals(null, AdbInputBridge.buildScrollCommand(Float.NaN, 100f, 1f, 0f))
+        assertEquals(null, AdbInputBridge.buildScrollCommand(100f, Float.NEGATIVE_INFINITY, 0f, 1f))
+    }
 }
