@@ -167,4 +167,14 @@ class InputTargetSelectorTest {
         val unfocused = focused.copy(isFocused = false)
         assertTrue(InputTargetSelector.scoreCandidate(focused, requireFocused = false) > InputTargetSelector.scoreCandidate(unfocused, requireFocused = false))
     }
+
+    @Test
+    fun webViewNodeIsEligibleWhenEditableOrFocusedWithPasteSupport() {
+        val wv = NodeDescriptor(
+            isEnabled = true, isEditable = false, isFocused = true, isFocusable = true,
+            isVisibleToUser = true, supportsSetText = false, supportsPaste = true,
+            className = "android.webkit.WebView"
+        )
+        assertTrue(InputTargetSelector.isTextInputCandidate(wv))
+    }
 }
