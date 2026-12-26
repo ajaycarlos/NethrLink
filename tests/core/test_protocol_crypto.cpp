@@ -252,3 +252,14 @@ TEST_CASE("NethrProto ClipboardSync and TextUtf8 decode empty and multiline UTF-
     REQUIRE(proto::deserialize(multi_raw, dec_multi));
     REQUIRE(dec_multi.text == "Line 1\nLine 2\t✓");
 }
+
+TEST_CASE("NethrProto Sha256Stream incremental feed matches one-shot sha256", "[crypto]") {
+    const std::string data = "NethrLink wired ADB file transfer integrity check";
+    auto oneshot = crypto::sha256(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(data.data()), data.size()
+    ));
+    crypto::Sha256Stream stream;
+    stream.update(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(data.data()), 10));
+    stream.update(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(data.data() + 10), data.size() - 10));
+    REQUIRE(stream.finalize() == oneshot);
+}
