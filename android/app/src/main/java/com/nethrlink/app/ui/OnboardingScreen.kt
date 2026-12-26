@@ -269,7 +269,7 @@ private fun InstallDesktopStep() {
             textAlign = TextAlign.Center
         )
         Text(
-            text = "NethrLink pairs your Android device with the NethrLink Desktop app on Windows or Linux.",
+            text = "NethrLink connects your Android device with the NethrLink Desktop app on Windows or Linux.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
