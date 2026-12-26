@@ -734,3 +734,16 @@ TEST_CASE("InputStateMachine clamps remote cursor coordinates when entering via 
     REQUIRE(sm.cursor_x() >= 0.0);
     REQUIRE(sm.cursor_x() <= 800.0);
 }
+
+TEST_CASE("InputStateMachine is_panic_combo_active clears cleanly after Escape release", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({ScreenNode{.id = "pc-0", .is_pc = true, .width_px = 1920, .height_px = 1080, .connected = true}});
+    InputStateMachine sm(ws);
+    sm.on_key_event(KeyCode::LeftCtrl, true);
+    sm.on_key_event(KeyCode::LeftAlt, true);
+    sm.on_key_event(KeyCode::LeftShift, true);
+    sm.on_key_event(KeyCode::Escape, true);
+    REQUIRE(sm.is_panic_combo_active());
+    sm.on_key_event(KeyCode::Escape, false);
+    REQUIRE_FALSE(sm.is_panic_combo_active());
+}
