@@ -558,3 +558,31 @@ TEST_CASE("InputStateMachine maps Ctrl+Scroll to pinch zoom and Alt+Scroll to tw
     REQUIRE((two[0].scroll_flags & 0x02) == 0);
     sm.on_key_event(KeyCode::LeftAlt, false);
 }
+
+TEST_CASE("InputStateMachine releases held modifiers and mouse buttons on RemoteAndroid exit", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
+        ScreenNode{.id = "tab-1", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 300.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    sm.on_key_event(KeyCode::LeftCtrl, true);
+    sm.on_mouse_button(MouseButton::Left, true);
+    sm.on_mouse_button(MouseButton::Back, true);
+    REQUIRE(has_modifier(sm.held_modifiers(), Modifiers::Ctrl));
+
+    auto exit_actions = sm.on_pointer_delta(-50.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    REQUIRE(sm.held_modifiers() == Modifiers::None);
+    bool saw_release_all = false;
+    for (const auto& a : exit_actions) {
+        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "tab-1") {
+            saw_release_all = true;
+        }
+    }
+    REQUIRE(saw_release_all);
+}
