@@ -232,4 +232,11 @@ class KeyShortcutMapperTest {
         assertEquals(KeyEvent.KEYCODE_PAGE_UP, KeyShortcutMapper.toAndroidKeyCode(HidKey.PAGE_UP))
         assertEquals(KeyEvent.KEYCODE_PAGE_DOWN, KeyShortcutMapper.toAndroidKeyCode(HidKey.PAGE_DOWN))
     }
+
+    @Test
+    fun resolvesAltRightAsForwardOrNoOpWithoutCrash() {
+        val ev = NethrProto.KeyEventPayload(HidKey.RIGHT, true, KeyShortcutMapper.MOD_ALT, 0)
+        val action = KeyShortcutMapper.resolveAccessibilityAction(ev)
+        assertTrue(action == AccessibilityAction.NONE || action == AccessibilityAction.FORWARD_DELETE || action == AccessibilityAction.NAV_RIGHT)
+    }
 }
