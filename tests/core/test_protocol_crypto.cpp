@@ -229,3 +229,12 @@ TEST_CASE("NethrProto DisplayMetrics preserves portrait and landscape orientatio
         REQUIRE(dec.battery_pct == 88);
     }
 }
+
+TEST_CASE("NethrProto FileCancel round-trips transfer ID and reason string", "[proto]") {
+    proto::FileCancelPayload fc{.transfer_id = 42, .reason = "User cancelled"};
+    auto raw = proto::serialize(fc);
+    proto::FileCancelPayload dec;
+    REQUIRE(proto::deserialize(raw, dec));
+    REQUIRE(dec.transfer_id == 42);
+    REQUIRE(dec.reason == "User cancelled");
+}
