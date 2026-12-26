@@ -67,8 +67,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Embedded offline-capable QR scanner (no GMS dependency required)
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // QR code matrix generation for GitHub Releases download card
     implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
