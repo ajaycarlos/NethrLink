@@ -314,4 +314,16 @@ class CursorMotionSmootherTest {
         assertEquals(1339f, f.pxX, 0.01f)
         assertEquals(799f, f.pxY, 0.01f)
     }
+
+    @Test
+    fun largeJumpSnapsWithinExpectedFrameBudget() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        smoother.updateTarget(0, 0, true)
+        smoother.stepFrame(1_000_000_000L)
+        smoother.updateTarget(65535, 65535, true)
+        val jump = smoother.stepFrame(1_016_666_666L)
+        assertTrue(jump.pxX > 400f)
+        assertTrue(jump.pxY > 600f)
+    }
 }
