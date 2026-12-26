@@ -342,3 +342,9 @@ TEST_CASE("WorkspaceEngine explain_crossing_block reports clear reason for unmat
     const std::string reason = ws.explain_crossing_block("pc-0", 1925.0, 500.0);
     REQUIRE_FALSE(reason.empty());
 }
+
+TEST_CASE("WorkspaceEngine ScreenNode right and bottom reflect DPI-scaled logical bounds", "[workspace]") {
+    ScreenNode tab{.id = "adb:dpi", .is_pc = false, .x = 1920.0, .y = 100.0, .width_px = 800, .height_px = 1340, .dpi_scale = 2.0};
+    REQUIRE(tab.right() == Catch::Approx(1920.0 + 400.0));
+    REQUIRE(tab.bottom() == Catch::Approx(100.0 + 670.0));
+}
