@@ -242,4 +242,13 @@ class NethrProtoTest {
         assertEquals(null, pkt)
         assertEquals(-1, consumed)
     }
+
+    @Test
+    fun tryDecodeHandlesNonZeroBufferOffset() {
+        val wire = NethrProto.encodePacket(NethrProto.MsgType.HEARTBEAT, 11L, 22L)
+        val padded = byteArrayOf(0x11, 0x22, 0x33) + wire
+        val (pkt, consumed) = NethrProto.tryDecode(padded, 3, wire.size)
+        assertEquals(wire.size, consumed)
+        assertEquals(11L, pkt?.header?.seq)
+    }
 }
