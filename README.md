@@ -38,7 +38,7 @@ python3 scripts/generate_assets.py
 ```bash
 ./scripts/build_linux.sh
 ```
-Produces native binary, runs CTest unit tests, and builds `nethrlink_8.5.0_amd64.deb`, `NethrLink-x86_64.AppImage`, and `NethrLink-8.5.0-linux-x86_64.tar.gz` in `dist/linux/`.
+Produces native binary, runs CTest unit tests, and builds `nethrlink_9.0.0_amd64.deb`, `NethrLink-x86_64.AppImage`, and `NethrLink-9.0.0-linux-x86_64.tar.gz` in `dist/linux/`.
 
 ### 3. Cross-Compile Windows Binaries (`x64` & `x86`)
 ```bash
@@ -50,12 +50,12 @@ Builds Windows (`x86_64`) and 32-bit (`i686`) statically linked executables, `Ne
 ```bash
 ./scripts/build_android.sh
 ```
-Produces `NethrLink-v8.5.0.apk` and `app-release.aab` in `dist/android/`.
+Produces `NethrLink-v9.0.0.apk` and `app-release.aab` in `dist/android/`.
 
 ## Quick Setup Guide
 
 1. **Install & Launch Desktop App** on Linux or Windows.
-2. **Install Android Companion App** (`NethrLink-v8.5.0.apk`) and complete the guided setup:
+2. **Install Android Companion App** (`NethrLink-v9.0.0.apk`) and complete the guided setup:
    - Grant **Display over other apps** (for the cursor overlay).
    - Enable **NethrLink Input Service** in Android Accessibility settings.
    - Connect via **USB** (enable USB Debugging in Developer Options, accept the RSA prompt, and click Connect on Desktop).
