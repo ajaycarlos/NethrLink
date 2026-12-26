@@ -704,4 +704,49 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun respondsToHelloAckAndDisplayMetricsUponUsbConnect() {
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = TestBridge(), usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+            Socket("127.0.0.1", port).use { sock ->
+                val inp = sock.getInputStream()
+                val buf = ByteArray(4096)
+                var len = 0
+                val types = mutableListOf<Int>()
+                val w = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w && types.size < 2) {
+                    if (inp.available() > 0) {
+                        val n = inp.read(buf, len, buf.size - len)
+                        if (n > 0) {
+                            len += n
+                            var off = 0
+                            while (off < len) {
+                                val (pkt, consumed) = NethrProto.tryDecode(buf, off, len - off)
+                                if (consumed <= 0 || pkt == null) break
+                                off += consumed
+                                types.add(pkt.header.msgType)
+                            }
+                        }
+                    } else {
+                        Thread.sleep(15L)
+                    }
+                }
+                assertTrue(types.contains(NethrProto.MsgType.HELLO_ACK))
+                assertTrue(types.contains(NethrProto.MsgType.DISPLAY_METRICS))
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
