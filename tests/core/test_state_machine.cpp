@@ -519,4 +519,42 @@ TEST_CASE("InputStateMachine supports 1-3px micro-tracking, live drag, right/mid
     auto after_sat = sm.on_scroll(-0.1, 0.0, 120.0, false);
     REQUIRE(after_sat.size() == 1);
     REQUIRE(after_sat[0].dx == -12);
+    REQUIRE(after_sat[0].scroll_flags == 0);
+}
+
+TEST_CASE("InputStateMachine maps Ctrl+Scroll to pinch zoom and Alt+Scroll to two-finger pan") {
+    WorkspaceEngine ws;
+    ScreenNode pc;
+    pc.id = "pc-0";
+    pc.width_px = 1920;
+    pc.height_px = 1080;
+    pc.active_edges = Edge::Right;
+    ScreenNode tab;
+    tab.id = "tab-1";
+    tab.is_pc = false;
+    tab.connected = true;
+    tab.width_px = 800;
+    tab.height_px = 1340;
+    tab.x = 1920;
+    tab.active_edges = Edge::Left;
+    ws.set_screens({pc, tab});
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1910.0, 400.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 400.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    sm.on_key_event(KeyCode::LeftCtrl, true);
+    auto pinch = sm.on_scroll(0.0, 1.0, 120.0, true);
+    REQUIRE(pinch.size() == 1);
+    REQUIRE((pinch[0].scroll_flags & 0x02) != 0);
+    REQUIRE((pinch[0].scroll_flags & 0x01) != 0);
+    sm.on_key_event(KeyCode::LeftCtrl, false);
+
+    sm.on_key_event(KeyCode::LeftAlt, true);
+    auto two = sm.on_scroll(-0.5, 0.0, 120.0, false);
+    REQUIRE(two.size() == 1);
+    REQUIRE((two[0].scroll_flags & 0x04) != 0);
+    REQUIRE((two[0].scroll_flags & 0x02) == 0);
+    sm.on_key_event(KeyCode::LeftAlt, false);
 }
