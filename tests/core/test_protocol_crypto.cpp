@@ -282,3 +282,9 @@ TEST_CASE("NethrProto Header validation rejects wrong protocol version and overs
     REQUIRE_FALSE(dec.next_packet(out, err));
     REQUIRE(err);
 }
+
+TEST_CASE("Crypto to_hex encodes byte spans as lowercase hexadecimal", "[crypto]") {
+    const std::array<uint8_t, 4> bytes = {0x00, 0x0A, 0xAF, 0xFF};
+    REQUIRE(crypto::to_hex(bytes) == "000aafff");
+    REQUIRE(crypto::to_hex(std::span<const uint8_t>{}).empty());
+}
