@@ -243,6 +243,14 @@ std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_
     a.dx = static_cast<int16_t>(clamped_x);
     a.dy = static_cast<int16_t>(clamped_y);
     a.discrete_wheel = discrete_wheel;
+    a.modifiers = held_modifiers_;
+    uint8_t sflags = discrete_wheel ? 0x01 : 0x00;
+    if (has_modifier(held_modifiers_, Modifiers::Ctrl)) {
+        sflags |= 0x02;
+    } else if (has_modifier(held_modifiers_, Modifiers::Alt)) {
+        sflags |= 0x04;
+    }
+    a.scroll_flags = sflags;
     if (const ScreenNode* cur = workspace_.find_screen(active_screen_id_)) {
         WorkspaceEngine::logical_to_device_coords(
             *cur, cursor_x_, cursor_y_, a.px_x, a.px_y, a.norm_x, a.norm_y
