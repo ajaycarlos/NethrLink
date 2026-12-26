@@ -223,4 +223,16 @@ b	c"))
         assertEquals(5, cmds.size)
         assertEquals("TEXT 🚀", cmds[4])
     }
+
+    @Test
+    fun buildsArrowKeyDownAndUpCommands() {
+        val leftDown = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(KeyShortcutMapper.HidKey.LEFT, true, 0, 0)
+        )
+        val rightUp = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(KeyShortcutMapper.HidKey.RIGHT, false, 0, 0)
+        )
+        assertEquals(listOf("KEY DOWN ${KeyEvent.KEYCODE_DPAD_LEFT} 0"), leftDown)
+        assertEquals(listOf("KEY UP ${KeyEvent.KEYCODE_DPAD_RIGHT} 0"), rightUp)
+    }
 }
