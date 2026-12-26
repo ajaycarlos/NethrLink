@@ -391,12 +391,16 @@ void UsbTransportServer::send_input_action(const InputAction& action) {
             break;
         }
         case InputAction::Type::PointerScroll: {
+            const uint8_t flags = static_cast<uint8_t>(
+                action.scroll_flags |
+                (action.discrete_wheel ? proto::PointerScrollPayload::kFlagDiscreteWheel : 0)
+            );
             proto::PointerScrollPayload p{
                 .delta_x = action.dx,
                 .delta_y = action.dy,
                 .norm_x = action.norm_x,
                 .norm_y = action.norm_y,
-                .flags = action.discrete_wheel ? proto::PointerScrollPayload::kFlagDiscreteWheel : uint8_t{0},
+                .flags = flags,
             };
             send_tcp_packet(sess, proto::MsgType::PointerScroll, proto::serialize(p));
             break;
