@@ -692,4 +692,18 @@ class TextEditHelperTest {
         assertEquals("two", history.popForWindow(1)?.previousText)
         assertEquals(null, history.popForWindow(1))
     }
+
+    @Test
+    fun computesWordByWordCtrlArrowNavigationCleanly() {
+        val text = "alpha beta gamma"
+        val left = TextEditHelper.computeCaretNavigation(
+            text, 10, 10, KeyShortcutMapper.AccessibilityAction.NAV_LEFT, shift = false, ctrl = true
+        )
+        assertEquals(Pair(6, 6), left)
+
+        val rightSel = TextEditHelper.computeCaretNavigation(
+            text, 0, 0, KeyShortcutMapper.AccessibilityAction.NAV_RIGHT, shift = true, ctrl = true
+        )
+        assertEquals(Pair(0, 6), rightSel)
+    }
 }
