@@ -125,4 +125,20 @@ class InputTargetSelectorTest {
 
         assertEquals(listOf(12, 11, 10), ordered.map { it.windowId })
     }
+
+    @Test
+    fun excludesDisabledOrInvisibleNonFocusedNodesFromSelection() {
+        val hiddenNode = NodeDescriptor(
+            isEnabled = true,
+            isEditable = false,
+            isFocused = false,
+            isFocusable = false,
+            isVisibleToUser = false,
+            supportsSetText = false,
+            supportsPaste = true,
+            className = "android.widget.EditText"
+        )
+        assertEquals(-1, InputTargetSelector.scoreCandidate(hiddenNode, requireFocused = true))
+        assertEquals(-1, InputTargetSelector.scoreCandidate(hiddenNode, requireFocused = false))
+    }
 }
