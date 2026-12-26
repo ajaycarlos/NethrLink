@@ -148,4 +148,19 @@ class KeyShortcutMapperTest {
         )
         assertEquals(AccessibilityAction.ENTER, KeyShortcutMapper.resolveAccessibilityAction(ctrlEnter))
     }
+
+    @Test
+    fun resolvesArrowKeysAndTabNavigationActionsAccurately() {
+        fun key(code: Int, mods: Int = 0) =
+            NethrProto.KeyEventPayload(keyCode = code, pressed = true, modifiers = mods, unicodeCp = 0)
+
+        assertEquals(AccessibilityAction.TAB, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.TAB)))
+        assertEquals(AccessibilityAction.TAB, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.TAB, KeyShortcutMapper.MOD_SHIFT)))
+        assertEquals(AccessibilityAction.NAV_LEFT, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.LEFT)))
+        assertEquals(AccessibilityAction.NAV_RIGHT, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.RIGHT, KeyShortcutMapper.MOD_CTRL)))
+        assertEquals(AccessibilityAction.NAV_UP, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.UP)))
+        assertEquals(AccessibilityAction.NAV_DOWN, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.DOWN)))
+        assertEquals(AccessibilityAction.NAV_HOME, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.HOME)))
+        assertEquals(AccessibilityAction.NAV_END, KeyShortcutMapper.resolveAccessibilityAction(key(HidKey.END, KeyShortcutMapper.MOD_SHIFT)))
+    }
 }
