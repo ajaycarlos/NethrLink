@@ -23,12 +23,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import com.nethrlink.app.accessibility.NethrAccessibilityService
-import com.nethrlink.app.crypto.NethrCrypto
 import com.nethrlink.app.net.ConnectionUiState
-import com.nethrlink.app.net.DiscoveredHost
 import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.service.NethrLinkService
 import com.nethrlink.app.ui.MainScreen
@@ -44,7 +40,6 @@ class MainActivity : ComponentActivity() {
     private var accessibilityEnabledInSettings by mutableStateOf(false)
 
     private val fallbackConn = MutableStateFlow(ConnectionUiState())
-    private val fallbackHosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
     private val fallbackTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
     private val pendingShareUris = mutableListOf<Uri>()
 
@@ -57,13 +52,6 @@ class MainActivity : ComponentActivity() {
     ) { uris ->
         if (!uris.isNullOrEmpty()) {
             sendOrQueueUris(uris)
-        }
-    }
-
-    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
-        val raw = result.contents ?: return@registerForActivityResult
-        NethrCrypto.parsePairingUri(raw)?.let { p ->
-            linkService?.clientManager?.connectWifi(p.host, p.port, p.pin)
         }
     }
 
@@ -160,16 +148,6 @@ class MainActivity : ComponentActivity() {
             runCatching { startActivity(i) }
             Unit
         }
-        val launchQrFn = {
-            val opts = ScanOptions().apply {
-                setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                setPrompt("Scan NethrLink Desktop QR Code")
-                setBeepEnabled(false)
-                setOrientationLocked(false)
-            }
-            qrLauncher.launch(opts)
-        }
-
         setContent {
             NethrLinkTheme {
                 var showOnboarding by remember { mutableStateOf(!initialOnboardingDone) }
@@ -177,7 +155,6 @@ class MainActivity : ComponentActivity() {
                 val effectiveHasAccessibility = hasAccessibility || serviceRunning
                 val showRestrictedHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
-                val hosts by (linkService?.clientManager?.discoveredHosts ?: fallbackHosts).collectAsState()
                 val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
 
                 LaunchedEffect(hasOverlay, effectiveHasAccessibility) {
@@ -195,11 +172,6 @@ class MainActivity : ComponentActivity() {
                         onRequestOverlay = requestOverlayFn,
                         onRequestAccessibility = requestA11yFn,
                         onOpenAppInfo = openAppInfoFn,
-                        onScanQrAndFinish = {
-                            prefs.edit().putBoolean("onboarding_completed", true).apply()
-                            showOnboarding = false
-                            launchQrFn()
-                        },
                         onFinish = {
                             prefs.edit().putBoolean("onboarding_completed", true).apply()
                             showOnboarding = false
@@ -208,7 +180,6 @@ class MainActivity : ComponentActivity() {
                 } else {
                     MainScreen(
                         connectionState = connState,
-                        discoveredHosts = hosts,
                         transfers = transfers,
                         hasOverlayPermission = hasOverlay,
                         hasAccessibilityPermission = effectiveHasAccessibility,
@@ -217,10 +188,6 @@ class MainActivity : ComponentActivity() {
                         onRequestOverlay = requestOverlayFn,
                         onRequestAccessibility = requestA11yFn,
                         onOpenAppInfo = openAppInfoFn,
-                        onScanQr = launchQrFn,
-                        onConnectWifi = { ip, port, pin ->
-                            linkService?.clientManager?.connectWifi(ip, port, pin)
-                        },
                         onDisconnect = {
                             linkService?.clientManager?.disconnect()
                         },
