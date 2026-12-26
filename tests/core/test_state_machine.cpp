@@ -620,3 +620,21 @@ TEST_CASE("InputStateMachine supports double-click and live drag without coordin
     REQUIRE(drag_end[0].pressed == false);
     REQUIRE(drag_end[0].px_x > drag_start[0].px_x + 40);
 }
+
+TEST_CASE("InputStateMachine reclaims PC control immediately on remote disconnect", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
+        ScreenNode{.id = "adb:tab", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 350.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 350.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+
+    sm.on_mouse_button(MouseButton::Left, true);
+    auto disc_actions = sm.on_device_disconnected("adb:tab", "pc-0");
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    REQUIRE(sm.active_screen_id() == "pc-0");
+    REQUIRE_FALSE(disc_actions.empty());
+}
