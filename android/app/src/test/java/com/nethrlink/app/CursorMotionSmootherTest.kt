@@ -269,6 +269,7 @@ class CursorMotionSmootherTest {
         smoother.setDisplayMetrics(800, 1340, 1.33125f)
         assertFalse(smoother.updateTarget(0, 0, false))
         assertTrue(smoother.updateTarget(100, 100, true))
-        assertTrue(smoother.updateTarget(200, 200, true))
+        // Subsequent moves while already visible return false (did not just enter visibility)
+        assertFalse(smoother.updateTarget(200, 200, true))
     }
 }
