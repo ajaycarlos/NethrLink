@@ -209,4 +209,24 @@ class CursorMotionSmootherTest {
         assertEquals(799f, maxX, 0.5f)
         assertEquals(1339f, maxY, 0.5f)
     }
+
+    @Test
+    fun rapidVisibilityHideClearsActiveCursorStateWithoutResidualJump() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        smoother.updateTarget(40000, 40000, true)
+        val shown = smoother.stepFrame(1_000_000_000L)
+        assertTrue(shown.visible)
+
+        smoother.updateTarget(0, 0, false)
+        val hidden = smoother.stepFrame(1_016_666_666L)
+        assertFalse(hidden.visible)
+
+        smoother.updateTarget(10000, 10000, true)
+        val reentered = smoother.stepFrame(1_033_333_333L)
+        assertTrue(reentered.visible)
+        val expected = smoother.normToPx(10000, 10000)
+        assertEquals(expected.first, reentered.pxX, 1.0f)
+        assertEquals(expected.second, reentered.pxY, 1.0f)
+    }
 }
