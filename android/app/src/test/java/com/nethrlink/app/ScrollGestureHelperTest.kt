@@ -594,4 +594,20 @@ class ScrollGestureHelperTest {
         )
         assertTrue("Expected reanchorX ($ax) shifted leftward for right-drag runway", ax < 450f)
     }
+
+    @Test
+    fun horizontalBoundaryClipPreservesMarginAndTracksRemainder() {
+        val clip = ScrollGestureHelper.computeBoundaryClippedStep(
+            curX = 130f,
+            curY = 670f,
+            deltaPxX = -140f,
+            deltaPxY = 0f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )
+        assertNotNull(clip.clippedSegment)
+        assertTrue(clip.clippedSegment!!.endX >= 72f)
+        assertTrue(clip.remainingDx < 0f)
+    }
 }
