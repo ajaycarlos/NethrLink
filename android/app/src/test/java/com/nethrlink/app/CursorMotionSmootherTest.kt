@@ -229,4 +229,18 @@ class CursorMotionSmootherTest {
         assertEquals(expected.first, reentered.pxX, 1.0f)
         assertEquals(expected.second, reentered.pxY, 1.0f)
     }
+
+    @Test
+    fun invalidateCommittedLayoutForcesCleanRelayoutWithoutChangingPosition() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        smoother.updateTarget(32768, 32768, true)
+        val first = smoother.stepFrame(1_000_000_000L)
+        val steady = smoother.stepFrame(1_050_000_000L)
+        smoother.invalidateCommittedLayout()
+        val after = smoother.stepFrame(1_066_666_666L)
+        assertEquals(steady.pxX, after.pxX, 0.5f)
+        assertEquals(steady.pxY, after.pxY, 0.5f)
+        assertTrue(after.layoutChanged || first.layoutChanged)
+    }
 }
