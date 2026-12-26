@@ -254,4 +254,12 @@ class KeyShortcutMapperTest {
         assertEquals(AccessibilityAction.NAV_LEFT, KeyShortcutMapper.resolveAccessibilityAction(ctrlLeft))
         assertEquals(AccessibilityAction.NAV_RIGHT, KeyShortcutMapper.resolveAccessibilityAction(ctrlRight))
     }
+
+    @Test
+    fun resolvesHomeAndEndNavigationActions() {
+        val home = NethrProto.KeyEventPayload(HidKey.HOME, true, 0, 0)
+        val end = NethrProto.KeyEventPayload(HidKey.END, true, 0, 0)
+        assertEquals(AccessibilityAction.NAV_HOME, KeyShortcutMapper.resolveAccessibilityAction(home))
+        assertEquals(AccessibilityAction.NAV_END, KeyShortcutMapper.resolveAccessibilityAction(end))
+    }
 }
