@@ -195,4 +195,13 @@ class KeyShortcutMapperTest {
         assertEquals(KeyEvent.KEYCODE_F1, KeyShortcutMapper.toAndroidKeyCode(HidKey.F1))
         assertEquals(KeyEvent.KEYCODE_F12, KeyShortcutMapper.toAndroidKeyCode(HidKey.F12))
     }
+
+    @Test
+    fun identifiesPrintableAndControlCodePointsReliably() {
+        assertTrue(KeyShortcutMapper.isPrintableCodePoint('A'.code))
+        assertTrue(KeyShortcutMapper.isPrintableCodePoint('🚀'.code))
+        assertTrue(!KeyShortcutMapper.isPrintableCodePoint(0x00))
+        assertTrue(!KeyShortcutMapper.isPrintableCodePoint(0x7F))
+        assertTrue(!KeyShortcutMapper.isPrintableCodePoint(0x9F))
+    }
 }
