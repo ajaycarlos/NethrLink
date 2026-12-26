@@ -86,4 +86,22 @@ class MultiFingerGestureHelperTest {
         assertNull(MultiFingerGestureHelper.computePinchZoom(300f, 300f, 0, 800, 1340, 1.5f, true))
         assertNull(MultiFingerGestureHelper.computeTwoFingerPan(300f, 300f, 0, 0, 800, 1340, 1.5f, true))
     }
+
+    @Test
+    fun twoFingerPanRespectsHorizontalDirectionsAndEdgeMargins() {
+        val margin = MultiFingerGestureHelper.safeMarginPx(1340, 800, 1.5f)
+        val panLeft = MultiFingerGestureHelper.computeTwoFingerPan(
+            centerX = 10f,
+            centerY = 400f,
+            deltaX = -120,
+            deltaY = 0,
+            screenWidth = 1340,
+            screenHeight = 800,
+            density = 1.5f,
+            isDiscreteWheel = true
+        )!!
+        assertTrue(panLeft.end1X > panLeft.start1X)
+        assertTrue(panLeft.start1X >= margin && panLeft.start2X >= margin)
+        assertTrue(panLeft.end1X <= 1339f - margin && panLeft.end2X <= 1339f - margin)
+    }
 }
