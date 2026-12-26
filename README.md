@@ -18,10 +18,10 @@ NethrLink makes a computer and one or more Android devices feel like one continu
 
 ```text
 nethrlink/
-├── core/        # C++20 shared engine (workspace geometry, edge math, state machine, NethrProto v1, crypto/pairing)
-├── desktop/     # C++20 + SDL2 + Dear ImGui UI + native X11/evdev & Win32/Win7 hooks + ADB & Wi-Fi manager + tray
-├── android/     # Kotlin + Jetpack Compose (Material 3) companion app (AccessibilityService + Pointer Overlay + USB/Wi-Fi)
-├── assets/      # Master Nether Portal SVGs, generated PNG/ICO assets, bundled Inter & JetBrains Mono fonts
+├── core/        # C++20 shared engine (workspace geometry, edge math, state machine, NethrProto v1, SHA-256)
+├── desktop/     # C++20 + SDL2 + Dear ImGui Obsidian Desk UI + X11/evdev & Win32 hooks + ADB/USB transport + tray
+├── android/     # Kotlin + Jetpack Compose companion app (AccessibilityService gestures/shortcuts + Pointer Overlay + USB ADB)
+├── assets/      # SVG iconography, generated PNG/ICO assets, bundled Inter & JetBrains Mono fonts
 ├── packaging/   # Windows (Portable ZIP, MSIX) & Linux (.deb, AppImage, .tar.gz, udev rules, .desktop)
 ├── scripts/     # Asset generation & reproducible Linux/Windows/Android build & packaging scripts
 └── tests/       # Catch2/CTest unit tests for core engine + Android unit tests
