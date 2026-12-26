@@ -354,3 +354,15 @@ TEST_CASE("WorkspaceEngine handles 180-degree display rotation dimensions accura
     REQUIRE(tab.oriented_width_px() == 800);
     REQUIRE(tab.oriented_height_px() == 1340);
 }
+
+TEST_CASE("WorkspaceEngine normalized coordinates span 0 to 65535 at extremes", "[workspace]") {
+    ScreenNode tab{.id = "adb:norm", .is_pc = false, .width_px = 800, .height_px = 1340, .dpi_scale = 1.0};
+    int px = 0, py = 0;
+    uint16_t nx = 0, ny = 0;
+    WorkspaceEngine::logical_to_device_coords(tab, 0.0, 0.0, px, py, nx, ny);
+    REQUIRE(nx == 0);
+    REQUIRE(ny == 0);
+    WorkspaceEngine::logical_to_device_coords(tab, 800.0, 1340.0, px, py, nx, ny);
+    REQUIRE(nx == 65535);
+    REQUIRE(ny == 65535);
+}
