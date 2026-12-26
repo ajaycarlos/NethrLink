@@ -217,11 +217,6 @@ void AdbManager::trigger_scan_now() {
 }
 
 bool AdbManager::forward_device(const std::string& serial, uint16_t local_port, uint16_t remote_port) {
-    // Keep 55123/55124 reserved for the Wi-Fi LAN listener; ADB forwards only use 127.0.0.1 ephemeral range.
-    if (local_port == 55123 || local_port == 55124) {
-        std::fprintf(stderr, "[NethrLink][ADB] refusing to bind adb forward on reserved Wi-Fi port %u\n", local_port);
-        return false;
-    }
     int code = -1;
     std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
                       " forward tcp:" + std::to_string(local_port) +
