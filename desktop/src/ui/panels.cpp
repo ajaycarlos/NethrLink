@@ -8,9 +8,9 @@ namespace nethrlink::desktop::ui {
 namespace {
 
 void push_accent_button_colors() {
-    ImGui::PushStyleColor(ImGuiCol_Button, kColAccentViolet);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kColAccentVioletHover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.42f, 0.25f, 0.90f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, kColAccentPrimary);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kColAccentHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.145f, 0.388f, 0.922f, 1.0f));
 }
 
 void pop_accent_button_colors() {
@@ -18,15 +18,15 @@ void pop_accent_button_colors() {
 }
 
 void push_success_button_colors() {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.11f, 0.56f, 0.42f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.15f, 0.70f, 0.52f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.09f, 0.48f, 0.36f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.098f, 0.459f, 0.337f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.133f, 0.569f, 0.420f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.078f, 0.380f, 0.278f, 1.0f));
 }
 
 void push_danger_button_colors() {
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.14f, 0.19f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.38f, 0.13f, 0.15f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kColErrorCrimson);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.22f, 0.28f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.20f, 0.22f, 1.0f));
 }
 
 } // namespace
@@ -39,7 +39,7 @@ void render_top_header_bar(
     const UiActions& actions
 ) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14.0f, 10.0f));
-    ImGui::BeginChild("TopHeaderBar", ImVec2(0.0f, 52.0f), true, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("TopHeaderBar", ImVec2(0.0f, 50.0f), true, ImGuiWindowFlags_NoScrollbar);
 
     ImGui::PushFont(fonts.sans_title ? fonts.sans_title : ImGui::GetFont());
     ImGui::TextColored(kColTextPrimary, "NethrLink");
@@ -50,19 +50,19 @@ void render_top_header_bar(
     if (state_machine.owner() == ControlOwner::RemoteAndroid) {
         const auto* active = workspace.find_screen(state_machine.active_screen_id());
         const std::string label = active ? active->name : state_machine.active_screen_id();
-        ImGui::TextColored(kColAccentMagenta, "  Controlling: %s", label.c_str());
+        ImGui::TextColored(kColAccentPrimary, "  Active: %s", label.c_str());
         ImGui::SameLine();
         push_danger_button_colors();
-        if (ImGui::SmallButton("Reclaim (Ctrl+Alt+Shift+Esc)")) {
+        if (ImGui::SmallButton("Return to PC (Ctrl+Alt+Shift+Esc)")) {
             if (actions.on_panic_reclaim) actions.on_panic_reclaim();
         }
         ImGui::PopStyleColor(3);
     } else {
-        ImGui::TextColored(kColSuccessEmerald, "  On This PC");
+        ImGui::TextColored(kColTextSecondary, "  PC Active  ·  USB Bridge");
     }
 
     // Right-aligned toolbar actions
-    const float toolbar_w = 416.0f;
+    const float toolbar_w = 408.0f;
     float avail_w = ImGui::GetContentRegionAvail().x;
     if (avail_w > toolbar_w) {
         ImGui::SameLine(ImGui::GetCursorPosX() + avail_w - toolbar_w);
@@ -154,22 +154,21 @@ void render_device_manager_panel(
             ImGui::PushStyleColor(ImGuiCol_ChildBg, kColSurface2);
             ImGui::BeginChild("DevCard", ImVec2(0, 128), true);
 
-            // Title & Transport badge
+            // Device title & wired USB status
             ImGui::TextColored(kColTextPrimary, "%s", dev.name.c_str());
             ImGui::SameLine();
             if (fonts.mono) ImGui::PushFont(fonts.mono);
-            ImGui::TextColored(kColSuccessEmerald, "[USB]");
+            ImGui::TextColored(kColTextMuted, "USB");
 
-            // Friendly Status / Latency / Battery
             if (dev.connected) {
-                ImGui::TextColored(kColSuccessEmerald, "Connected  |  %.1f ms  |  %u%%", dev.latency_ms, dev.battery_pct);
+                ImGui::TextColored(kColSuccessEmerald, "Connected  ·  %.1f ms  ·  %u%%", dev.latency_ms, dev.battery_pct);
             } else if (dev.transport == TransportType::UsbAdb && dev.adb_status == AdbDeviceStatus::Unauthorized) {
-                ImGui::TextColored(kColWarningAmber, "Tap 'Allow' on your Android screen");
+                ImGui::TextColored(kColWarningAmber, "Authorize USB debugging on device");
             } else {
-                ImGui::TextColored(kColTextSecondary, "%s", dev.status_message.empty() ? "Ready to link" : dev.status_message.c_str());
+                ImGui::TextColored(kColTextSecondary, "%s", dev.status_message.empty() ? "Ready to connect" : dev.status_message.c_str());
             }
 
-            ImGui::TextColored(kColTextMuted, "%dx%d @ %ddpi", dev.width_px, dev.height_px, dev.density_dpi);
+            ImGui::TextColored(kColTextMuted, "%dx%d  ·  %d dpi", dev.width_px, dev.height_px, dev.density_dpi);
             if (fonts.mono) ImGui::PopFont();
 
             ImGui::Dummy(ImVec2(0.0f, 2.0f));
@@ -432,11 +431,11 @@ void render_onboarding_modal(
         float seg_w = (bar_w - seg_gap * 3.0f) / 4.0f;
         for (int i = 0; i < 4; ++i) {
             ImVec2 s0(bar_p0.x + i * (seg_w + seg_gap), bar_p0.y);
-            ImVec2 s1(s0.x + seg_w, s0.y + 5.0f);
+            ImVec2 s1(s0.x + seg_w, s0.y + 4.0f);
             ImU32 col = (i <= step)
-                ? ImGui::ColorConvertFloat4ToU32(kColAccentViolet)
+                ? ImGui::ColorConvertFloat4ToU32(kColAccentPrimary)
                 : ImGui::ColorConvertFloat4ToU32(kColSurface3);
-            dl->AddRectFilled(s0, s1, col, 3.0f);
+            dl->AddRectFilled(s0, s1, col, 2.0f);
         }
         ImGui::Dummy(ImVec2(bar_w, 16.0f));
 
@@ -445,10 +444,10 @@ void render_onboarding_modal(
 
         if (step == 0) {
             ImGui::PushFont(fonts.sans_title ? fonts.sans_title : ImGui::GetFont());
-            ImGui::TextColored(kColTextPrimary, "One Mouse & Keyboard Across Your Devices");
+            ImGui::TextColored(kColTextPrimary, "Shared Input Over Wired USB");
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, 4.0f));
-            ImGui::TextWrapped("NethrLink links your PC and Android tablet or phone into a single seamless workspace.");
+            ImGui::TextWrapped("Control your Android tablet or phone directly from your desktop mouse and keyboard.");
             ImGui::Dummy(ImVec2(0.0f, 10.0f));
 
             auto info_card = [&](const char* id, const ImVec4& accent, const char* title, const char* desc) {
@@ -461,19 +460,19 @@ void render_onboarding_modal(
             };
 
             info_card(
-                "ObCard1", kColSuccessEmerald,
+                "ObCard1", kColTextPrimary,
                 "Seamless Edge Handoff",
-                "Move your mouse past any glowing monitor edge to control Android with full mouse, smooth scroll, and keyboard input."
+                "Move your pointer past any enabled monitor edge to control Android with clicks, drag, scroll, and pinch zoom."
             );
             info_card(
-                "ObCard2", kColAccentMagenta,
+                "ObCard2", kColAccentPrimary,
                 "Direct Wired USB (ADB)",
-                "Plug in a USB cable with USB Debugging enabled for zero-jitter, instant cursor and keyboard control."
+                "Plug in a USB cable with USB Debugging enabled for low-latency, reliable input without Wi-Fi drops."
             );
             info_card(
-                "ObCard3", kColAccentVioletHover,
+                "ObCard3", kColTextPrimary,
                 "Shared Clipboard & File Drop",
-                "Copy text across devices automatically, or drag and drop files right onto a device tile."
+                "Sync text across devices automatically, or drop files directly onto a connected device tile."
             );
         } else if (step == 1) {
             ImGui::PushFont(fonts.sans_title ? fonts.sans_title : ImGui::GetFont());
@@ -533,9 +532,9 @@ void render_onboarding_modal(
             ImGui::PushStyleColor(ImGuiCol_ChildBg, kColSurface2);
             ImGui::BeginChild("ObCanvasCard", ImVec2(0, 260), true);
             ImGui::TextWrapped(
-                "1. Drag Android device tiles onto the Left, Right, Top, or Bottom edge of your PC monitor in the Portal Workspace.\n\n"
-                "2. Select any tile to toggle which glowing edges allow cursor handoff.\n\n"
-                "3. Move your cursor off a glowing edge to control Android! Move back across the edge—or press Ctrl+Alt+Shift+Esc anytime—to return immediately to your PC."
+                "1. Drag Android device tiles onto the Left, Right, Top, or Bottom edge of your PC monitor in Display Arrangement.\n\n"
+                "2. Select any tile to choose which monitor edges allow cursor handoff.\n\n"
+                "3. Move your cursor across an enabled edge to control Android. Move back across the edge—or press Ctrl+Alt+Shift+Esc anytime—to return immediately to your PC."
             );
             ImGui::EndChild();
             ImGui::PopStyleColor();
