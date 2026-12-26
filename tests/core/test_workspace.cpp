@@ -254,3 +254,11 @@ TEST_CASE("WorkspaceEngine handles mixed orientation multi-device chains", "[wor
     REQUIRE(go_right.has_value());
     REQUIRE(go_right->target_id == "adb:right");
 }
+
+TEST_CASE("WorkspaceEngine handles disabled edges without unintended crossing", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::None});
+    ws.upsert_screen(ScreenNode{.id = "adb:right", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left});
+    REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1925.0, 500.0).has_value());
+    REQUIRE_FALSE(ws.explain_crossing_block("pc-0", 1925.0, 500.0).empty());
+}
