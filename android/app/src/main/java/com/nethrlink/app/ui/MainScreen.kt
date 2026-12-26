@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -67,14 +66,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nethrlink.app.net.ConnectionUiState
-import com.nethrlink.app.net.DiscoveredHost
 import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.net.TransferDirection
 
 @Composable
 fun MainScreen(
     connectionState: ConnectionUiState,
-    discoveredHosts: List<DiscoveredHost>,
     transfers: List<FileTransferProgress> = emptyList(),
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
@@ -83,16 +80,10 @@ fun MainScreen(
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit = {},
-    onScanQr: () -> Unit,
-    onConnectWifi: (ip: String, port: Int, pin: String) -> Unit,
     onDisconnect: () -> Unit,
     onSendFiles: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {}
 ) {
-    var manualIp by remember { mutableStateOf("") }
-    var manualPort by remember { mutableStateOf("55123") }
-    var manualPin by remember { mutableStateOf("") }
-    var showManualEntry by remember { mutableStateOf(false) }
     var showDesktopQrDialog by remember { mutableStateOf(false) }
 
     if (showDesktopQrDialog) {
@@ -131,7 +122,6 @@ fun MainScreen(
                     ) {
                         ConnectionHeroCard(
                             connectionState = connectionState,
-                            onScanQr = onScanQr,
                             onDisconnect = onDisconnect
                         )
                         PermissionsReadinessCard(
@@ -155,19 +145,7 @@ fun MainScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        ConnectPcCard(
-                            discoveredHosts = discoveredHosts,
-                            manualIp = manualIp,
-                            onManualIpChange = { manualIp = it },
-                            manualPort = manualPort,
-                            onManualPortChange = { manualPort = it },
-                            manualPin = manualPin,
-                            onManualPinChange = { manualPin = it },
-                            showManualEntry = showManualEntry,
-                            onToggleManualEntry = { showManualEntry = !showManualEntry },
-                            onScanQr = onScanQr,
-                            onConnectWifi = onConnectWifi
-                        )
+                        UsbSetupCard()
                         GetDesktopBannerCard(onOpenQr = { showDesktopQrDialog = true })
                     }
                 }
@@ -181,7 +159,6 @@ fun MainScreen(
                 ) {
                     ConnectionHeroCard(
                         connectionState = connectionState,
-                        onScanQr = onScanQr,
                         onDisconnect = onDisconnect
                     )
                     PermissionsReadinessCard(
@@ -193,19 +170,7 @@ fun MainScreen(
                         onRequestAccessibility = onRequestAccessibility,
                         onOpenAppInfo = onOpenAppInfo
                     )
-                    ConnectPcCard(
-                        discoveredHosts = discoveredHosts,
-                        manualIp = manualIp,
-                        onManualIpChange = { manualIp = it },
-                        manualPort = manualPort,
-                        onManualPortChange = { manualPort = it },
-                        manualPin = manualPin,
-                        onManualPinChange = { manualPin = it },
-                        showManualEntry = showManualEntry,
-                        onToggleManualEntry = { showManualEntry = !showManualEntry },
-                        onScanQr = onScanQr,
-                        onConnectWifi = onConnectWifi
-                    )
+                    UsbSetupCard()
                     FileTransferCard(
                         connected = connectionState.connected,
                         transfers = transfers,
@@ -331,22 +296,15 @@ private fun NethrTopBar(
 @Composable
 private fun ConnectionHeroCard(
     connectionState: ConnectionUiState,
-    onScanQr: () -> Unit,
     onDisconnect: () -> Unit
 ) {
-    val isReconnecting = !connectionState.connected &&
-        connectionState.transportLabel.contains("Reconnect", ignoreCase = true)
-    val isErrorStatus = !connectionState.connected && !isReconnecting && (
+    val isErrorStatus = !connectionState.connected && (
         connectionState.statusMessage.contains("failed", ignoreCase = true) ||
-            connectionState.statusMessage.contains("timed out", ignoreCase = true) ||
-            connectionState.statusMessage.contains("refused", ignoreCase = true) ||
-            connectionState.statusMessage.contains("Invalid", ignoreCase = true) ||
             connectionState.statusMessage.contains("lost", ignoreCase = true)
         )
 
     val borderColor = when {
         connectionState.connected -> NethrColors.SuccessEmerald.copy(alpha = 0.7f)
-        isReconnecting -> NethrColors.WarningAmber.copy(alpha = 0.65f)
         isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.65f)
         else -> NethrColors.BorderSubtle
     }
@@ -371,21 +329,19 @@ private fun ConnectionHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    val isUsb = connectionState.transportLabel.contains("USB", ignoreCase = true)
                     val iconTint = when {
                         connectionState.connected -> NethrColors.SuccessEmerald
-                        isReconnecting -> NethrColors.WarningAmber
-                        else -> NethrColors.AccentMagenta
+                        else -> NethrColors.TextSecondary
                     }
                     Box(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(iconTint.copy(alpha = 0.14f)),
+                            .background(NethrColors.Surface2),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isUsb) Icons.Default.Usb else Icons.Default.Wifi,
+                            imageVector = Icons.Default.Usb,
                             contentDescription = null,
                             tint = iconTint
                         )
@@ -396,15 +352,14 @@ private fun ConnectionHeroCard(
                                 connectionState.connected && connectionState.peerName.isNotBlank() ->
                                     "Connected to ${connectionState.peerName}"
                                 connectionState.connected -> connectionState.transportLabel
-                                isReconnecting -> "Reconnecting Wi-Fi..."
-                                else -> "Ready to Connect"
+                                else -> "Ready for USB Connection"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (connectionState.connected) connectionState.transportLabel else "Pair via Wi-Fi QR or plug in USB",
+                            text = if (connectionState.connected) connectionState.transportLabel else "Plug in via USB with Debugging enabled",
                             style = MaterialTheme.typography.bodySmall,
                             color = NethrColors.TextSecondary
                         )
@@ -417,7 +372,6 @@ private fun ConnectionHeroCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = when {
                     isErrorStatus -> NethrColors.ErrorCrimson
-                    isReconnecting -> NethrColors.WarningAmber
                     connectionState.connected -> NethrColors.SuccessEmerald
                     else -> NethrColors.TextSecondary
                 }
@@ -436,19 +390,6 @@ private fun ConnectionHeroCard(
                     Icon(Icons.Default.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Disconnect", fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Button(
-                    onClick = onScanQr,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentViolet),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                ) {
-                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Scan Desktop Pairing QR", fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -593,19 +534,7 @@ private fun PermissionRow(
 }
 
 @Composable
-private fun ConnectPcCard(
-    discoveredHosts: List<DiscoveredHost>,
-    manualIp: String,
-    onManualIpChange: (String) -> Unit,
-    manualPort: String,
-    onManualPortChange: (String) -> Unit,
-    manualPin: String,
-    onManualPinChange: (String) -> Unit,
-    showManualEntry: Boolean,
-    onToggleManualEntry: () -> Unit,
-    onScanQr: () -> Unit,
-    onConnectWifi: (ip: String, port: Int, pin: String) -> Unit
-) {
+private fun UsbSetupCard() {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = NethrColors.Surface1,
@@ -614,182 +543,20 @@ private fun ConnectPcCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            Text("Connect via USB (ADB)", style = MaterialTheme.typography.titleMedium)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Connect via Wi-Fi or USB", style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = onToggleManualEntry) {
-                    Text(
-                        text = if (showManualEntry) "Hide PIN form" else "Enter PIN manually",
-                        color = NethrColors.AccentMagenta
-                    )
-                    Icon(
-                        imageVector = if (showManualEntry) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = NethrColors.AccentMagenta,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            if (discoveredHosts.isNotEmpty()) {
+                Icon(Icons.Default.Usb, contentDescription = null, tint = NethrColors.SuccessEmerald, modifier = Modifier.size(18.dp))
                 Text(
-                    text = "PCs Found on Your Wi-Fi",
+                    "Enable USB Debugging in Developer Options, plug in your USB cable, accept the prompt, and click Connect on NethrLink Desktop.",
                     style = MaterialTheme.typography.bodySmall,
                     color = NethrColors.TextSecondary
                 )
-                discoveredHosts.forEach { host ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = NethrColors.Surface2,
-                        border = BorderStroke(
-                            1.dp,
-                            if (manualIp.trim() == host.ip) NethrColors.AccentViolet else NethrColors.BorderSubtle
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onManualIpChange(host.ip)
-                                onManualPortChange(host.tcpPort.toString())
-                                if (!showManualEntry) onToggleManualEntry()
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(Icons.Default.LaptopMac, contentDescription = null, tint = NethrColors.SuccessEmerald)
-                                Column {
-                                    Text(host.hostName, style = MaterialTheme.typography.labelLarge, color = NethrColors.TextPrimary)
-                                    Text(
-                                        "${host.ip}:${host.tcpPort}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = NethrColors.TextSecondary
-                                    )
-                                }
-                            }
-                            Text(
-                                "Select",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = NethrColors.AccentMagenta
-                            )
-                        }
-                    }
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = NethrColors.Surface2,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Default.Wifi, contentDescription = null, tint = NethrColors.TextMuted)
-                        Text(
-                            "Open NethrLink Desktop on the same Wi-Fi network and click Pair Wi-Fi to display a QR code & PIN.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = NethrColors.TextSecondary
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = showManualEntry) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val tfColors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NethrColors.AccentViolet,
-                        unfocusedBorderColor = NethrColors.BorderSubtle,
-                        focusedContainerColor = NethrColors.Surface2,
-                        unfocusedContainerColor = NethrColors.Surface2
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = manualIp,
-                            onValueChange = onManualIpChange,
-                            label = { Text("Desktop IP") },
-                            singleLine = true,
-                            colors = tfColors,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(0.68f)
-                        )
-                        OutlinedTextField(
-                            value = manualPort,
-                            onValueChange = { v ->
-                                onManualPortChange(v.filter { it.isDigit() }.take(5))
-                            },
-                            label = { Text("Port") },
-                            singleLine = true,
-                            colors = tfColors,
-                            shape = RoundedCornerShape(10.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(0.32f)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = manualPin,
-                        onValueChange = { v ->
-                            onManualPinChange(v.filter { it.isDigit() }.take(6))
-                        },
-                        label = { Text("6-Digit Pairing PIN") },
-                        singleLine = true,
-                        colors = tfColors,
-                        shape = RoundedCornerShape(10.dp),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    val resolvedPort = manualPort.trim().toIntOrNull()?.takeIf { it in 1..65535 }
-                        ?: discoveredHosts.firstOrNull { it.ip == manualIp.trim() }?.tcpPort
-                        ?: 55123
-                    Button(
-                        onClick = { onConnectWifi(manualIp.trim(), resolvedPort, manualPin.trim()) },
-                        enabled = manualIp.isNotBlank() && manualPin.length == 6,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = NethrColors.SuccessEmerald,
-                            contentColor = NethrColors.CanvasBg
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                    ) {
-                        Text("Connect with PIN", fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = NethrColors.CanvasBg,
-                border = BorderStroke(1.dp, NethrColors.BorderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(Icons.Default.Usb, contentDescription = null, tint = NethrColors.SuccessEmerald, modifier = Modifier.size(18.dp))
-                    Text(
-                        "USB mode: Enable USB Debugging, plug in your cable, and click Connect on NethrLink Desktop.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NethrColors.TextSecondary
-                    )
-                }
             }
         }
     }
