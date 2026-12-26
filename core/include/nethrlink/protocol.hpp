@@ -101,6 +101,8 @@ struct PointerScrollPayload {
     // - delta_x < 0: scroll/swipe viewport left (pan content right); delta_x > 0: scroll viewport right (pan content left).
     // - delta_y > 0: scroll viewport up / wheel up (pan content down); delta_y < 0: scroll viewport down / wheel down (pan content up).
     static constexpr uint8_t kFlagDiscreteWheel = 0x01;
+    static constexpr uint8_t kFlagPinchZoom     = 0x02;
+    static constexpr uint8_t kFlagTwoFinger     = 0x04;
 
     int16_t delta_x = 0;
     int16_t delta_y = 0;
