@@ -44,7 +44,6 @@ constexpr Edge opposite_edge(Edge e) noexcept {
 enum class TransportType : uint8_t {
     Local = 0,
     UsbAdb = 1,
-    Wifi = 2,
 };
 
 enum class Orientation : uint16_t {
