@@ -375,3 +375,10 @@ TEST_CASE("WorkspaceEngine upsert_screen updates existing screen geometry in pla
     REQUIRE(found != nullptr);
     REQUIRE(found->x == Catch::Approx(2560.0));
 }
+
+TEST_CASE("WorkspaceEngine ignores disconnected target screens during crossing evaluation", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true});
+    ws.upsert_screen(ScreenNode{.id = "adb:off", .is_pc = false, .x = 1920.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = false});
+    REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1925.0, 500.0).has_value());
+}
