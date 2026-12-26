@@ -59,7 +59,7 @@ private:
     AppConfig config_;
     WorkspaceEngine workspace_;
     InputStateMachine state_machine_;
-    PortalGlowState portal_glow_;
+    TransitionGlowState portal_glow_;
     std::string releases_copy_feedback_;
 
     std::vector<ManagedDevice> devices_;
