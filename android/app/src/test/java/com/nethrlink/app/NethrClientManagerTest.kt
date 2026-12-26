@@ -414,4 +414,45 @@ class NethrClientManagerTest {
             runCatching { manager.stopAll() }
         }
     }
+
+    @Test
+    fun malformedPacketHeaderResetsConnectionCleanlyWithoutCrash() {
+        val listener = TestListener()
+        val manager = NethrClientManager(
+            listener = listener,
+            bridge = TestBridge(),
+            usbListenPort = 0
+        )
+        try {
+            manager.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(20L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val connDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(manager.uiState.value.connected)
+                // Send invalid magic header (0xDEAD)
+                out.write(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0x01, 0x00, 0x20, 0x00, 0x00, 0x00, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1))
+                out.flush()
+
+                val discDeadline = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < discDeadline && manager.uiState.value.connected) {
+                    Thread.sleep(20L)
+                }
+                assertFalse(manager.uiState.value.connected)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }
