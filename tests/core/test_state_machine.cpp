@@ -657,3 +657,14 @@ TEST_CASE("InputStateMachine forwards Alt+Tab and Super shortcuts with accurate 
     sm.on_key_event(KeyCode::Tab, false);
     sm.on_key_event(KeyCode::LeftAlt, false);
 }
+
+TEST_CASE("InputStateMachine suppresses remote actions while ControlOwner is LocalPc", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .width_px = 1920, .height_px = 1080}});
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 500.0, 500.0);
+
+    REQUIRE(sm.on_mouse_button(MouseButton::Left, true).empty());
+    REQUIRE(sm.on_scroll(0.0, -1.0, 120.0, true).empty());
+    REQUIRE(sm.on_key_event(KeyCode::A, true, 'a').empty());
+}
