@@ -120,4 +120,22 @@ class NethrProtoTest {
         assertEquals(25, decMv.dyPx)
         assertEquals(1, decMv.visible)
     }
+
+    @Test
+    fun heartbeatAndFileCancelPacketsRoundTripCleanly() {
+        val hbWire = NethrProto.serializeHeartbeat(987654321L)
+        assertEquals(987654321L, NethrProto.deserializeHeartbeat(hbWire))
+
+        val fcWire = NethrProto.encodePacket(
+            NethrProto.MsgType.FILE_CANCEL,
+            5L,
+            200L,
+            ByteArray(4).also {
+                java.nio.ByteBuffer.wrap(it).order(java.nio.ByteOrder.BIG_ENDIAN).putInt(17)
+            }
+        )
+        val (pkt, consumed) = NethrProto.tryDecode(fcWire, 0, fcWire.size)
+        assertEquals(fcWire.size, consumed)
+        assertEquals(NethrProto.MsgType.FILE_CANCEL, pkt?.header?.msgType)
+    }
 }
