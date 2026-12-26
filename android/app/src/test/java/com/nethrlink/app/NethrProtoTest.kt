@@ -251,4 +251,10 @@ class NethrProtoTest {
         assertEquals(wire.size, consumed)
         assertEquals(11L, pkt?.header?.seq)
     }
+
+    @Test
+    fun textDeserializerRejectsTruncatedLengthPrefix() {
+        val bad = byteArrayOf(0x00, 0x10, 0x41, 0x42)
+        assertEquals(null, NethrProto.deserializeText(bad))
+    }
 }
