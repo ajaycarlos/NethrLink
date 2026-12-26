@@ -141,4 +141,19 @@ class InputTargetSelectorTest {
         assertEquals(-1, InputTargetSelector.scoreCandidate(hiddenNode, requireFocused = true))
         assertEquals(-1, InputTargetSelector.scoreCandidate(hiddenNode, requireFocused = false))
     }
+
+    @Test
+    fun excludesImeAndAccessibilityOverlayWindowsEvenWhenActive() {
+        val windows = listOf(
+            WindowDescriptor(index = 0, windowId = 21, type = AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, isFocused = true, isActive = true),
+            WindowDescriptor(index = 1, windowId = 22, type = AccessibilityWindowInfo.TYPE_INPUT_METHOD, isFocused = true, isActive = false),
+            WindowDescriptor(index = 2, windowId = 23, type = AccessibilityWindowInfo.TYPE_APPLICATION, isFocused = false, isActive = true)
+        )
+        val ordered = InputTargetSelector.prioritizeWindows(
+            windows = windows,
+            accessibilityOverlayType = AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY,
+            inputMethodType = AccessibilityWindowInfo.TYPE_INPUT_METHOD
+        )
+        assertEquals(listOf(23), ordered.map { it.windowId })
+    }
 }
