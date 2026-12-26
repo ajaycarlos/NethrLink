@@ -88,52 +88,56 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
     double nx = cursor_x_ + dx;
     double ny = cursor_y_ + dy;
 
-    if (auto tr = workspace_.evaluate_crossing(active_screen_id_, nx, ny)) {
-        const ScreenNode* target = workspace_.find_screen(tr->target_id);
-        if (target) {
-            std::string outgoing_remote = (owner_ == ControlOwner::RemoteAndroid) ? active_screen_id_ : "";
-            auto rel_actions = release_held_inputs_for(outgoing_remote);
-            actions.insert(actions.end(), rel_actions.begin(), rel_actions.end());
+    const bool block_local_edge_while_dragging =
+        (owner_ == ControlOwner::LocalPc && !held_buttons_.empty());
+    if (!block_local_edge_while_dragging) {
+        if (auto tr = workspace_.evaluate_crossing(active_screen_id_, nx, ny)) {
+            const ScreenNode* target = workspace_.find_screen(tr->target_id);
+            if (target) {
+                std::string outgoing_remote = (owner_ == ControlOwner::RemoteAndroid) ? active_screen_id_ : "";
+                auto rel_actions = release_held_inputs_for(outgoing_remote);
+                actions.insert(actions.end(), rel_actions.begin(), rel_actions.end());
 
-            if (cur->is_pc) {
-                last_pc_screen_id_ = cur->id;
-                last_pc_x_ = std::clamp(cursor_x_, 0.0, std::max(0.0, cur->logical_width() - 1.0));
-                last_pc_y_ = std::clamp(cursor_y_, 0.0, std::max(0.0, cur->logical_height() - 1.0));
+                if (cur->is_pc) {
+                    last_pc_screen_id_ = cur->id;
+                    last_pc_x_ = std::clamp(cursor_x_, 0.0, std::max(0.0, cur->logical_width() - 1.0));
+                    last_pc_y_ = std::clamp(cursor_y_, 0.0, std::max(0.0, cur->logical_height() - 1.0));
+                }
+
+                owner_ = target->is_pc ? ControlOwner::LocalPc : ControlOwner::RemoteAndroid;
+                active_screen_id_ = target->id;
+                cursor_x_ = tr->target_logical_x;
+                cursor_y_ = tr->target_logical_y;
+
+                InputAction sw;
+                sw.type = InputAction::Type::SwitchTarget;
+                sw.target_device_id = target->is_pc ? "" : target->id;
+                sw.crossed_edge = tr->crossed_edge;
+                sw.logical_x = cursor_x_;
+                sw.logical_y = cursor_y_;
+                sw.px_x = tr->target_px_x;
+                sw.px_y = tr->target_px_y;
+                sw.norm_x = tr->norm_x;
+                sw.norm_y = tr->norm_y;
+                actions.push_back(sw);
+
+                if (!target->is_pc) {
+                    InputAction mv;
+                    mv.type = InputAction::Type::PointerMove;
+                    mv.target_device_id = target->id;
+                    mv.logical_x = cursor_x_;
+                    mv.logical_y = cursor_y_;
+                    mv.px_x = tr->target_px_x;
+                    mv.px_y = tr->target_px_y;
+                    mv.norm_x = tr->norm_x;
+                    mv.norm_y = tr->norm_y;
+                    mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
+                    mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
+                    mv.reliable = true;
+                    actions.push_back(mv);
+                }
+                return actions;
             }
-
-            owner_ = target->is_pc ? ControlOwner::LocalPc : ControlOwner::RemoteAndroid;
-            active_screen_id_ = target->id;
-            cursor_x_ = tr->target_logical_x;
-            cursor_y_ = tr->target_logical_y;
-
-            InputAction sw;
-            sw.type = InputAction::Type::SwitchTarget;
-            sw.target_device_id = target->is_pc ? "" : target->id;
-            sw.crossed_edge = tr->crossed_edge;
-            sw.logical_x = cursor_x_;
-            sw.logical_y = cursor_y_;
-            sw.px_x = tr->target_px_x;
-            sw.px_y = tr->target_px_y;
-            sw.norm_x = tr->norm_x;
-            sw.norm_y = tr->norm_y;
-            actions.push_back(sw);
-
-            if (!target->is_pc) {
-                InputAction mv;
-                mv.type = InputAction::Type::PointerMove;
-                mv.target_device_id = target->id;
-                mv.logical_x = cursor_x_;
-                mv.logical_y = cursor_y_;
-                mv.px_x = tr->target_px_x;
-                mv.px_y = tr->target_px_y;
-                mv.norm_x = tr->norm_x;
-                mv.norm_y = tr->norm_y;
-                mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
-                mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
-                mv.reliable = true;
-                actions.push_back(mv);
-            }
-            return actions;
         }
     }
 
@@ -181,7 +185,10 @@ std::vector<InputAction> InputStateMachine::on_local_pointer_abs(
 
 std::vector<InputAction> InputStateMachine::on_mouse_button(MouseButton button, bool pressed) {
     if (pressed) {
-        held_buttons_.insert(button);
+        auto [_, inserted] = held_buttons_.insert(button);
+        if (!inserted && owner_ == ControlOwner::RemoteAndroid) {
+            return {};
+        }
     } else {
         held_buttons_.erase(button);
     }

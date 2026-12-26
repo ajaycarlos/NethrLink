@@ -747,3 +747,33 @@ TEST_CASE("InputStateMachine is_panic_combo_active clears cleanly after Escape r
     sm.on_key_event(KeyCode::Escape, false);
     REQUIRE_FALSE(sm.is_panic_combo_active());
 }
+
+TEST_CASE("InputStateMachine blocks LocalPc edge crossing while mouse button is held and deduplicates duplicate press", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "adb:tab", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 400.0);
+
+    // Holding Left button while dragging on LocalPc must not accidentally cross into RemoteAndroid
+    REQUIRE(sm.on_mouse_button(MouseButton::Left, true).empty());
+    auto blocked = sm.on_local_pointer_abs("pc-0", 1925.0, 400.0);
+    REQUIRE(blocked.empty());
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+
+    // Release Left button -> subsequent push across edge transitions cleanly
+    REQUIRE(sm.on_mouse_button(MouseButton::Left, false).empty());
+    auto entered = sm.on_local_pointer_abs("pc-0", 1925.0, 400.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE(entered.size() == 2);
+
+    // Duplicate Left press while already held on RemoteAndroid is deduplicated
+    auto first_down = sm.on_mouse_button(MouseButton::Left, true);
+    REQUIRE(first_down.size() == 1);
+    auto dup_down = sm.on_mouse_button(MouseButton::Left, true);
+    REQUIRE(dup_down.empty());
+    auto up = sm.on_mouse_button(MouseButton::Left, false);
+    REQUIRE(up.size() == 1);
+}
