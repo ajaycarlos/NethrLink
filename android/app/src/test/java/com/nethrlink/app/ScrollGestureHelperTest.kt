@@ -623,7 +623,7 @@ class ScrollGestureHelperTest {
             density = 1.33125f
         )!!
         assertTrue(release.segment.endX < release.segment.startX)
-        assertTrue(release.exitSpeedPxPerMs <= 2.70f)
+        assertTrue(release.exitSpeedPxPerMs in 2.0f..3.0f)
     }
 
     @Test
