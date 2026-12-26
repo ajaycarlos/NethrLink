@@ -732,4 +732,12 @@ class TextEditHelperTest {
         )
         assertEquals(Pair(3, 3), navEnd)
     }
+
+    @Test
+    fun insertAtSelectionReplacesReversedSelectionBoundsSafely() {
+        val r = TextEditHelper.insertAtSelection("abcdef", 5, 2, "Z")
+        assertEquals("abZf", r.newText)
+        assertEquals(3, r.cursorStart)
+        assertEquals(3, r.cursorEnd)
+    }
 }
