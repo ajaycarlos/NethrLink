@@ -85,6 +85,8 @@ object NethrProto {
     )
 
     const val SCROLL_FLAG_DISCRETE_WHEEL = 0x01
+    const val SCROLL_FLAG_PINCH_ZOOM = 0x02
+    const val SCROLL_FLAG_TWO_FINGER = 0x04
 
     data class PointerScrollPayload(
         val deltaX: Int,
