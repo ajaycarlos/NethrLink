@@ -190,4 +190,9 @@ class NethrProtoTest {
         assertEquals(32768, dec.normX)
         assertEquals(0, dec.flags)
     }
+
+    @Test
+    fun pointerScrollRejectsTruncatedPayloads() {
+        assertEquals(null, NethrProto.deserializePointerScroll(ByteArray(7)))
+    }
 }
