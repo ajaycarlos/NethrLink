@@ -61,7 +61,7 @@ public:
         if (!added_) return;
         std::wstring tip(tooltip.begin(), tooltip.end());
         if (tip.empty()) {
-            tip = (state == TrayState::ActiveRemote) ? L"NethrLink - Portal Active" : L"NethrLink - Idle";
+            tip = (state == TrayState::ActiveRemote) ? L"NethrLink - Active" : L"NethrLink - Idle";
         }
         wcsncpy_s(nid_.szTip, tip.c_str(), _TRUNCATE);
         nid_.uFlags = NIF_TIP;
