@@ -151,4 +151,26 @@ class NethrProtoTest {
         assertEquals(null, badPkt)
         assertEquals(-1, neg)
     }
+
+    @Test
+    fun serializeDisplayMetricsEncodesExpectedTenByteFrame() {
+        val raw = NethrProto.serializeDisplayMetrics(
+            NethrProto.DisplayMetricsPayload(
+                widthPx = 800,
+                heightPx = 1340,
+                densityDpi = 213,
+                orientation = 90,
+                batteryPct = 85,
+                active = 1
+            )
+        )
+        assertEquals(10, raw.size)
+        val buf = java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.BIG_ENDIAN)
+        assertEquals(800, buf.short.toInt() and 0xFFFF)
+        assertEquals(1340, buf.short.toInt() and 0xFFFF)
+        assertEquals(213, buf.short.toInt() and 0xFFFF)
+        assertEquals(90, buf.short.toInt() and 0xFFFF)
+        assertEquals(85, buf.get().toInt() and 0xFF)
+        assertEquals(1, buf.get().toInt() and 0xFF)
+    }
 }
