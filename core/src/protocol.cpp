@@ -167,7 +167,6 @@ std::optional<size_t> try_decode_packet(std::span<const uint8_t> data, Packet& o
 
 std::vector<uint8_t> serialize(const HelloPayload& p) {
     std::vector<uint8_t> out;
-    write_u16(out, p.udp_port);
     write_u32(out, p.capabilities);
     write_str16(out, p.device_id);
     write_str16(out, p.device_name);
@@ -176,8 +175,7 @@ std::vector<uint8_t> serialize(const HelloPayload& p) {
 
 bool deserialize(std::span<const uint8_t> data, HelloPayload& out) {
     Reader r{data};
-    return r.read_u16(out.udp_port) &&
-           r.read_u32(out.capabilities) &&
+    return r.read_u32(out.capabilities) &&
            r.read_str16(out.device_id) &&
            r.read_str16(out.device_name);
 }
@@ -201,39 +199,6 @@ bool deserialize(std::span<const uint8_t> data, DisplayMetricsPayload& out) {
            r.read_u16(out.orientation) &&
            r.read_u8(out.battery_pct) &&
            r.read_u8(out.active);
-}
-
-std::vector<uint8_t> serialize(const PairChallengePayload& p) {
-    std::vector<uint8_t> out;
-    uint16_t len = static_cast<uint16_t>(p.nonce.size());
-    write_u16(out, len);
-    out.insert(out.end(), p.nonce.begin(), p.nonce.end());
-    return out;
-}
-
-bool deserialize(std::span<const uint8_t> data, PairChallengePayload& out) {
-    Reader r{data};
-    uint16_t len = 0;
-    if (!r.read_u16(len) || !r.has(len)) return false;
-    out.nonce.assign(data.begin() + r.pos, data.begin() + r.pos + len);
-    return true;
-}
-
-std::vector<uint8_t> serialize(const PairResponsePayload& p) {
-    std::vector<uint8_t> out;
-    write_str16(out, p.device_id);
-    uint16_t len = static_cast<uint16_t>(p.hmac_proof.size());
-    write_u16(out, len);
-    out.insert(out.end(), p.hmac_proof.begin(), p.hmac_proof.end());
-    return out;
-}
-
-bool deserialize(std::span<const uint8_t> data, PairResponsePayload& out) {
-    Reader r{data};
-    uint16_t len = 0;
-    if (!r.read_str16(out.device_id) || !r.read_u16(len) || !r.has(len)) return false;
-    out.hmac_proof.assign(data.begin() + r.pos, data.begin() + r.pos + len);
-    return true;
 }
 
 std::vector<uint8_t> serialize(const PointerMovePayload& p) {
