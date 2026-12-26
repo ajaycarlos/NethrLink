@@ -31,4 +31,10 @@ class NethrUiLinkTest {
         }
         assertTrue("Expected non-trivial QR matrix modules", darkModules > 500)
     }
+
+    @Test
+    fun githubReleasesDisplayMatchesCanonicalPath() {
+        assertEquals("github.com/ajaycarlos/NethrLink/releases", NethrLinks.GITHUB_RELEASES_DISPLAY)
+        assertTrue(NethrLinks.GITHUB_RELEASES_URL.endsWith(NethrLinks.GITHUB_RELEASES_DISPLAY))
+    }
 }
