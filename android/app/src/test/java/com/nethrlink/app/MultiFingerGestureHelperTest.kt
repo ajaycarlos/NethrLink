@@ -191,4 +191,21 @@ class MultiFingerGestureHelperTest {
         assertEquals(-30, pan.second)
         assertEquals(0, pan.third)
     }
+
+    @Test
+    fun twoFingerPanPositiveDeltaXDragsFingersLeftwardWithinBounds() {
+        val margin = MultiFingerGestureHelper.safeMarginPx(800, 1340, 1.33125f)
+        val pan = MultiFingerGestureHelper.computeTwoFingerPan(
+            centerX = 400f,
+            centerY = 670f,
+            deltaX = 120,
+            deltaY = 0,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f,
+            isDiscreteWheel = false
+        )!!
+        assertTrue(pan.end1X < pan.start1X && pan.end2X < pan.start2X)
+        assertTrue(pan.end1X >= margin && pan.end2X >= margin)
+    }
 }
