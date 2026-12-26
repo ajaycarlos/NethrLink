@@ -50,12 +50,12 @@ Builds Windows 7/10/11 (`x86_64`) and Windows 10 32-bit (`i686`) statically link
 ```bash
 ./scripts/build_android.sh
 ```
-Produces `NethrLink-v7.5.0.apk` and `app-release.aab` in `dist/android/`.
+Produces `NethrLink-v8.0.0.apk` and `app-release.aab` in `dist/android/`.
 
 ## Quick Setup Guide
 
 1. **Install & Launch Desktop App** on Linux or Windows.
-2. **Install Android Companion App** (`NethrLink-v7.5.0.apk`) and complete the guided setup:
+2. **Install Android Companion App** (`NethrLink-v8.0.0.apk`) and complete the guided setup:
    - Grant **Display over other apps** (for the cursor overlay).
    - Enable **NethrLink Input Service** in Android Accessibility settings.
    - Connect via **USB** (enable USB Debugging in Developer Options, accept the RSA prompt, and click Connect on Desktop).
