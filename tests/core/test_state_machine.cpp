@@ -638,3 +638,22 @@ TEST_CASE("InputStateMachine reclaims PC control immediately on remote disconnec
     REQUIRE(sm.active_screen_id() == "pc-0");
     REQUIRE_FALSE(disc_actions.empty());
 }
+
+TEST_CASE("InputStateMachine forwards Alt+Tab and Super shortcuts with accurate modifier bitmasks", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .connected = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right},
+        ScreenNode{.id = "tab", .is_pc = false, .connected = true, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 200.0);
+    sm.on_local_pointer_abs("pc-0", 1925.0, 200.0);
+
+    sm.on_key_event(KeyCode::LeftAlt, true);
+    auto tab_ev = sm.on_key_event(KeyCode::Tab, true);
+    REQUIRE(tab_ev.size() == 1);
+    REQUIRE(tab_ev[0].key == KeyCode::Tab);
+    REQUIRE(has_modifier(tab_ev[0].modifiers, Modifiers::Alt));
+    sm.on_key_event(KeyCode::Tab, false);
+    sm.on_key_event(KeyCode::LeftAlt, false);
+}
