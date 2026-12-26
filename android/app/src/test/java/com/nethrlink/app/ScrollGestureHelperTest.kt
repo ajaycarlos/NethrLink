@@ -472,4 +472,13 @@ class ScrollGestureHelperTest {
         val touchGain = tracker.touchpadAccelerationGain()
         assertTrue("Touchpad gain ($touchGain) must stay finite and in [0.5, 4.0]", touchGain in 0.5f..4.0f)
     }
+
+    @Test
+    fun discreteWheelIdleTimeoutExceedsTouchpadIdleTimeout() {
+        val tracker = ScrollGestureHelper.ScrollVelocityTracker()
+        val wheelTimeout = tracker.computeIdleTimeoutMs(isDiscreteWheel = true)
+        val touchpadTimeout = tracker.computeIdleTimeoutMs(isDiscreteWheel = false)
+        assertTrue(wheelTimeout > touchpadTimeout)
+        assertTrue(touchpadTimeout >= 40L)
+    }
 }
