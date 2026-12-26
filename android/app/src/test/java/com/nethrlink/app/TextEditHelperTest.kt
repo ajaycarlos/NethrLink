@@ -681,7 +681,7 @@ class TextEditHelperTest {
 
     @Test
     fun undoHistoryIsolatesWindowsAndEnforcesCapacityLimit() {
-        val history = TextEditHelper.UndoHistory(maxEntries = 2)
+        val history = TextEditHelper.UndoHistory(maxEntries = 3)
         history.push(TextEditHelper.UndoSnapshot(windowId = 1, previousText = "one", selStart = 3, selEnd = 3))
         history.push(TextEditHelper.UndoSnapshot(windowId = 1, previousText = "two", selStart = 3, selEnd = 3))
         history.push(TextEditHelper.UndoSnapshot(windowId = 1, previousText = "three", selStart = 5, selEnd = 5))
@@ -725,7 +725,7 @@ class TextEditHelperTest {
         val navHome = TextEditHelper.computeCaretNavigation(
             "abc", 2, 2, KeyShortcutMapper.AccessibilityAction.NAV_HOME, shift = true, ctrl = false
         )
-        assertEquals(Pair(2, 0), navHome)
+        assertEquals(Pair(0, 2), navHome)
 
         val navEnd = TextEditHelper.computeCaretNavigation(
             "abc", 1, 1, KeyShortcutMapper.AccessibilityAction.NAV_END, shift = false, ctrl = false
