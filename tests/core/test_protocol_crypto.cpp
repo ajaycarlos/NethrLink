@@ -147,4 +147,23 @@ TEST_CASE("PointerScrollPayload round-trips discrete wheel flag and decodes lega
     REQUIRE(proto::deserialize(legacy, decoded_legacy));
     REQUIRE(decoded_legacy.delta_y == -120);
     REQUIRE(decoded_legacy.flags == 0);
+
+    proto::PointerScrollPayload multi_zoom;
+    multi_zoom.delta_y = 120;
+    multi_zoom.norm_x = 32768;
+    multi_zoom.norm_y = 32768;
+    multi_zoom.flags = proto::PointerScrollPayload::kFlagDiscreteWheel |
+                       proto::PointerScrollPayload::kFlagPinchZoom;
+    auto multi_bytes = proto::serialize(multi_zoom);
+    proto::PointerScrollPayload dec_zoom;
+    REQUIRE(proto::deserialize(multi_bytes, dec_zoom));
+    REQUIRE((dec_zoom.flags & proto::PointerScrollPayload::kFlagPinchZoom) != 0);
+
+    proto::PointerScrollPayload two_finger;
+    two_finger.delta_x = -60;
+    two_finger.flags = proto::PointerScrollPayload::kFlagTwoFinger;
+    auto two_bytes = proto::serialize(two_finger);
+    proto::PointerScrollPayload dec_two;
+    REQUIRE(proto::deserialize(two_bytes, dec_two));
+    REQUIRE((dec_two.flags & proto::PointerScrollPayload::kFlagTwoFinger) != 0);
 }
