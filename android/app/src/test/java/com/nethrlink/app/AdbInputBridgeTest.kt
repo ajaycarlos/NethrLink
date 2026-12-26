@@ -187,6 +187,20 @@ class AdbInputBridgeTest {
 
     @Test
     fun encodesCarriageReturnsAndTabsInBridgeText() {
-        assertEquals("a\rb\tc", AdbInputBridge.encodeBridgeText("ab	c"))
+        assertEquals("a\rb\tc", AdbInputBridge.encodeBridgeText("a
+b	c"))
+    }
+
+    @Test
+    fun buildsFunctionKeyCommandsForSystemShortcuts() {
+        val homeCmd = AdbInputBridge.buildKeyEventCommands(
+            NethrProto.KeyEventPayload(
+                keyCode = KeyShortcutMapper.HidKey.HOME,
+                pressed = true,
+                modifiers = 0,
+                unicodeCp = 0
+            )
+        )
+        assertEquals(listOf("KEY DOWN ${KeyEvent.KEYCODE_MOVE_HOME} 0"), homeCmd)
     }
 }
