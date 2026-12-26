@@ -76,7 +76,7 @@ object CursorOverlayController {
             Log.w(
                 TAG,
                 "Post-entry cursor visibility check failed: host=$hostMode view=${view != null} " +
-                    "attached=${view?.isAttachedToWindow} drawn=${view?.isCursorDrawn()} vis=${view?.visibility} " +
+                    "attached=${view?.isAttachedToWindow} shown=${view?.isShown} vis=${view?.visibility} " +
                     "winVis=${view?.windowVisibility} size=${view?.width}x${view?.height} " +
                     "a11y=$a11yOk overlayPerm=$overlayOk; forcing re-attach"
             )
@@ -595,17 +595,17 @@ private class CursorOverlayView(
     private var density: Float = initialDensity.coerceAtLeast(1f)
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = Color.parseColor("#FAFAFA")
         style = Paint.Style.FILL
     }
     private val outerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1A1025")
+        color = Color.parseColor("#09090B")
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
-    private val accentStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#C850FF")
+    private val innerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#27272D")
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
@@ -627,8 +627,8 @@ private class CursorOverlayView(
 
     private fun rebuildPath() {
         val d = density
-        outerStrokePaint.strokeWidth = 2.4f * d
-        accentStrokePaint.strokeWidth = 0.9f * d
+        outerStrokePaint.strokeWidth = 2.6f * d
+        innerStrokePaint.strokeWidth = 0.7f * d
         arrowPath.reset()
         arrowPath.moveTo(1.5f * d, 1.5f * d)
         arrowPath.lineTo(1.5f * d, 18.0f * d)
@@ -644,6 +644,6 @@ private class CursorOverlayView(
         super.onDraw(canvas)
         canvas.drawPath(arrowPath, outerStrokePaint)
         canvas.drawPath(arrowPath, fillPaint)
-        canvas.drawPath(arrowPath, accentStrokePaint)
+        canvas.drawPath(arrowPath, innerStrokePaint)
     }
 }
