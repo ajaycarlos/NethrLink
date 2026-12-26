@@ -224,4 +224,12 @@ class KeyShortcutMapperTest {
         val altMeta = KeyShortcutMapper.toAndroidMetaState(KeyShortcutMapper.MOD_ALT)
         assertTrue((altMeta and KeyEvent.META_ALT_ON) != 0)
     }
+
+    @Test
+    fun mapsArrowAndPageNavigationKeysToAndroidKeyCodes() {
+        assertEquals(KeyEvent.KEYCODE_DPAD_UP, KeyShortcutMapper.toAndroidKeyCode(HidKey.UP))
+        assertEquals(KeyEvent.KEYCODE_DPAD_DOWN, KeyShortcutMapper.toAndroidKeyCode(HidKey.DOWN))
+        assertEquals(KeyEvent.KEYCODE_PAGE_UP, KeyShortcutMapper.toAndroidKeyCode(HidKey.PAGE_UP))
+        assertEquals(KeyEvent.KEYCODE_PAGE_DOWN, KeyShortcutMapper.toAndroidKeyCode(HidKey.PAGE_DOWN))
+    }
 }
