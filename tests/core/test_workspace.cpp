@@ -37,7 +37,7 @@ TEST_CASE("WorkspaceEngine crosses edges across multi-monitor PC and chained And
         .x = 1920.0, .y = 0.0, .width_px = 1080, .height_px = 2160, .dpi_scale = 2.0
     };
     ScreenNode tablet_b{
-        .id = "wifi-tab", .name = "Galaxy Tab", .is_pc = false, .transport = TransportType::Wifi,
+        .id = "usb-tab", .name = "Galaxy Tab", .is_pc = false, .transport = TransportType::UsbAdb,
         .x = 2460.0, .y = 0.0, .width_px = 2560, .height_px = 1600, .dpi_scale = 2.0
     };
 
@@ -56,7 +56,7 @@ TEST_CASE("WorkspaceEngine crosses edges across multi-monitor PC and chained And
     // Chain across Pixel 8 right edge (width 540) into Galaxy Tab
     auto tr2 = ws.evaluate_crossing("usb-pixel", 544.0, 400.0);
     REQUIRE(tr2.has_value());
-    REQUIRE(tr2->target_id == "wifi-tab");
+    REQUIRE(tr2->target_id == "usb-tab");
     REQUIRE(tr2->target_logical_x == Catch::Approx(4.0));
     REQUIRE(tr2->target_logical_y == Catch::Approx(400.0));
 
@@ -147,21 +147,21 @@ TEST_CASE("WorkspaceEngine snap_to_nearest_edge ignores disconnected ghost devic
         .connected = false
     });
     ws.upsert_screen(ScreenNode{
-        .id = "wifi-tab", .name = "Wi-Fi Tab", .is_pc = false,
-        .transport = TransportType::Wifi,
+        .id = "adb:active-usb", .name = "Active USB Tab", .is_pc = false,
+        .transport = TransportType::UsbAdb,
         .x = 1935.0, .y = 5.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5,
         .connected = true
     });
 
-    REQUIRE(ws.snap_to_nearest_edge("wifi-tab", 64.0));
-    const auto* wifi = ws.find_screen("wifi-tab");
-    REQUIRE(wifi != nullptr);
-    REQUIRE(wifi->x == Catch::Approx(1920.0));
-    REQUIRE(wifi->y == Catch::Approx(0.0));
+    REQUIRE(ws.snap_to_nearest_edge("adb:active-usb", 64.0));
+    const auto* active = ws.find_screen("adb:active-usb");
+    REQUIRE(active != nullptr);
+    REQUIRE(active->x == Catch::Approx(1920.0));
+    REQUIRE(active->y == Catch::Approx(0.0));
 
     auto tr = ws.evaluate_crossing("pc-0", 1925.0, 200.0);
     REQUIRE(tr.has_value());
-    REQUIRE(tr->target_id == "wifi-tab");
+    REQUIRE(tr->target_id == "adb:active-usb");
 }
 
 TEST_CASE("WorkspaceEngine maps SM-X115 portrait and landscape coordinates accurately", "[workspace]") {
