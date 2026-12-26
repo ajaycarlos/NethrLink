@@ -246,4 +246,12 @@ class KeyShortcutMapperTest {
         assertEquals(KeyEvent.KEYCODE_VOLUME_DOWN, KeyShortcutMapper.toAndroidKeyCode(HidKey.VOLUME_DOWN))
         assertEquals(KeyEvent.KEYCODE_VOLUME_MUTE, KeyShortcutMapper.toAndroidKeyCode(HidKey.MUTE))
     }
+
+    @Test
+    fun resolvesCtrlArrowNavigationForAccessibilityCaret() {
+        val ctrlLeft = NethrProto.KeyEventPayload(HidKey.LEFT, true, KeyShortcutMapper.MOD_CTRL, 0)
+        val ctrlRight = NethrProto.KeyEventPayload(HidKey.RIGHT, true, KeyShortcutMapper.MOD_CTRL, 0)
+        assertEquals(AccessibilityAction.NAV_LEFT, KeyShortcutMapper.resolveAccessibilityAction(ctrlLeft))
+        assertEquals(AccessibilityAction.NAV_RIGHT, KeyShortcutMapper.resolveAccessibilityAction(ctrlRight))
+    }
 }
