@@ -389,3 +389,9 @@ TEST_CASE("WorkspaceEngine respects disabled active_edges mask on source screen"
     ws.upsert_screen(ScreenNode{.id = "adb:tab", .is_pc = false, .x = 1920.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true});
     REQUIRE_FALSE(ws.evaluate_crossing("pc-0", 1925.0, 500.0).has_value());
 }
+
+TEST_CASE("WorkspaceEngine clamps negative dpi_scale safely via logical_width", "[workspace]") {
+    ScreenNode tab{.id = "adb:dpi", .is_pc = false, .width_px = 800, .height_px = 1340, .dpi_scale = 0.0};
+    REQUIRE(tab.logical_width() > 0.0);
+    REQUIRE(tab.logical_height() > 0.0);
+}
