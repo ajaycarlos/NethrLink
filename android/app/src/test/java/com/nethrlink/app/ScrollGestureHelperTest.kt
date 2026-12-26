@@ -452,4 +452,24 @@ class ScrollGestureHelperTest {
         assertEquals(0f, releaseHold.exitSpeedPxPerMs, 0.001f)
         assertTrue("Zero-fling release hold (${releaseHold.durationMs}ms) must exceed 40ms VelocityTracker horizon", releaseHold.durationMs >= 44L)
     }
+
+    @Test
+    fun discreteWheelGainAndTouchpadGainStayPositiveAndBounded() {
+        val tracker = ScrollGestureHelper.ScrollVelocityTracker()
+        var now = 1000L
+        repeat(6) {
+            tracker.recordCanonicalSample(0, -120, now, isDiscreteWheel = true)
+            now += 35L
+        }
+        val wheelGain = tracker.wheelStepGain()
+        assertTrue("Wheel gain ($wheelGain) must stay finite and in [0.5, 4.0]", wheelGain in 0.5f..4.0f)
+
+        tracker.reset()
+        repeat(6) {
+            tracker.recordCanonicalSample(0, -45, now, isDiscreteWheel = false)
+            now += 16L
+        }
+        val touchGain = tracker.touchpadAccelerationGain()
+        assertTrue("Touchpad gain ($touchGain) must stay finite and in [0.5, 4.0]", touchGain in 0.5f..4.0f)
+    }
 }
