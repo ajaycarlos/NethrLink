@@ -61,8 +61,8 @@ internal fun generateQrImageBitmap(content: String, sizePx: Int = 512): ImageBit
         val w = matrix.width
         val h = matrix.height
         val pixels = IntArray(w * h)
-        val fg = AndroidColor.rgb(13, 14, 19)
-        val bg = AndroidColor.rgb(248, 249, 252)
+        val fg = AndroidColor.rgb(9, 9, 11)
+        val bg = AndroidColor.rgb(250, 250, 250)
         for (y in 0 until h) {
             val rowOffset = y * w
             for (x in 0 until w) {
@@ -89,8 +89,8 @@ fun ReleasesQrCard(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = NethrColors.Surface2,
+        shape = RoundedCornerShape(12.dp),
+        color = NethrColors.Surface1,
         border = androidx.compose.foundation.BorderStroke(1.dp, NethrColors.BorderSubtle)
     ) {
         Column(
@@ -105,8 +105,8 @@ fun ReleasesQrCard(
                 Icon(
                     imageVector = Icons.Default.LaptopMac,
                     contentDescription = null,
-                    tint = NethrColors.AccentMagenta,
-                    modifier = Modifier.size(20.dp)
+                    tint = NethrColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = title,
@@ -125,22 +125,22 @@ fun ReleasesQrCard(
                 Box(
                     modifier = Modifier
                         .size(qrSize)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFFF8F9FC))
-                        .border(2.dp, NethrColors.AccentViolet.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                        .padding(6.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFAFAFA))
+                        .border(1.dp, NethrColors.BorderActive, RoundedCornerShape(10.dp))
+                        .padding(8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
                         bitmap = qrBitmap,
                         contentDescription = "QR code for NethrLink GitHub Releases",
-                        modifier = Modifier.size(qrSize - 12.dp)
+                        modifier = Modifier.size(qrSize - 16.dp)
                     )
                 }
             }
 
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(8.dp),
                 color = NethrColors.CanvasBg,
                 border = androidx.compose.foundation.BorderStroke(1.dp, NethrColors.BorderSubtle),
                 modifier = Modifier.fillMaxWidth()
@@ -148,7 +148,7 @@ fun ReleasesQrCard(
                 Text(
                     text = NethrLinks.GITHUB_RELEASES_DISPLAY,
                     style = MaterialTheme.typography.labelMedium,
-                    color = NethrColors.SuccessEmerald,
+                    color = NethrColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -203,7 +203,7 @@ fun DesktopDownloadQrDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Done", color = NethrColors.SuccessEmerald, fontWeight = FontWeight.SemiBold)
+                Text("Done", color = NethrColors.AccentPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
     )
