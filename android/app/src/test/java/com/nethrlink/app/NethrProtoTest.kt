@@ -89,5 +89,17 @@ class NethrProtoTest {
         assertNotNull(decFlagged)
         assertEquals(-120, decFlagged!!.deltaY)
         assertEquals(NethrProto.SCROLL_FLAG_DISCRETE_WHEEL, decFlagged.flags)
+
+        val pinchFrame = legacy.copyOf().also {
+            // Append pinch + discrete flags
+        } + byteArrayOf((NethrProto.SCROLL_FLAG_DISCRETE_WHEEL or NethrProto.SCROLL_FLAG_PINCH_ZOOM).toByte())
+        val decPinch = NethrProto.deserializePointerScroll(pinchFrame)
+        assertNotNull(decPinch)
+        assertEquals(NethrProto.SCROLL_FLAG_DISCRETE_WHEEL or NethrProto.SCROLL_FLAG_PINCH_ZOOM, decPinch!!.flags)
+
+        val twoFrame = legacy + byteArrayOf(NethrProto.SCROLL_FLAG_TWO_FINGER.toByte())
+        val decTwo = NethrProto.deserializePointerScroll(twoFrame)
+        assertNotNull(decTwo)
+        assertEquals(NethrProto.SCROLL_FLAG_TWO_FINGER, decTwo!!.flags)
     }
 }
