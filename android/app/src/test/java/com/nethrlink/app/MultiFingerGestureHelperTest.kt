@@ -104,4 +104,11 @@ class MultiFingerGestureHelperTest {
         assertTrue(panLeft.start1X >= margin && panLeft.start2X >= margin)
         assertTrue(panLeft.end1X <= 1339f - margin && panLeft.end2X <= 1339f - margin)
     }
+
+    @Test
+    fun pinchZoomHandlesSmallTouchpadStepsWithShorterGestureDuration() {
+        val wheelZoom = MultiFingerGestureHelper.computePinchZoom(670f, 400f, 120, 1340, 800, 1.5f, isDiscreteWheel = true)!!
+        val touchZoom = MultiFingerGestureHelper.computePinchZoom(670f, 400f, 40, 1340, 800, 1.5f, isDiscreteWheel = false)!!
+        assertTrue(touchZoom.durationMs < wheelZoom.durationMs)
+    }
 }
