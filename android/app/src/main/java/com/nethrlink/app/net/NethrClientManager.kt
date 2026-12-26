@@ -23,8 +23,6 @@ import kotlinx.coroutines.launch
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.ConnectException
-import java.net.DatagramPacket
-import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -36,14 +34,6 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-
-data class DiscoveredHost(
-    val hostName: String,
-    val ip: String,
-    val tcpPort: Int,
-    val udpPort: Int,
-    val lastSeenMs: Long
-)
 
 data class ConnectionUiState(
     val connected: Boolean = false,
@@ -148,14 +138,12 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
 class NethrClientManager internal constructor(
     private val listener: InputDispatchListener,
     private val bridge: PlatformBridge,
-    private val usbListenPort: Int = 55123,
-    private val enableDiscovery: Boolean = true
+    private val usbListenPort: Int = 55123
 ) {
     constructor(context: Context, listener: InputDispatchListener) : this(
         listener = listener,
         bridge = AndroidPlatformBridge(context.applicationContext),
-        usbListenPort = 55123,
-        enableDiscovery = true
+        usbListenPort = 55123
     )
 
     private class ClientSession(
@@ -187,7 +175,6 @@ class NethrClientManager internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private var usbServerJob: Job? = null
-    private var discoveryJob: Job? = null
     private var pendingConnectJob: Job? = null
     private var reconnectJob: Job? = null
     private val manualDisconnect = AtomicBoolean(false)
@@ -197,9 +184,6 @@ class NethrClientManager internal constructor(
 
     @Volatile
     private var usbServerSocket: ServerSocket? = null
-
-    @Volatile
-    private var discoverySocket: DatagramSocket? = null
 
     private val sessionLock = Any()
     private val sessionGen = AtomicLong(0L)
@@ -232,9 +216,6 @@ class NethrClientManager internal constructor(
     private val _uiState = MutableStateFlow(ConnectionUiState())
     val uiState: StateFlow<ConnectionUiState> = _uiState
 
-    private val _discoveredHosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
-    val discoveredHosts: StateFlow<List<DiscoveredHost>> = _discoveredHosts
-
     private val _transfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
     val transfers: StateFlow<List<FileTransferProgress>> = _transfers
 
@@ -243,9 +224,6 @@ class NethrClientManager internal constructor(
 
     fun startListeners() {
         startUsbAdbServer()
-        if (enableDiscovery) {
-            startLanDiscoveryListener()
-        }
     }
 
     fun stopAll() {
@@ -260,12 +238,8 @@ class NethrClientManager internal constructor(
         disconnect()
         usbServerJob?.cancel()
         usbServerJob = null
-        discoveryJob?.cancel()
-        discoveryJob = null
         runCatching { usbServerSocket?.close() }
         usbServerSocket = null
-        runCatching { discoverySocket?.close() }
-        discoverySocket = null
         bridge.setWifiLockEnabled(false)
     }
 
@@ -563,22 +537,6 @@ class NethrClientManager internal constructor(
     }
 
     internal companion object {
-        fun parseDiscoveryBeacon(payload: String, senderAddress: String?, nowMs: Long = System.currentTimeMillis()): DiscoveredHost? {
-            val parts = payload.trim().split("|")
-            if (parts.size < 6 || parts[0] != "NETHRLINK_DISCOVER") return null
-            val hostName = parts[2].ifBlank { "NethrLink PC" }
-            val rawIp = parts[3].trim()
-            val resolvedIp = if (rawIp.isEmpty() || rawIp == "127.0.0.1" || rawIp == "0.0.0.0") {
-                senderAddress?.trim().orEmpty()
-            } else {
-                rawIp
-            }
-            if (resolvedIp.isEmpty()) return null
-            val tcpP = parts[4].trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 55123
-            val udpP = parts[5].trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: 55124
-            return DiscoveredHost(hostName, resolvedIp, tcpP, udpP, nowMs)
-        }
-
         fun formatWifiConnectError(hostIp: String, tcpPort: Int, e: Throwable): String = when (e) {
             is SocketTimeoutException ->
                 "Wi-Fi connect timed out to $hostIp:$tcpPort — check desktop firewall (allow TCP $tcpPort in UFW/Windows Firewall), verify same Wi-Fi, or disable router AP isolation."
@@ -639,41 +597,6 @@ class NethrClientManager internal constructor(
                 }
                 if (isActive) {
                     delay(500L)
-                }
-            }
-        }
-    }
-
-    private fun startLanDiscoveryListener() {
-        if (discoveryJob?.isActive == true) return
-        discoveryJob = scope.launch {
-            var sock: DatagramSocket? = null
-            try {
-                sock = DatagramSocket(null).apply {
-                    reuseAddress = true
-                    broadcast = true
-                    bind(InetSocketAddress(55125))
-                }
-                discoverySocket = sock
-                val buf = ByteArray(1024)
-                val map = LinkedHashMap<String, DiscoveredHost>()
-                while (isActive && !sock.isClosed) {
-                    val pkt = DatagramPacket(buf, buf.size)
-                    sock.receive(pkt)
-                    val text = String(pkt.data, 0, pkt.length, StandardCharsets.UTF_8)
-                    val now = System.currentTimeMillis()
-                    val host = parseDiscoveryBeacon(text, pkt.address?.hostAddress, now)
-                    if (host != null) {
-                        map[host.ip] = host
-                        map.entries.removeIf { now - it.value.lastSeenMs > 8000 }
-                        _discoveredHosts.value = map.values.sortedByDescending { it.lastSeenMs }
-                    }
-                }
-            } catch (_: Throwable) {
-            } finally {
-                runCatching { sock?.close() }
-                if (discoverySocket === sock) {
-                    discoverySocket = null
                 }
             }
         }
