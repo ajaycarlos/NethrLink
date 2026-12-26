@@ -549,4 +549,20 @@ class ScrollGestureHelperTest {
         assertTrue(seg.endX >= minMargin48dp)
         assertTrue(seg.startX > seg.endX)
     }
+
+    @Test
+    fun horizontalSwipeNearRightEdgeShiftsStartInwardPast48dp() {
+        val seg = ScrollGestureHelper.computeSwipeSegment(
+            deltaX = -120,
+            deltaY = 0,
+            pxX = 795f,
+            pxY = 670f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )!!
+        val maxSafe = 800f - 48f * 1.33125f
+        assertTrue(seg.endX <= maxSafe)
+        assertTrue(seg.endX > seg.startX)
+    }
 }
