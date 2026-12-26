@@ -61,3 +61,18 @@ Produces `NethrLink-v7.5.0.apk` and `app-release.aab` in `dist/android/`.
    - Connect via **USB** (enable USB Debugging in Developer Options, accept the RSA prompt, and click Connect on Desktop).
 3. **Arrange Your Screens** in Display Arrangement by dragging Android tiles against any monitor edge.
 4. **Move Across Displays** past the linked edge to control Android, use desktop mouse buttons / smooth scrolling / `Ctrl+Wheel` pinch zoom / `Alt+Wheel` two-finger pan / keyboard shortcuts, or press `Ctrl+Alt+Shift+Esc` anytime to snap control back to your PC.
+
+## Controls & Gestures
+
+| Input | Action on Android |
+| :--- | :--- |
+| Left Click / Double Click / Hold | Tap, double-tap, long-press, or live click-and-drag |
+| Right Click / Side Back | Android Back |
+| Middle Click | Recents |
+| Side Forward | Home |
+| Mouse Wheel / Touchpad Scroll | Smooth vertical & horizontal scroll (`Shift+Wheel` for horizontal) |
+| `Ctrl + Scroll` | Two-finger pinch-to-zoom |
+| `Alt + Scroll` | Two-finger parallel pan |
+| `Ctrl+C / V / X / A / Z` | Copy, paste, cut, select all, undo |
+| `Shift+Enter` / `Enter` | Newline vs send/submit |
+| `Ctrl+Alt+Shift+Esc` | Emergency reclaim back to host PC |
