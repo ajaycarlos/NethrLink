@@ -126,4 +126,21 @@ class MultiFingerGestureHelperTest {
         assertTrue(bigZoom.end1X >= margin && bigZoom.end2X <= 799f - margin)
         assertTrue(bigZoom.end1Y >= margin && bigZoom.end2Y <= 1339f - margin)
     }
+
+    @Test
+    fun twoFingerPanUsesParallelOffsetsPerpendicularToMotionAxis() {
+        val pan = MultiFingerGestureHelper.computeTwoFingerPan(
+            centerX = 670f,
+            centerY = 400f,
+            deltaX = 0,
+            deltaY = 120,
+            screenWidth = 1340,
+            screenHeight = 800,
+            density = 1.5f,
+            isDiscreteWheel = false
+        )!!
+        assertTrue(pan.start1X != pan.start2X)
+        assertEquals(pan.end1X - pan.start1X, pan.end2X - pan.start2X, 0.5f)
+        assertEquals(pan.end1Y - pan.start1Y, pan.end2Y - pan.start2Y, 0.5f)
+    }
 }
