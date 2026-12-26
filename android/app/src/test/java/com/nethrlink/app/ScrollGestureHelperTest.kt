@@ -625,4 +625,19 @@ class ScrollGestureHelperTest {
         assertTrue(release.segment.endX < release.segment.startX)
         assertTrue(release.exitSpeedPxPerMs <= 2.70f)
     }
+
+    @Test
+    fun horizontalContinuationDetectsOutOfBoundsAtRightEdge() {
+        val res = ScrollGestureHelper.computeContinuationSegment(
+            curX = 700f,
+            curY = 670f,
+            deltaPxX = 60f,
+            deltaPxY = 0f,
+            screenWidth = 800,
+            screenHeight = 1340,
+            density = 1.33125f
+        )
+        assertTrue(res.outOfBounds)
+        assertNull(res.segment)
+    }
 }
