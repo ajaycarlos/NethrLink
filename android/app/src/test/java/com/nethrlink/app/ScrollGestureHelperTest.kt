@@ -509,4 +509,12 @@ class ScrollGestureHelperTest {
         assertEquals(null, ScrollGestureHelper.computeSwipeSegment(0, 0, 400f, 600f, 800, 1340, 1.5f))
         assertEquals(null, ScrollGestureHelper.computeSwipeSegmentFromPx(0f, 0f, 400f, 600f, 800, 1340, 1.5f))
     }
+
+    @Test
+    fun computeStrokeDurationClampsSmoothlyBetweenFastAndSlowSwipes() {
+        val shortDur = ScrollGestureHelper.computeStrokeDurationMs(8f, isContinuation = true, targetSpeedPxPerMs = 2.0f, isDiscreteWheel = false)
+        val longDur = ScrollGestureHelper.computeStrokeDurationMs(400f, isContinuation = false, targetSpeedPxPerMs = 0.5f, isDiscreteWheel = true)
+        assertTrue(shortDur in 4L..300L)
+        assertTrue(longDur >= shortDur)
+    }
 }
