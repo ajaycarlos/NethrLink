@@ -262,4 +262,13 @@ class CursorMotionSmootherTest {
         assertEquals(expected.first, last.pxX, 1.0f)
         assertEquals(expected.second, last.pxY, 1.0f)
     }
+
+    @Test
+    fun updateTargetReturnsBooleanVisibilityChangedAndHandlesRepeatZeroCoords() {
+        val smoother = CursorMotionSmoother()
+        smoother.setDisplayMetrics(800, 1340, 1.33125f)
+        assertFalse(smoother.updateTarget(0, 0, false))
+        assertTrue(smoother.updateTarget(100, 100, true))
+        assertTrue(smoother.updateTarget(200, 200, true))
+    }
 }
