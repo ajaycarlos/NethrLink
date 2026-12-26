@@ -201,3 +201,19 @@ TEST_CASE("NethrProto PointerButton encodes all five desktop mouse buttons", "[p
         REQUIRE(dec.norm_y == 5678);
     }
 }
+
+TEST_CASE("NethrProto KeyEvent preserves SMP Unicode codepoints and modifier masks", "[proto]") {
+    proto::KeyEventPayload kev{
+        .key_code = static_cast<uint16_t>(KeyCode::Enter),
+        .pressed = 1,
+        .modifiers = static_cast<uint8_t>(Modifiers::Shift | Modifiers::Ctrl),
+        .unicode_cp = 0x1F680U
+    };
+    auto raw = proto::serialize(kev);
+    proto::KeyEventPayload dec;
+    REQUIRE(proto::deserialize(raw, dec));
+    REQUIRE(dec.key_code == static_cast<uint16_t>(KeyCode::Enter));
+    REQUIRE(dec.pressed == 1);
+    REQUIRE(dec.modifiers == static_cast<uint8_t>(Modifiers::Shift | Modifiers::Ctrl));
+    REQUIRE(dec.unicode_cp == 0x1F680U);
+}
