@@ -117,6 +117,9 @@ class NethrAccessibilityService : AccessibilityService() {
     }
     private var altTabCycleActive = false
 
+    private var multiFingerEpoch = 0L
+    private var multiFingerInFlight = false
+
     private val scrollAccumulator = ScrollGestureHelper.ScrollAccumulator()
     private val adbScrollAccumulator = ScrollGestureHelper.ScrollAccumulator()
     private val scrollVelocityTracker = ScrollGestureHelper.ScrollVelocityTracker()
@@ -300,14 +303,23 @@ class NethrAccessibilityService : AccessibilityService() {
         }
         if (button == 4 && pressed) {
             cancelActiveScrollGesture()
+            cancelActiveMultiFingerGesture()
             cancelActivePointerStroke(emitUp = false)
             runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }
+            return
+        }
+        if (button == 5 && pressed) {
+            cancelActiveScrollGesture()
+            cancelActiveMultiFingerGesture()
+            cancelActivePointerStroke(emitUp = false)
+            runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
             return
         }
 
         if (button == 1) {
             if (pressed) {
                 cancelActiveScrollGesture()
+                cancelActiveMultiFingerGesture()
                 clearOptimisticEditState(resetFallbackState = true)
                 if (pointerReleaseInFlight) {
                     // Queue rapid double-click press behind the finishing UP stroke so Android
@@ -551,6 +563,22 @@ class NethrAccessibilityService : AccessibilityService() {
 
         val nowMs = SystemClock.elapsedRealtime()
         val isDiscreteWheel = (flags and NethrProto.SCROLL_FLAG_DISCRETE_WHEEL) != 0
+        val isPinchZoom = (flags and NethrProto.SCROLL_FLAG_PINCH_ZOOM) != 0
+        val isTwoFinger = (flags and NethrProto.SCROLL_FLAG_TWO_FINGER) != 0
+
+        if (isPinchZoom) {
+            cancelActiveScrollGesture()
+            if (deltaY != 0) {
+                handlePinchZoomScroll(deltaY, clampScreenX(pxX), clampScreenY(pxY), isDiscreteWheel)
+            }
+            return
+        }
+        if (isTwoFinger) {
+            cancelActiveScrollGesture()
+            handleTwoFingerPanScroll(deltaX, deltaY, clampScreenX(pxX), clampScreenY(pxY), isDiscreteWheel)
+            return
+        }
+
         scrollIsDiscreteWheel = isDiscreteWheel
         lastScrollAnchorX = clampScreenX(pxX)
         lastScrollAnchorY = clampScreenY(pxY)
@@ -634,6 +662,86 @@ class NethrAccessibilityService : AccessibilityService() {
             scheduleAdbScrollFrame()
         } else {
             adbLastScrollFrameNs = 0L
+        }
+    }
+
+    private fun cancelActiveMultiFingerGesture() {
+        multiFingerEpoch++
+        multiFingerInFlight = false
+    }
+
+    private fun handlePinchZoomScroll(deltaY: Int, pxX: Float, pxY: Float, isDiscreteWheel: Boolean) {
+        if (multiFingerInFlight) return
+        val (sw, sh) = realDisplaySize()
+        val spec = MultiFingerGestureHelper.computePinchZoom(
+            centerX = pxX,
+            centerY = pxY,
+            deltaY = deltaY,
+            screenWidth = sw,
+            screenHeight = sh,
+            density = displayDensity(),
+            isDiscreteWheel = isDiscreteWheel
+        ) ?: return
+        dispatchMultiFingerGesture(spec)
+    }
+
+    private fun handleTwoFingerPanScroll(
+        deltaX: Int,
+        deltaY: Int,
+        pxX: Float,
+        pxY: Float,
+        isDiscreteWheel: Boolean
+    ) {
+        if (multiFingerInFlight) return
+        val (sw, sh) = realDisplaySize()
+        val spec = MultiFingerGestureHelper.computeTwoFingerPan(
+            centerX = pxX,
+            centerY = pxY,
+            deltaX = deltaX,
+            deltaY = deltaY,
+            screenWidth = sw,
+            screenHeight = sh,
+            density = displayDensity(),
+            isDiscreteWheel = isDiscreteWheel
+        ) ?: return
+        dispatchMultiFingerGesture(spec)
+    }
+
+    private fun dispatchMultiFingerGesture(spec: MultiFingerGestureHelper.DualStrokeSpec) {
+        if (!isRunning()) return
+        val path1 = Path().apply {
+            moveTo(spec.start1X, spec.start1Y)
+            lineTo(spec.end1X, spec.end1Y)
+        }
+        val path2 = Path().apply {
+            moveTo(spec.start2X, spec.start2Y)
+            lineTo(spec.end2X, spec.end2Y)
+        }
+        val epoch = multiFingerEpoch
+        multiFingerInFlight = true
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path1, 0L, spec.durationMs))
+            .addStroke(GestureDescription.StrokeDescription(path2, 0L, spec.durationMs))
+            .build()
+        val ok = runCatching {
+            dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (epoch != multiFingerEpoch) return
+                        multiFingerInFlight = false
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        if (epoch != multiFingerEpoch) return
+                        multiFingerInFlight = false
+                    }
+                },
+                mainHandler
+            )
+        }.getOrDefault(false)
+        if (!ok && epoch == multiFingerEpoch) {
+            multiFingerInFlight = false
         }
     }
 
@@ -1138,6 +1246,7 @@ class NethrAccessibilityService : AccessibilityService() {
 
     fun releaseAll() {
         inputEpoch.incrementAndGet()
+        cancelActiveMultiFingerGesture()
         cancelActiveScrollGesture()
         cancelActivePointerStroke(emitUp = true)
         clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
