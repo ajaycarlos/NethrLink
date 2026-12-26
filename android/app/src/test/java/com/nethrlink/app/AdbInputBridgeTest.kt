@@ -142,4 +142,15 @@ class AdbInputBridgeTest {
         assertEquals(null, AdbInputBridge.buildScrollCommand(Float.NaN, 100f, 1f, 0f))
         assertEquals(null, AdbInputBridge.buildScrollCommand(100f, Float.NEGATIVE_INFINITY, 0f, 1f))
     }
+
+    @Test
+    fun stripsC0ControlCharactersInTextBridgeCommands() {
+        assertTrue(AdbInputBridge.buildTextCommands("\u0001\u0002\u001B").isEmpty())
+        val mixed = AdbInputBridge.buildTextCommands("a\u0003b")
+        assertEquals(4, mixed.size)
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_A} 0", mixed[0])
+        assertEquals("KEY UP ${KeyEvent.KEYCODE_A} 0", mixed[1])
+        assertEquals("KEY DOWN ${KeyEvent.KEYCODE_B} 0", mixed[2])
+        assertEquals("KEY UP ${KeyEvent.KEYCODE_B} 0", mixed[3])
+    }
 }
