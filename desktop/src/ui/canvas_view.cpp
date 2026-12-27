@@ -1,3 +1,4 @@
+#include "ui/canvas_viewport.hpp"
 #include "ui/theme.hpp"
 
 #include <algorithm>
@@ -30,15 +31,20 @@ void render_workspace_canvas(
 
     ImGui::BeginChild("WorkspaceCanvasCard", ImVec2(0, 0), true, ImGuiWindowFlags_NoScrollbar);
 
-    static float zoom = 0.20f;
-    static ImVec2 pan(110.0f, 110.0f);
+    static CanvasViewport viewport;
+    static float last_canvas_w = 600.0f;
+    static float last_canvas_h = 360.0f;
+    static std::string dragging_id;
+    static ImVec2 drag_start_screen_xy(0, 0);
+    static bool panning_canvas = false;
+    static int pan_button = -1;
 
     // Canvas header row + zoom controls
     ImGui::PushFont(fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont());
     ImGui::TextColored(kColTextPrimary, "Display Arrangement");
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::TextColored(kColTextSecondary, "  Drag displays to snap transition edges.");
+    ImGui::TextColored(kColTextSecondary, "  Drag displays to snap; drag background or Space+drag to pan.");
 
     const float right_controls_w = 210.0f;
     float avail_header = ImGui::GetContentRegionAvail().x;
@@ -48,20 +54,21 @@ void render_workspace_canvas(
         ImGui::SameLine();
     }
     if (ImGui::SmallButton(" - ")) {
-        zoom = std::clamp(zoom - 0.03f, 0.08f, 0.55f);
+        viewport.zoom_around_local(last_canvas_w * 0.5f, last_canvas_h * 0.5f, -0.03f);
     }
     ImGui::SameLine();
     if (fonts.mono) ImGui::PushFont(fonts.mono);
-    ImGui::TextColored(kColTextSecondary, "%3d%%", static_cast<int>(std::llround(zoom * 500.0f)));
+    ImGui::TextColored(kColTextSecondary, "%3d%%", static_cast<int>(std::llround(viewport.zoom * 500.0f)));
     if (fonts.mono) ImGui::PopFont();
     ImGui::SameLine();
     if (ImGui::SmallButton(" + ")) {
-        zoom = std::clamp(zoom + 0.03f, 0.08f, 0.55f);
+        viewport.zoom_around_local(last_canvas_w * 0.5f, last_canvas_h * 0.5f, 0.03f);
     }
     ImGui::SameLine();
     if (ImGui::SmallButton("Reset View")) {
-        zoom = 0.20f;
-        pan = ImVec2(110.0f, 110.0f);
+        viewport.reset();
+        panning_canvas = false;
+        pan_button = -1;
     }
 
     ImGui::Dummy(ImVec2(0.0f, 4.0f));
@@ -70,6 +77,8 @@ void render_workspace_canvas(
     ImVec2 avail = ImGui::GetContentRegionAvail();
     float footer_h = 54.0f;
     ImVec2 canvas_size(avail.x, std::max(240.0f, avail.y - footer_h));
+    last_canvas_w = canvas_size.x;
+    last_canvas_h = canvas_size.y;
     ImVec2 canvas_p0 = ImGui::GetCursorScreenPos();
     ImVec2 canvas_p1(canvas_p0.x + canvas_size.x, canvas_p0.y + canvas_size.y);
 
@@ -79,12 +88,14 @@ void render_workspace_canvas(
 
     dl->PushClipRect(canvas_p0, canvas_p1, true);
 
-    // Subtle hairline dot grid
+    // Subtle hairline dot grid translated cleanly with pan offset
     const float grid_step = 40.0f;
-    for (float gx = std::fmod(pan.x, grid_step); gx < canvas_size.x; gx += grid_step) {
-        if (gx < 0.0f) continue;
-        for (float gy = std::fmod(pan.y, grid_step); gy < canvas_size.y; gy += grid_step) {
-            if (gy < 0.0f) continue;
+    float grid_start_x = std::fmod(viewport.pan_x, grid_step);
+    if (grid_start_x < 0.0f) grid_start_x += grid_step;
+    float grid_start_y = std::fmod(viewport.pan_y, grid_step);
+    if (grid_start_y < 0.0f) grid_start_y += grid_step;
+    for (float gx = grid_start_x; gx < canvas_size.x; gx += grid_step) {
+        for (float gy = grid_start_y; gy < canvas_size.y; gy += grid_step) {
             dl->AddCircleFilled(
                 ImVec2(canvas_p0.x + gx, canvas_p0.y + gy),
                 1.0f,
@@ -95,35 +106,67 @@ void render_workspace_canvas(
 
     ImGui::InvisibleButton("CanvasArea", canvas_size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
     const bool canvas_hovered = ImGui::IsItemHovered();
-    if (canvas_hovered && ImGui::GetIO().MouseWheel != 0.0f) {
-        zoom = std::clamp(zoom + ImGui::GetIO().MouseWheel * 0.02f, 0.08f, 0.55f);
-    }
-
-    static std::string dragging_id;
-    static ImVec2 drag_start_screen_xy(0, 0);
-
     const ImVec2 mouse_pos = ImGui::GetIO().MousePos;
-    auto to_canvas = [&](double wx, double wy) -> ImVec2 {
-        return ImVec2(
-            canvas_p0.x + pan.x + static_cast<float>(wx) * zoom,
-            canvas_p0.y + pan.y + static_cast<float>(wy) * zoom
+    if (canvas_hovered && ImGui::GetIO().MouseWheel != 0.0f) {
+        viewport.zoom_around_local(
+            mouse_pos.x - canvas_p0.x,
+            mouse_pos.y - canvas_p0.y,
+            ImGui::GetIO().MouseWheel * 0.02f
         );
-    };
-
-    // Panning with middle button
-    if (canvas_hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Middle)) {
-        ImVec2 d = ImGui::GetIO().MouseDelta;
-        pan.x += d.x;
-        pan.y += d.y;
     }
+
+    auto to_canvas = [&](double wx, double wy) -> ImVec2 {
+        float lx = 0.0f, ly = 0.0f;
+        viewport.world_to_local(wx, wy, lx, ly);
+        return ImVec2(canvas_p0.x + lx, canvas_p0.y + ly);
+    };
 
     auto screens_copy = workspace.screens();
     bool has_connected_android = false;
+    bool any_tile_hovered = false;
     for (const auto& s : screens_copy) {
         if (!s.is_pc && s.connected) {
             has_connected_android = true;
-            break;
         }
+        ImVec2 r0 = to_canvas(s.x, s.y);
+        ImVec2 r1 = to_canvas(s.right(), s.bottom());
+        if (canvas_hovered && CanvasViewport::hit_test_rect(mouse_pos.x, mouse_pos.y, r0.x, r0.y, r1.x, r1.y)) {
+            any_tile_hovered = true;
+        }
+    }
+
+    const bool space_held = ImGui::IsKeyDown(ImGuiKey_Space);
+
+    // Double-click empty background to reset pan & zoom
+    if (canvas_hovered && !any_tile_hovered && !space_held && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        viewport.reset();
+        panning_canvas = false;
+        pan_button = -1;
+        dragging_id.clear();
+    }
+
+    // Start background panning: Middle-drag anywhere, Space+Left-drag anywhere, or Left-drag on empty background
+    if (canvas_hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+        panning_canvas = true;
+        pan_button = ImGuiMouseButton_Middle;
+    } else if (canvas_hovered && dragging_id.empty() && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+               (space_held || !any_tile_hovered)) {
+        panning_canvas = true;
+        pan_button = ImGuiMouseButton_Left;
+    }
+
+    if (panning_canvas) {
+        if (pan_button >= 0 && ImGui::IsMouseDragging(pan_button, 0.0f)) {
+            ImVec2 d = ImGui::GetIO().MouseDelta;
+            viewport.pan_by(d.x, d.y);
+        }
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        if (pan_button < 0 || ImGui::IsMouseReleased(pan_button) || !ImGui::IsMouseDown(pan_button)) {
+            panning_canvas = false;
+            pan_button = -1;
+        }
+    } else if (canvas_hovered && space_held && dragging_id.empty()) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
     }
 
     // Draw & interact with each screen node
@@ -137,13 +180,11 @@ void render_workspace_canvas(
         bool is_selected = (selected_screen_id == s.id);
 
         bool hovered_tile = canvas_hovered &&
-                            mouse_pos.x >= r0.x && mouse_pos.x <= r1.x &&
-                            mouse_pos.y >= r0.y && mouse_pos.y <= r1.y;
+                            CanvasViewport::hit_test_rect(mouse_pos.x, mouse_pos.y, r0.x, r0.y, r1.x, r1.y);
         bool drop_highlight = os_file_drag_active && !s.is_pc && s.connected &&
-                              mouse_pos.x >= r0.x && mouse_pos.x <= r1.x &&
-                              mouse_pos.y >= r0.y && mouse_pos.y <= r1.y;
+                              CanvasViewport::hit_test_rect(mouse_pos.x, mouse_pos.y, r0.x, r0.y, r1.x, r1.y);
 
-        if (hovered_tile && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (!panning_canvas && !space_held && hovered_tile && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             selected_screen_id = s.id;
             if (!s.is_pc) {
                 dragging_id = s.id;
@@ -220,12 +261,12 @@ void render_workspace_canvas(
         if (ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
             if (auto* node = workspace.find_screen(dragging_id)) {
                 ImVec2 d = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
-                node->x = drag_start_screen_xy.x + d.x / zoom;
-                node->y = drag_start_screen_xy.y + d.y / zoom;
+                node->x = drag_start_screen_xy.x + d.x / viewport.zoom;
+                node->y = drag_start_screen_xy.y + d.y / viewport.zoom;
             }
         }
-        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-            workspace.snap_to_nearest_edge(dragging_id, std::max(120.0, 32.0 / static_cast<double>(zoom)));
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) || !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            workspace.snap_to_nearest_edge(dragging_id, std::max(120.0, 32.0 / static_cast<double>(viewport.zoom)));
             if (actions.on_save_layout) actions.on_save_layout();
             dragging_id.clear();
         }
@@ -279,7 +320,7 @@ void render_workspace_canvas(
             }
         }
     } else {
-        ImGui::TextColored(kColTextMuted, "Click any screen tile to configure active edges. Middle-drag to pan, scroll wheel to zoom.");
+        ImGui::TextColored(kColTextMuted, "Click a screen to edit edges. Drag background, Space+drag, or middle-drag to pan · Wheel to zoom · Double-click to reset.");
     }
 
     ImGui::EndChild();

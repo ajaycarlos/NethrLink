@@ -12,6 +12,12 @@ add_executable(nethrlink_core_tests
     core/test_workspace.cpp
     core/test_state_machine.cpp
     core/test_protocol_crypto.cpp
+    core/test_canvas_viewport.cpp
+)
+
+target_include_directories(nethrlink_core_tests
+    PRIVATE
+        ${CMAKE_SOURCE_DIR}/desktop/src
 )
 
 target_link_libraries(nethrlink_core_tests
