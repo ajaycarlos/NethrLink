@@ -7,6 +7,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Path
 import android.graphics.Rect
@@ -127,6 +128,11 @@ class NethrAccessibilityService : AccessibilityService() {
     private var multiFingerEpoch = 0L
     private var multiFingerInFlight = false
     private val multiFingerAccumulator = MultiFingerGestureHelper.MultiFingerAccumulator()
+
+    private val systemVerticalSwipeController = SystemVerticalSwipeHelper.BurstController()
+    private var systemVerticalSwipeEpoch = 0L
+    private var systemVerticalSwipeInFlight = false
+    private var cachedDefaultLauncherPkg: String? = null
 
     private val scrollAccumulator = ScrollGestureHelper.ScrollAccumulator()
     private val adbScrollAccumulator = ScrollGestureHelper.ScrollAccumulator()
@@ -702,6 +708,10 @@ class NethrAccessibilityService : AccessibilityService() {
         lastScrollInputDeltaX = deltaX
         lastScrollInputDeltaY = deltaY
 
+        if (!isHorizontalDominant && tryHandleSystemVerticalScroll(deltaY, lastScrollAnchorX, lastScrollAnchorY, nowMs)) {
+            return
+        }
+
         if (AdbInputBridge.isBridgeActiveCached() && !isHorizontalDominant) {
             if (activeScrollStroke != null || scrollStrokeInFlight) {
                 scrollGestureEpoch++
@@ -887,6 +897,172 @@ class NethrAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun resolveDefaultLauncherPackage(): String? {
+        cachedDefaultLauncherPkg?.let { return it }
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val pkg = runCatching {
+            packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        }.getOrNull()
+        if (!pkg.isNullOrBlank()) {
+            cachedDefaultLauncherPkg = pkg
+        }
+        return pkg
+    }
+
+    private fun hasNonHomeLauncherMarker(root: AccessibilityNodeInfo): Boolean {
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(Pair(root, 0))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < InputTargetSelector.MAX_TRAVERSE_NODES) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (!node.isVisibleToUser) continue
+            if (SystemVerticalSwipeHelper.isNonHomeLauncherViewId(node.viewIdResourceName)) {
+                return true
+            }
+            if (depth >= InputTargetSelector.MAX_TRAVERSE_DEPTH) continue
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.addLast(Pair(it, depth + 1)) }
+            }
+        }
+        return false
+    }
+
+    private fun hasVerticallyScrollableAt(root: AccessibilityNodeInfo, x: Int, y: Int): Boolean {
+        val rect = Rect()
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.addLast(Pair(root, 0))
+        var visited = 0
+        val scrollUpId = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
+        val scrollDownId = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
+        while (queue.isNotEmpty() && visited < InputTargetSelector.MAX_TRAVERSE_NODES) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (!node.isVisibleToUser) continue
+            runCatching { node.getBoundsInScreen(rect) }
+            if (!rect.contains(x, y)) continue
+            if (supportsAction(node, scrollUpId) || supportsAction(node, scrollDownId)) {
+                return true
+            }
+            if (depth >= InputTargetSelector.MAX_TRAVERSE_DEPTH) continue
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.addLast(Pair(it, depth + 1)) }
+            }
+        }
+        return false
+    }
+
+    private fun resolveSystemVerticalSurface(pxX: Float, pxY: Float): SystemVerticalSwipeHelper.SurfaceContext {
+        val (_, sh) = realDisplaySize()
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+        val activePkg = activeRoot?.packageName?.toString()
+        val allWindows = runCatching { windows }.getOrNull().orEmpty()
+        val activeWin = allWindows.firstOrNull { it.isActive || it.isFocused }
+        val activeTitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            activeWin?.title?.toString()
+        } else {
+            null
+        }
+        val shadeWinRect = Rect()
+        val isShadeWinVisible = allWindows.any { w ->
+            if (w.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull()
+            if (pkg != "com.android.systemui") return@any false
+            runCatching { w.getBoundsInScreen(shadeWinRect) }
+            shadeWinRect.height() > sh * 0.25f && (w.isFocused || w.isActive)
+        }
+        val launcherPkg = resolveDefaultLauncherPackage()
+        var hasNonHomeSurface = false
+        var hasVerticalScrollable = false
+        if (activeRoot != null && !isShadeWinVisible && activePkg != "com.android.systemui") {
+            if (SystemVerticalSwipeHelper.isLauncherPackage(activePkg, launcherPkg)) {
+                hasNonHomeSurface = hasNonHomeLauncherMarker(activeRoot)
+                if (!hasNonHomeSurface) {
+                    hasVerticalScrollable = hasVerticallyScrollableAt(activeRoot, pxX.toInt(), pxY.toInt())
+                }
+            }
+        }
+        return SystemVerticalSwipeHelper.classifySurface(
+            activeRootPackage = activePkg,
+            activeWindowTitle = activeTitle,
+            isSystemShadeWindowVisible = isShadeWinVisible,
+            defaultLauncherPackage = launcherPkg,
+            hasNonHomeLauncherSurface = hasNonHomeSurface,
+            hasVerticalScrollableAtCursor = hasVerticalScrollable
+        )
+    }
+
+    private fun tryHandleSystemVerticalScroll(
+        deltaY: Int,
+        pxX: Float,
+        pxY: Float,
+        nowMs: Long
+    ): Boolean {
+        val surface = resolveSystemVerticalSurface(pxX, pxY)
+        val (sw, sh) = realDisplaySize()
+        val decision = systemVerticalSwipeController.evaluate(
+            surface = surface,
+            deltaY = deltaY,
+            anchorX = pxX,
+            screenWidth = sw,
+            screenHeight = sh,
+            nowMs = nowMs,
+            gestureInFlight = systemVerticalSwipeInFlight
+        )
+        when (decision.action) {
+            SystemVerticalSwipeHelper.ActionType.NONE -> return false
+            SystemVerticalSwipeHelper.ActionType.CONSUMED_NOOP -> return true
+            SystemVerticalSwipeHelper.ActionType.OPEN_NOTIFICATIONS -> {
+                cancelAdbScrollStream()
+                runCatching { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) }
+                return true
+            }
+            SystemVerticalSwipeHelper.ActionType.EXPAND_QUICK_SETTINGS,
+            SystemVerticalSwipeHelper.ActionType.COLLAPSE_SHADE,
+            SystemVerticalSwipeHelper.ActionType.OPEN_ALL_APPS -> {
+                cancelAdbScrollStream()
+                val spec = decision.swipe ?: return true
+                dispatchSystemVerticalSwipe(spec)
+                return true
+            }
+        }
+    }
+
+    private fun dispatchSystemVerticalSwipe(spec: SystemVerticalSwipeHelper.SwipeSpec) {
+        if (!isRunning()) return
+        val path = Path().apply {
+            moveTo(spec.startX, spec.startY)
+            lineTo(spec.endX, spec.endY)
+        }
+        val epoch = ++systemVerticalSwipeEpoch
+        systemVerticalSwipeInFlight = true
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, spec.durationMs))
+            .build()
+        val ok = runCatching {
+            dispatchGesture(
+                gesture,
+                object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (epoch == systemVerticalSwipeEpoch) {
+                            systemVerticalSwipeInFlight = false
+                        }
+                    }
+
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        if (epoch == systemVerticalSwipeEpoch) {
+                            systemVerticalSwipeInFlight = false
+                        }
+                    }
+                },
+                mainHandler
+            )
+        }.getOrDefault(false)
+        if (!ok && epoch == systemVerticalSwipeEpoch) {
+            systemVerticalSwipeInFlight = false
+        }
+    }
+
     private fun cancelAdbScrollStream() {
         if (adbScrollFrameScheduled) {
             runCatching { Choreographer.getInstance().removeFrameCallback(adbScrollFrameCallback) }
@@ -899,6 +1075,9 @@ class NethrAccessibilityService : AccessibilityService() {
 
     private fun cancelActiveScrollGesture() {
         scrollGestureEpoch++
+        systemVerticalSwipeEpoch++
+        systemVerticalSwipeInFlight = false
+        systemVerticalSwipeController.reset()
         mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
         cancelAdbScrollStream()
         scrollLastPumpNs = 0L
