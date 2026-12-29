@@ -2,6 +2,7 @@
 
 #include "nethrlink/state_machine.hpp"
 
+#include <cmath>
 #include <limits>
 
 using namespace nethrlink;
@@ -951,4 +952,59 @@ TEST_CASE("InputStateMachine clears residual scroll state when returning to Loca
     sm.on_pointer_delta(-50.0, 0.0);
     REQUIRE(sm.owner() == ControlOwner::LocalPc);
     REQUIRE(sm.on_scroll(0.004, 0.0, 120.0, false).empty());
+}
+
+TEST_CASE("InputStateMachine handles extreme deltas, NaN/Inf, and RELEASE_ALL idempotency", "[state]") {
+    WorkspaceEngine ws;
+    ws.set_screens({
+        ScreenNode{.id = "pc-0", .is_pc = true, .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .active_edges = Edge::Right, .connected = true},
+        ScreenNode{.id = "tab", .is_pc = false, .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .active_edges = Edge::Left, .connected = true}
+    });
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 400.0);
+
+    // Non-finite cursor coordinates must not poison cursor state
+    sm.sync_local_cursor("pc-0", std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity());
+    REQUIRE(std::isfinite(sm.cursor_x()));
+    REQUIRE(std::isfinite(sm.cursor_y()));
+    REQUIRE(sm.on_local_pointer_abs("pc-0", std::numeric_limits<double>::quiet_NaN(), 400.0).empty());
+
+    // Enter Android screen cleanly
+    auto enter = sm.on_local_pointer_abs("pc-0", 1925.0, 400.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE_FALSE(enter.empty());
+
+    // Extreme finite deltas must clamp preserving sign without llround overflow UB
+    auto huge_pos = sm.on_pointer_delta(1e25, -1e25);
+    REQUIRE(huge_pos.size() == 1);
+    REQUIRE(huge_pos[0].dx == 32767);
+    REQUIRE(huge_pos[0].dy == -32767);
+    REQUIRE(std::isfinite(sm.cursor_x()));
+    REQUIRE(std::isfinite(sm.cursor_y()));
+
+    // Extreme scroll deltas must clamp without float-cast-overflow UB
+    auto scroll_huge = sm.on_scroll(1e307, -1e307, 120.0, false);
+    REQUIRE(scroll_huge.size() == 1);
+    REQUIRE(scroll_huge[0].dx == 32767);
+    REQUIRE(scroll_huge[0].dy == -32767);
+
+    REQUIRE(sm.on_scroll(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(), 120.0, false).empty());
+
+    // Simultaneous scroll + key + modifier chord + mouse button, followed by idempotent RELEASE_ALL / disconnect
+    REQUIRE(sm.on_key_event(KeyCode::LeftCtrl, true).size() == 1);
+    REQUIRE(sm.on_key_event(KeyCode::A, true, 'a').size() == 1);
+    REQUIRE(sm.on_mouse_button(MouseButton::Left, true).size() == 1);
+    auto chord_scroll = sm.on_scroll(0.0, -1.0, 120.0, true);
+    REQUIRE(chord_scroll.size() == 1);
+    REQUIRE(has_modifier(chord_scroll[0].modifiers, Modifiers::Ctrl));
+
+    auto rel1 = sm.on_device_disconnected("tab", "pc-0");
+    REQUIRE(rel1.size() >= 2);
+    REQUIRE(std::any_of(rel1.begin(), rel1.end(), [](const InputAction& a) { return a.type == InputAction::Type::ReleaseAll; }));
+    REQUIRE(sm.owner() == ControlOwner::LocalPc);
+    REQUIRE(sm.on_device_disconnected("tab", "pc-0").empty());
+
+    auto rel2 = sm.trigger_panic_reclaim("pc-0");
+    REQUIRE(rel2.size() == 1);
+    REQUIRE(rel2[0].type == InputAction::Type::PanicReclaim);
 }

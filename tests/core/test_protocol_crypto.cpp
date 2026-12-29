@@ -355,3 +355,17 @@ TEST_CASE("Crypto sha256 produces deterministic NIST vector for empty input", "[
     auto digest = crypto::sha256(std::span<const uint8_t>{});
     REQUIRE(crypto::to_hex(digest) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
 }
+
+TEST_CASE("NethrProto encode_packet rejects oversized payload and preserves UTF-8 on 4KB clamp", "[proto]") {
+    std::vector<uint8_t> huge(proto::kMaxPayloadSize + 1, 0xAB);
+    REQUIRE(proto::encode_packet(proto::MsgType::TextUtf8, 1, 2, huge).empty());
+
+    // Fill 4095 ASCII bytes followed by a 2-byte UTF-8 character ('é' = C3 A9) so byte 4096 is in-character
+    std::string utf8_edge(4095, 'a');
+    utf8_edge += "\xC3\xA9";
+    auto raw = proto::serialize(proto::TextPayload{.text = utf8_edge});
+    proto::TextPayload dec;
+    REQUIRE(proto::deserialize(raw, dec));
+    REQUIRE(dec.text.size() == 4095);
+    REQUIRE(dec.text == std::string(4095, 'a'));
+}

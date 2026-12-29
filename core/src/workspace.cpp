@@ -17,7 +17,36 @@ double overlap_1d(double a0, double a1, double b0, double b1) noexcept {
 
 double clamp_d(double v, double lo, double hi) noexcept {
     if (hi <= lo) return lo;
+    if (!std::isfinite(v)) {
+        return std::isnan(v) ? lo : (v < 0.0 ? lo : hi);
+    }
     return std::max(lo, std::min(hi, v));
+}
+
+bool parse_int_exact(const std::string& s, int& out) noexcept {
+    if (s.empty()) return false;
+    try {
+        size_t pos = 0;
+        const int v = std::stoi(s, &pos, 10);
+        if (pos != s.size()) return false;
+        out = v;
+        return true;
+    } catch (...) {
+        return false;
+    }
+}
+
+bool parse_double_exact(const std::string& s, double& out) noexcept {
+    if (s.empty()) return false;
+    try {
+        size_t pos = 0;
+        const double v = std::stod(s, &pos);
+        if (pos != s.size() || !std::isfinite(v)) return false;
+        out = v;
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 } // namespace
@@ -365,19 +394,45 @@ bool WorkspaceEngine::deserialize_layout(const std::string& text) {
         while (std::getline(ls, tok, '|')) {
             cols.push_back(tok);
         }
-        if (cols.size() < 11) return false;
+        if (cols.size() < 11 || cols[0].empty()) return false;
+        int is_pc_i = 0;
+        int transport_i = 0;
+        int width_i = 0;
+        int height_i = 0;
+        int ori_i = 0;
+        int edges_i = 0;
+        double x_d = 0.0;
+        double y_d = 0.0;
+        double dpi_d = 0.0;
+        if (!parse_int_exact(cols[2], is_pc_i) ||
+            !parse_int_exact(cols[3], transport_i) ||
+            !parse_double_exact(cols[4], x_d) ||
+            !parse_double_exact(cols[5], y_d) ||
+            !parse_int_exact(cols[6], width_i) ||
+            !parse_int_exact(cols[7], height_i) ||
+            !parse_double_exact(cols[8], dpi_d) ||
+            !parse_int_exact(cols[9], ori_i) ||
+            !parse_int_exact(cols[10], edges_i)) {
+            return false;
+        }
+        if ((transport_i != 0 && transport_i != 1) ||
+            width_i <= 0 || height_i <= 0 || dpi_d <= 0.0 ||
+            (ori_i != 0 && ori_i != 90 && ori_i != 180 && ori_i != 270) ||
+            edges_i < 0 || edges_i > static_cast<int>(Edge::All)) {
+            return false;
+        }
         ScreenNode n;
         n.id = cols[0];
         n.name = cols[1];
-        n.is_pc = (std::stoi(cols[2]) != 0);
-        n.transport = static_cast<TransportType>(std::stoi(cols[3]));
-        n.x = std::stod(cols[4]);
-        n.y = std::stod(cols[5]);
-        n.width_px = std::stoi(cols[6]);
-        n.height_px = std::stoi(cols[7]);
-        n.dpi_scale = std::stod(cols[8]);
-        n.orientation = static_cast<Orientation>(std::stoi(cols[9]));
-        n.active_edges = static_cast<Edge>(std::stoi(cols[10]));
+        n.is_pc = (is_pc_i != 0);
+        n.transport = static_cast<TransportType>(transport_i);
+        n.x = x_d;
+        n.y = y_d;
+        n.width_px = width_i;
+        n.height_px = height_i;
+        n.dpi_scale = dpi_d;
+        n.orientation = static_cast<Orientation>(ori_i);
+        n.active_edges = static_cast<Edge>(edges_i);
         n.connected = n.is_pc;
         loaded.push_back(std::move(n));
     }

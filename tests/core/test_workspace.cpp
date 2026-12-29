@@ -3,6 +3,9 @@
 
 #include "nethrlink/workspace.hpp"
 
+#include <cmath>
+#include <limits>
+
 using namespace nethrlink;
 
 TEST_CASE("WorkspaceEngine handles DPI scaling and orientation", "[workspace]") {
@@ -394,4 +397,30 @@ TEST_CASE("WorkspaceEngine clamps negative dpi_scale safely via logical_width", 
     ScreenNode tab{.id = "adb:dpi", .is_pc = false, .width_px = 800, .height_px = 1340, .dpi_scale = 0.0};
     REQUIRE(tab.logical_width() > 0.0);
     REQUIRE(tab.logical_height() > 0.0);
+}
+
+TEST_CASE("WorkspaceEngine handles non-finite coords and rejects malformed layout strings", "[workspace]") {
+    ScreenNode tab{.id = "adb:nan", .is_pc = false, .width_px = 800, .height_px = 1340, .dpi_scale = 1.0};
+    int px = -1, py = -1;
+    uint16_t nx = 1, ny = 1;
+    WorkspaceEngine::logical_to_device_coords(
+        tab,
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        px, py, nx, ny
+    );
+    REQUIRE(px == 0);
+    REQUIRE(nx == 0);
+    REQUIRE(py == 1339);
+    REQUIRE(ny == 65535);
+
+    WorkspaceEngine ws;
+    ws.set_screens({ScreenNode{.id = "pc-0", .is_pc = true, .width_px = 1920, .height_px = 1080}});
+    REQUIRE_FALSE(ws.deserialize_layout("pc-0|PC|notanint|0|0|0|1920|1080|1|0|15\n"));
+    REQUIRE_FALSE(ws.deserialize_layout("pc-0|PC|1|0|nan|0|1920|1080|1|0|15\n"));
+    REQUIRE_FALSE(ws.deserialize_layout("pc-0|PC|1|0|0|0|0|1080|1|0|15\n"));
+    REQUIRE_FALSE(ws.deserialize_layout("|PC|1|0|0|0|1920|1080|1|0|15\n"));
+    REQUIRE_FALSE(ws.deserialize_layout("pc-0|PC|1|0|0|0|1920|1080|1|45|15\n"));
+    REQUIRE(ws.screens().size() == 1);
+    REQUIRE(ws.screens()[0].id == "pc-0");
 }

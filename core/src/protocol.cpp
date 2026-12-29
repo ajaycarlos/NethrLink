@@ -33,16 +33,22 @@ void write_u64(std::vector<uint8_t>& buf, uint64_t v) {
 }
 
 void write_str16(std::vector<uint8_t>& buf, const std::string& s) {
-    uint16_t len = static_cast<uint16_t>(std::min<size_t>(s.size(), 4096));
-    write_u16(buf, len);
-    buf.insert(buf.end(), s.begin(), s.begin() + len);
+    size_t len = std::min<size_t>(s.size(), 4096);
+    if (s.size() > 4096) {
+        while (len > 0 && (static_cast<uint8_t>(s[len]) & 0xC0) == 0x80) {
+            --len;
+        }
+    }
+    const uint16_t ulen = static_cast<uint16_t>(len);
+    write_u16(buf, ulen);
+    buf.insert(buf.end(), s.begin(), s.begin() + ulen);
 }
 
 struct Reader {
     std::span<const uint8_t> data;
     size_t pos = 0;
 
-    bool has(size_t n) const noexcept { return pos + n <= data.size(); }
+    bool has(size_t n) const noexcept { return pos <= data.size() && n <= data.size() - pos; }
 
     bool read_u8(uint8_t& out) noexcept {
         if (!has(1)) return false;
@@ -103,6 +109,9 @@ std::vector<uint8_t> encode_packet(
     std::span<const uint8_t> payload,
     uint8_t flags
 ) {
+    if (payload.size() > kMaxPayloadSize) {
+        return {};
+    }
     std::vector<uint8_t> out;
     out.reserve(kHeaderSize + payload.size());
     write_u16(out, kMagic);

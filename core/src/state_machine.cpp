@@ -23,12 +23,44 @@ bool is_modifier_key(KeyCode k) noexcept {
     }
 }
 
+int16_t clamp_i16_delta(double value) noexcept {
+    if (!std::isfinite(value)) return 0;
+    return static_cast<int16_t>(std::llround(std::clamp(value, -32767.0, 32767.0)));
+}
+
+long long clamp_scroll_axis(double raw_delta, double scale, double& rem) noexcept {
+    if (!std::isfinite(raw_delta) || !std::isfinite(scale) || scale <= 0.0) {
+        rem = 0.0;
+        return 0;
+    }
+    const double scaled = raw_delta * scale + rem;
+    if (!std::isfinite(scaled)) {
+        rem = 0.0;
+        return std::signbit(scaled) ? -32767LL : 32767LL;
+    }
+    const double trunc_val = std::trunc(scaled);
+    if (trunc_val > 32767.0) {
+        rem = 0.0;
+        return 32767LL;
+    }
+    if (trunc_val < -32767.0) {
+        rem = 0.0;
+        return -32767LL;
+    }
+    const long long out = static_cast<long long>(trunc_val);
+    rem = scaled - static_cast<double>(out);
+    return out;
+}
+
 } // namespace
 
 InputStateMachine::InputStateMachine(WorkspaceEngine& workspace)
     : workspace_(workspace) {}
 
 void InputStateMachine::sync_local_cursor(const std::string& pc_screen_id, double local_x, double local_y) {
+    if (!std::isfinite(local_x) || !std::isfinite(local_y)) {
+        return;
+    }
     if (owner_ == ControlOwner::LocalPc) {
         active_screen_id_ = pc_screen_id;
         last_pc_screen_id_ = pc_screen_id;
@@ -108,6 +140,8 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
                 active_screen_id_ = target->id;
                 cursor_x_ = tr->target_logical_x;
                 cursor_y_ = tr->target_logical_y;
+                scroll_rem_x_ = 0.0;
+                scroll_rem_y_ = 0.0;
 
                 InputAction sw;
                 sw.type = InputAction::Type::SwitchTarget;
@@ -131,8 +165,8 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
                     mv.px_y = tr->target_px_y;
                     mv.norm_x = tr->norm_x;
                     mv.norm_y = tr->norm_y;
-                    mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
-                    mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
+                    mv.dx = clamp_i16_delta(dx);
+                    mv.dy = clamp_i16_delta(dy);
                     mv.reliable = true;
                     actions.push_back(mv);
                 }
@@ -154,8 +188,8 @@ std::vector<InputAction> InputStateMachine::on_pointer_delta(double dx, double d
         WorkspaceEngine::logical_to_device_coords(
             *cur, cursor_x_, cursor_y_, mv.px_x, mv.px_y, mv.norm_x, mv.norm_y
         );
-        mv.dx = static_cast<int16_t>(std::clamp(std::llround(dx), -32767LL, 32767LL));
-        mv.dy = static_cast<int16_t>(std::clamp(std::llround(dy), -32767LL, 32767LL));
+        mv.dx = clamp_i16_delta(dx);
+        mv.dy = clamp_i16_delta(dy);
         actions.push_back(mv);
     }
 
@@ -167,7 +201,7 @@ std::vector<InputAction> InputStateMachine::on_local_pointer_abs(
     double local_x,
     double local_y
 ) {
-    if (owner_ != ControlOwner::LocalPc) {
+    if (owner_ != ControlOwner::LocalPc || !std::isfinite(local_x) || !std::isfinite(local_y)) {
         return {};
     }
     if (active_screen_id_.empty()) {
@@ -228,15 +262,8 @@ std::vector<InputAction> InputStateMachine::on_scroll(double raw_dx, double raw_
         scroll_rem_y_ = 0.0;
     }
 
-    const double scaled_x = raw_dx * step_scale + scroll_rem_x_;
-    const double scaled_y = raw_dy * step_scale + scroll_rem_y_;
-    const long long trunc_x = static_cast<long long>(std::trunc(scaled_x));
-    const long long trunc_y = static_cast<long long>(std::trunc(scaled_y));
-
-    const long long clamped_x = std::clamp(trunc_x, -32767LL, 32767LL);
-    const long long clamped_y = std::clamp(trunc_y, -32767LL, 32767LL);
-    scroll_rem_x_ = (clamped_x == trunc_x) ? (scaled_x - static_cast<double>(trunc_x)) : 0.0;
-    scroll_rem_y_ = (clamped_y == trunc_y) ? (scaled_y - static_cast<double>(trunc_y)) : 0.0;
+    const long long clamped_x = clamp_scroll_axis(raw_dx, step_scale, scroll_rem_x_);
+    const long long clamped_y = clamp_scroll_axis(raw_dy, step_scale, scroll_rem_y_);
 
     if (clamped_x == 0 && clamped_y == 0) {
         return {};
