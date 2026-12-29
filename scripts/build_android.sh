@@ -20,7 +20,8 @@ echo "==> Running Android unit tests and building Release APK + Play Store AAB..
     ./gradlew testDebugUnitTest assembleRelease bundleRelease --no-daemon
 )
 
-cp android/app/build/outputs/apk/release/app-release.apk "${DIST_DIR}/NethrLink-v9.5.0.apk"
+rm -f "${DIST_DIR}/"*.apk "${DIST_DIR}/"*.aab
+cp android/app/build/outputs/apk/release/app-release.apk "${DIST_DIR}/NethrLink-v9.5.1.apk"
 cp android/app/build/outputs/bundle/release/app-release.aab "${DIST_DIR}/app-release.aab"
 
 echo "==> Android build complete:"
