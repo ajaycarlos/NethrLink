@@ -51,6 +51,8 @@ interface InputDispatchListener {
     fun onReleaseAll()
     fun onClipboardSync(text: String)
     fun onSessionStarted() {}
+    fun onSessionPeerUpdated(peerName: String) {}
+    fun onSessionEnded(reason: String = "") {}
     fun onFileReceived(fileName: String, savedUriString: String, isPaste: Boolean) {}
 }
 
@@ -169,6 +171,7 @@ class NethrClientManager internal constructor(
         get() = bridge.deviceId()
 
     fun startListeners() {
+        manualDisconnect.set(false)
         startUsbAdbServer()
     }
 
@@ -357,6 +360,19 @@ class NethrClientManager internal constructor(
         notifyDisconnectedUi()
     }
 
+    /** Immediately tears down any active wired session when the USB data cable is unplugged. */
+    fun handleUsbCableUnplugged() {
+        val old: ClientSession?
+        synchronized(sessionLock) {
+            old = currentSession
+            currentSession = null
+        }
+        closeSessionResources(old)
+        if (old != null || _uiState.value.connected) {
+            notifyDisconnectedUi("USB cable unplugged — waiting for ADB")
+        }
+    }
+
     /** Exposed for unit tests to bind an ephemeral port (0) and inspect the actual bound port. */
     internal fun activeUsbPort(): Int = usbServerSocket?.localPort ?: -1
 
@@ -460,6 +476,7 @@ class NethrClientManager internal constructor(
     private fun notifyDisconnectedUi(statusMessage: String = "Waiting for USB cable (ADB)") {
         runCatching { listener.onReleaseAll() }
         runCatching { listener.onCursorState(0, 0, false) }
+        runCatching { listener.onSessionEnded(statusMessage) }
         _uiState.value = ConnectionUiState(
             connected = false,
             transportLabel = "Disconnected",
@@ -489,6 +506,7 @@ class NethrClientManager internal constructor(
             }
 
             if (currentSession === session) {
+                manualDisconnect.set(false)
                 runCatching { listener.onSessionStarted() }
                 _uiState.value = ConnectionUiState(
                     connected = true,
@@ -529,6 +547,7 @@ class NethrClientManager internal constructor(
                                     peerName = h.deviceName
                                     if (currentSession === session) {
                                         _uiState.value = _uiState.value.copy(peerName = peerName)
+                                        runCatching { listener.onSessionPeerUpdated(peerName) }
                                     }
                                 }
                             }

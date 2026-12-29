@@ -5,14 +5,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -20,6 +23,8 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.nethrlink.app.MainActivity
 import com.nethrlink.app.R
 import com.nethrlink.app.accessibility.AdbInputBridge
@@ -29,6 +34,7 @@ import com.nethrlink.app.net.NethrClientManager
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.proto.NethrProto
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 class NethrLinkService : Service(), InputDispatchListener {
@@ -36,8 +42,19 @@ class NethrLinkService : Service(), InputDispatchListener {
     companion object {
         const val CHANNEL_ID = "nethrlink_usb_channel"
         const val TRANSFER_CHANNEL_ID = "nethrlink_transfer_channel"
+        private const val OBSOLETE_PORTAL_CHANNEL_ID = "nethrlink_portal_channel"
         const val NOTIF_ID = 1001
         const val ACTION_DISCONNECT = "com.nethrlink.app.ACTION_DISCONNECT"
+        const val EXTRA_FOREGROUND_REQUIRED = "com.nethrlink.app.EXTRA_FOREGROUND_REQUIRED"
+        private const val ACTION_USB_STATE = "android.hardware.usb.action.USB_STATE"
+        private const val EXTRA_USB_CONNECTED = "connected"
+
+        internal fun shouldTearDownOnUsbBroadcast(
+            previousUsbConnected: Boolean?,
+            currentUsbConnected: Boolean,
+            sessionActive: Boolean
+        ): Boolean =
+            (previousUsbConnected == true && !currentUsbConnected) || (sessionActive && !currentUsbConnected)
 
         @Volatile
         private var activeRef: WeakReference<NethrLinkService>? = null
@@ -61,11 +78,16 @@ class NethrLinkService : Service(), InputDispatchListener {
     private val binder = LocalBinder()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inputEpoch = AtomicLong(1L)
+    private val sessionActive = AtomicBoolean(false)
+    private val sessionNotifEpoch = AtomicLong(0L)
     lateinit var clientManager: NethrClientManager
         private set
 
     private var displayManager: DisplayManager? = null
     private var clipboardManager: ClipboardManager? = null
+    private var isBound = false
+    private var lastUsbConnected: Boolean? = null
+    private var usbReceiverRegistered = false
 
     @Volatile
     private var isServiceDestroyed = false
@@ -137,6 +159,22 @@ class NethrLinkService : Service(), InputDispatchListener {
         }
     }
 
+    private val usbStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (isServiceDestroyed || intent?.action != ACTION_USB_STATE) return
+            val connected = intent.getBooleanExtra(EXTRA_USB_CONNECTED, false)
+            val prev = lastUsbConnected
+            lastUsbConnected = connected
+            if (shouldTearDownOnUsbBroadcast(prev, connected, sessionActive.get())) {
+                Log.i("NethrLinkService", "USB cable unplugged (prev=$prev -> now=$connected); tearing down session")
+                if (::clientManager.isInitialized) {
+                    clientManager.handleUsbCableUnplugged()
+                }
+                teardownAfterSessionEnd()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         isServiceDestroyed = false
@@ -150,30 +188,38 @@ class NethrLinkService : Service(), InputDispatchListener {
         clientManager = NethrClientManager(applicationContext, this)
         clientManager.startListeners()
         createNotificationChannel()
-        runCatching {
-            startForeground(NOTIF_ID, buildNotification("Waiting for PC connection..."))
-        }.onFailure {
-            Log.w("NethrLinkService", "startForeground failed", it)
-        }
-        attachOverlayIfPermitted()
+        registerUsbReceiver()
+        // Ensure no stale non-dismissible notification lingers while idle/disconnected.
+        demoteAndDismissNotification()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (isServiceDestroyed) return START_NOT_STICKY
+        val fgRequired = intent?.getBooleanExtra(EXTRA_FOREGROUND_REQUIRED, false) == true
         if (intent?.action == ACTION_DISCONNECT) {
-            if (::clientManager.isInitialized) {
-                clientManager.disconnect()
+            if (fgRequired) {
+                runCatching { startForeground(NOTIF_ID, buildActiveNotification("Disconnecting...")) }
             }
-            updateNotification("Disconnected")
-        } else {
-            runCatching {
-                startForeground(NOTIF_ID, buildNotification("Waiting for PC connection..."))
+            disconnectAndDismissNotification()
+            if (!isBound) {
+                stopSelf()
             }
-            if (::clientManager.isInitialized) {
-                clientManager.startListeners()
-            }
+            return START_NOT_STICKY
         }
-        return START_STICKY
+        if (::clientManager.isInitialized) {
+            clientManager.startListeners()
+        }
+        if (sessionActive.get() || (::clientManager.isInitialized && clientManager.uiState.value.connected)) {
+            val peer = if (::clientManager.isInitialized) clientManager.uiState.value.peerName else ""
+            promoteToActiveForeground(peer)
+        } else if (fgRequired) {
+            // Satisfy startForegroundService contract transiently, then remove immediately while idle.
+            runCatching { startForeground(NOTIF_ID, buildActiveNotification("Waiting for USB cable...")) }
+            demoteAndDismissNotification()
+        } else {
+            demoteAndDismissNotification()
+        }
+        return START_NOT_STICKY
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -184,14 +230,42 @@ class NethrLinkService : Service(), InputDispatchListener {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder = binder
+    override fun onBind(intent: Intent?): IBinder {
+        isBound = true
+        return binder
+    }
+
+    override fun onRebind(intent: Intent?) {
+        isBound = true
+        super.onRebind(intent)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        isBound = false
+        return true
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        if (!sessionActive.get()) {
+            demoteAndDismissNotification()
+            stopSelf()
+        }
+    }
 
     override fun onDestroy() {
         isServiceDestroyed = true
+        sessionActive.set(false)
+        sessionNotifEpoch.incrementAndGet()
         if (activeRef?.get() === this) activeRef = null
+        if (usbReceiverRegistered) {
+            runCatching { unregisterReceiver(usbStateReceiver) }
+            usbReceiverRegistered = false
+        }
         runCatching { clipboardManager?.removePrimaryClipChangedListener(primaryClipListener) }
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         mainHandler.removeCallbacksAndMessages(null)
+        demoteAndDismissNotification()
         if (::clientManager.isInitialized) {
             clientManager.stopAll()
         }
@@ -200,7 +274,78 @@ class NethrLinkService : Service(), InputDispatchListener {
     }
 
     fun attachOverlayIfPermitted() {
-        CursorOverlayController.attachIfPermitted()
+        CursorOverlayController.rebindIfPermitted(applicationContext)
+    }
+
+    fun disconnectFromUi() {
+        disconnectAndDismissNotification()
+    }
+
+    private fun registerUsbReceiver() {
+        if (usbReceiverRegistered) return
+        runCatching {
+            val sticky = ContextCompat.registerReceiver(
+                this,
+                usbStateReceiver,
+                IntentFilter(ACTION_USB_STATE),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            usbReceiverRegistered = true
+            if (sticky != null) {
+                lastUsbConnected = sticky.getBooleanExtra(EXTRA_USB_CONNECTED, false)
+            }
+        }.onFailure {
+            Log.w("NethrLinkService", "Failed to register USB_STATE receiver", it)
+        }
+    }
+
+    private fun disconnectAndDismissNotification() {
+        if (::clientManager.isInitialized) {
+            clientManager.disconnect()
+        }
+        teardownAfterSessionEnd()
+    }
+
+    private fun teardownAfterSessionEnd() {
+        sessionActive.set(false)
+        val epoch = sessionNotifEpoch.incrementAndGet()
+        AdbInputBridge.resetSession()
+        CursorOverlayController.onSessionEnded()
+        val dismiss = Runnable {
+            if (sessionNotifEpoch.get() != epoch || sessionActive.get()) return@Runnable
+            demoteAndDismissNotification()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dismiss.run()
+        } else {
+            mainHandler.post(dismiss)
+        }
+    }
+
+    private fun promoteToActiveForeground(peerName: String) {
+        val text = if (peerName.isNotBlank()) "Connected to $peerName (USB)" else "Connected over USB"
+        val epoch = sessionNotifEpoch.get()
+        val post = Runnable {
+            if (isServiceDestroyed || sessionNotifEpoch.get() != epoch || !sessionActive.get()) return@Runnable
+            runCatching {
+                startForeground(NOTIF_ID, buildActiveNotification(text))
+            }.onFailure {
+                Log.w("NethrLinkService", "startForeground failed during active session", it)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            post.run()
+        } else {
+            mainHandler.post(post)
+        }
+    }
+
+    private fun demoteAndDismissNotification() {
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        runCatching {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIF_ID)
+        }
     }
 
     private fun syncLocalClipboardIfNew(text: String) {
@@ -218,11 +363,24 @@ class NethrLinkService : Service(), InputDispatchListener {
 
     override fun onSessionStarted() {
         inputEpoch.incrementAndGet()
+        sessionActive.set(true)
+        sessionNotifEpoch.incrementAndGet()
         lastRemoteClipboardText = null
         lastRemoteClipboardAtMs = 0L
         lastSyncedLocalClipboard = null
         AdbInputBridge.refreshAvailabilityAsync(force = true)
         CursorOverlayController.resetForNewSession(applicationContext)
+        promoteToActiveForeground("")
+    }
+
+    override fun onSessionPeerUpdated(peerName: String) {
+        if (isServiceDestroyed || !sessionActive.get()) return
+        promoteToActiveForeground(peerName)
+    }
+
+    override fun onSessionEnded(reason: String) {
+        if (isServiceDestroyed) return
+        teardownAfterSessionEnd()
     }
 
     override fun onCursorState(normX: Int, normY: Int, visible: Boolean) {
@@ -353,19 +511,14 @@ class NethrLinkService : Service(), InputDispatchListener {
         }
     }
 
-    private fun updateNotification(text: String) {
-        runCatching {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.notify(NOTIF_ID, buildNotification(text))
-        }
-    }
-
     private fun createNotificationChannel() {
         val ch = NotificationChannel(
             CHANNEL_ID,
             "NethrLink USB Service",
             NotificationManager.IMPORTANCE_LOW
-        )
+        ).apply {
+            setShowBadge(false)
+        }
         val txCh = NotificationChannel(
             TRANSFER_CHANNEL_ID,
             "NethrLink File Transfers",
@@ -374,26 +527,29 @@ class NethrLinkService : Service(), InputDispatchListener {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(ch)
         nm.createNotificationChannel(txCh)
+        runCatching { nm.deleteNotificationChannel(OBSOLETE_PORTAL_CHANNEL_ID) }
     }
 
-    private fun buildNotification(content: String): Notification {
+    private fun buildActiveNotification(content: String): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val discIntent = PendingIntent.getService(
             this,
             1,
             Intent(this, NethrLinkService::class.java).apply { action = ACTION_DISCONNECT },
-            PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("NethrLink")
             .setContentText(content)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openIntent)
             .addAction(0, "Disconnect", discIntent)
             .build()

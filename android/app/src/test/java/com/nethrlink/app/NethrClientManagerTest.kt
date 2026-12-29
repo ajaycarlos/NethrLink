@@ -5,6 +5,7 @@ import com.nethrlink.app.net.InputDispatchListener
 import com.nethrlink.app.net.NethrClientManager
 import com.nethrlink.app.net.PlatformBridge
 import com.nethrlink.app.proto.NethrProto
+import com.nethrlink.app.service.NethrLinkService
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +30,8 @@ class NethrClientManagerTest {
         val buttonEvents = CopyOnWriteArrayList<Pair<Int, Boolean>>()
 
         val sessionStarts = AtomicInteger(0)
+        val sessionEnds = AtomicInteger(0)
+        val peerUpdates = CopyOnWriteArrayList<String>()
         val receivedFiles = CopyOnWriteArrayList<String>()
 
         override fun onCursorState(normX: Int, normY: Int, visible: Boolean) {
@@ -53,6 +56,14 @@ class NethrClientManagerTest {
         override fun onClipboardSync(text: String) = Unit
         override fun onSessionStarted() {
             sessionStarts.incrementAndGet()
+        }
+
+        override fun onSessionPeerUpdated(peerName: String) {
+            peerUpdates.add(peerName)
+        }
+
+        override fun onSessionEnded(reason: String) {
+            sessionEnds.incrementAndGet()
         }
 
         override fun onFileReceived(fileName: String, savedUriString: String, isPaste: Boolean) {
@@ -772,10 +783,64 @@ class NethrClientManagerTest {
                 while (System.currentTimeMillis() < w && listener.releases.get() == 0) {
                     Thread.sleep(15L)
                 }
-                assertTrue(listener.releases.get() >= 1)
+            assertTrue(listener.releases.get() >= 1)
             }
         } finally {
             runCatching { manager.stopAll() }
         }
+    }
+
+    @Test
+    fun usbCableUnplugTearsDownActiveSessionNotifiesListenerAndAllowsReconnect() {
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = TestBridge(), usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                val out = sock.getOutputStream()
+                val hello = NethrProto.serializeHello(NethrProto.HelloPayload(0x1F, "pc-1", "LinuxHost"))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.HELLO, 1L, 100L, hello))
+                out.flush()
+                val w = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w && (!manager.uiState.value.connected || listener.peerUpdates.isEmpty())) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(manager.uiState.value.connected)
+                assertEquals(listOf("LinuxHost"), listener.peerUpdates.toList())
+
+                manager.handleUsbCableUnplugged()
+                assertFalse(manager.uiState.value.connected)
+                assertTrue(listener.sessionEnds.get() >= 1)
+            }
+
+            // Reconnecting after cable plug-back works cleanly without restarting listener
+            Socket("127.0.0.1", port).use { _ ->
+                val w2 = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w2 && !manager.uiState.value.connected) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(manager.uiState.value.connected)
+                assertTrue(listener.sessionStarts.get() >= 2)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
+
+    @Test
+    fun usbBroadcastTeardownPolicyDetectsCableUnplugTransitionsCleanly() {
+        assertTrue(NethrLinkService.shouldTearDownOnUsbBroadcast(previousUsbConnected = true, currentUsbConnected = false, sessionActive = false))
+        assertTrue(NethrLinkService.shouldTearDownOnUsbBroadcast(previousUsbConnected = null, currentUsbConnected = false, sessionActive = true))
+        assertFalse(NethrLinkService.shouldTearDownOnUsbBroadcast(previousUsbConnected = false, currentUsbConnected = false, sessionActive = false))
+        assertFalse(NethrLinkService.shouldTearDownOnUsbBroadcast(previousUsbConnected = false, currentUsbConnected = true, sessionActive = false))
     }
 }
