@@ -65,17 +65,57 @@ object CursorOverlayController {
     private var attachedAtMs: Long = 0L
     private var lastVerifiedEntryLogMs: Long = 0L
     private var accessibilityHostBlocked: Boolean = false
+    private var verifyFailures: Int = 0
+    @Volatile
+    private var unexpectedlyDetached: Boolean = false
+    @Volatile
+    private var intentionalDetach: Boolean = false
 
-    private val verifyVisibilityRunnable = Runnable {
+    private val attachStateListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(v: View) {
+            if (v === cursorView) {
+                unexpectedlyDetached = false
+            }
+        }
+
+        override fun onViewDetachedFromWindow(v: View) {
+            if (v === cursorView && !intentionalDetach) {
+                Log.w(TAG, "Cursor overlay unexpectedly detached by WindowManager; scheduling re-bind")
+                unexpectedlyDetached = true
+                cursorView = null
+                overlayParams = null
+                activeWindowManager = null
+                hostMode = HostMode.NONE
+                attachedA11yRef = null
+                attachedAtMs = 0L
+                smoother.invalidateCommittedLayout()
+                if (serviceActive && smoother.isTargetVisible()) {
+                    mainHandler.post {
+                        if (!serviceActive || !smoother.isTargetVisible()) return@post
+                        val (rx, ry) = smoother.currentRenderPx()
+                        val hotspot = smoother.currentHotspotPx()
+                        ensureBestOverlayHost(
+                            initialX = (rx - hotspot).roundToInt(),
+                            initialY = (ry - hotspot).roundToInt(),
+                            initialVisible = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private val verifyVisibilityRunnable: Runnable = Runnable {
         if (!serviceActive || !smoother.isTargetVisible()) return@Runnable
         val view = cursorView
         val healthy = isViewHealthyForVisibleDisplay(view)
         if (!healthy) {
+            verifyFailures++
             val a11yOk = NethrAccessibilityService.current() != null
             val overlayOk = appContext?.let { Settings.canDrawOverlays(it) } == true
             Log.w(
                 TAG,
-                "Post-entry cursor visibility check failed: host=$hostMode view=${view != null} " +
+                "Post-entry cursor visibility check failed (#$verifyFailures): host=$hostMode view=${view != null} " +
                     "attached=${view?.isAttachedToWindow} shown=${view?.isShown} vis=${view?.visibility} " +
                     "winVis=${view?.windowVisibility} size=${view?.width}x${view?.height} " +
                     "a11y=$a11yOk overlayPerm=$overlayOk; forcing re-attach"
@@ -87,13 +127,18 @@ object CursorOverlayController {
             val prevMode = hostMode
             removeOverlayInternal()
             smoother.invalidateCommittedLayout()
-            if (prevMode == HostMode.ACCESSIBILITY_OVERLAY && overlayOk) {
+            if (OverlayHostPolicy.shouldForceApplicationFallback(prevMode, overlayOk, verifyFailures)) {
                 accessibilityHostBlocked = true
                 attachOverlayInternal(lx, ly, initialVisible = true, forceApplicationOverlay = true)
             } else {
                 ensureBestOverlayHost(initialX = lx, initialY = ly, initialVisible = true)
+                if (verifyFailures == 1) {
+                    mainHandler.removeCallbacks(verifyVisibilityRunnable)
+                    mainHandler.postDelayed(verifyVisibilityRunnable, OverlayHostPolicy.VERIFY_DELAY_MS)
+                }
             }
         } else {
+            verifyFailures = 0
             Log.i(
                 TAG,
                 "Verified cursor visible on RemoteAndroid: host=$hostMode " +
@@ -146,9 +191,21 @@ object CursorOverlayController {
         val setup = Runnable {
             if (!serviceActive || lifecycleGen.get() != gen) return@Runnable
             accessibilityHostBlocked = false
+            verifyFailures = 0
+            unexpectedlyDetached = false
             mainChoreographer = Choreographer.getInstance()
             refreshDisplayBounds()
-            ensureBestOverlayHost(initialVisible = false)
+            if (OverlayHostPolicy.shouldAttachWindowOnIdleChange(smoother.isTargetVisible())) {
+                val (rx, ry) = smoother.currentRenderPx()
+                val hotspot = smoother.currentHotspotPx()
+                ensureBestOverlayHost(
+                    initialX = (rx - hotspot).roundToInt(),
+                    initialY = (ry - hotspot).roundToInt(),
+                    initialVisible = true
+                )
+            } else if (cursorView != null) {
+                removeOverlayInternal()
+            }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) {
             setup.run()
@@ -160,31 +217,57 @@ object CursorOverlayController {
     fun resetForNewSession(context: Context? = null) {
         context?.let { appContext = it.applicationContext }
         if (!serviceActive && appContext != null) {
+            smoother.updateTarget(0, 0, false)
             initialize(appContext!!)
             return
         }
+        // Reset target state synchronously on caller thread so FIFO mainHandler ordering matches incoming packets.
+        smoother.updateTarget(0, 0, false)
         mainHandler.post {
             if (!serviceActive) return@post
             accessibilityHostBlocked = false
+            verifyFailures = 0
+            unexpectedlyDetached = false
             mainDispatchPending.set(false)
             mainChoreographer = mainChoreographer ?: Choreographer.getInstance()
             mainChoreographer?.removeFrameCallback(frameCallback)
+            mainHandler.removeCallbacks(verifyVisibilityRunnable)
             mainHandler.removeCallbacks(frameWatchdogRunnable)
             mainHandler.removeCallbacks(mainDispatchRunnable)
             refreshDisplayBounds()
             smoother.invalidateCommittedLayout()
             frameScheduled.set(false)
-            val wantVisible = smoother.isTargetVisible()
-            val (rx, ry) = smoother.currentRenderPx()
-            val hotspot = smoother.currentHotspotPx()
-            ensureBestOverlayHost(
-                initialX = (rx - hotspot).roundToInt(),
-                initialY = (ry - hotspot).roundToInt(),
-                initialVisible = wantVisible
-            )
-            if (wantVisible) {
+            if (OverlayHostPolicy.shouldAttachWindowOnIdleChange(smoother.isTargetVisible())) {
+                val (rx, ry) = smoother.currentRenderPx()
+                val hotspot = smoother.currentHotspotPx()
+                ensureBestOverlayHost(
+                    initialX = (rx - hotspot).roundToInt(),
+                    initialY = (ry - hotspot).roundToInt(),
+                    initialVisible = true
+                )
                 scheduleNextChoreographerFrameOnMain()
+            } else if (cursorView != null) {
+                removeOverlayInternal()
             }
+        }
+    }
+
+    fun onSessionEnded() {
+        smoother.updateTarget(0, 0, false)
+        mainHandler.post {
+            accessibilityHostBlocked = false
+            verifyFailures = 0
+            unexpectedlyDetached = false
+            mainDispatchPending.set(false)
+            frameScheduled.set(false)
+            mainHandler.removeCallbacks(verifyVisibilityRunnable)
+            mainHandler.removeCallbacks(frameWatchdogRunnable)
+            mainHandler.removeCallbacks(mainDispatchRunnable)
+            mainChoreographer?.removeFrameCallback(frameCallback)
+            if (cursorView != null) {
+                removeOverlayInternal()
+            }
+            smoother.invalidateCommittedLayout()
         }
     }
 
@@ -193,9 +276,12 @@ object CursorOverlayController {
         serviceActive = false
         mainDispatchPending.set(false)
         frameScheduled.set(false)
+        smoother.updateTarget(0, 0, false)
         val cleanup = Runnable {
             if (lifecycleGen.get() != gen) return@Runnable
             accessibilityHostBlocked = false
+            verifyFailures = 0
+            unexpectedlyDetached = false
             mainHandler.removeCallbacks(verifyVisibilityRunnable)
             mainHandler.removeCallbacks(frameWatchdogRunnable)
             mainHandler.removeCallbacks(mainDispatchRunnable)
@@ -214,11 +300,18 @@ object CursorOverlayController {
         mainHandler.post {
             if (!serviceActive) return@post
             accessibilityHostBlocked = false
+            verifyFailures = 0
             val a11y = NethrAccessibilityService.current()
             val desired = resolveDesiredHostMode(a11y != null)
             val a11yInstanceChanged = a11y != null && attachedA11yRef?.get() !== a11y
-            if (desired != hostMode || a11yInstanceChanged) {
-                val wasVisible = smoother.isTargetVisible()
+            if (!smoother.isTargetVisible()) {
+                if (cursorView != null) {
+                    removeOverlayInternal()
+                    smoother.invalidateCommittedLayout()
+                }
+                return@post
+            }
+            if (desired != hostMode || a11yInstanceChanged || !isViewHealthyOrAttaching(cursorView)) {
                 val (rx, ry) = smoother.currentRenderPx()
                 val hotspot = smoother.currentHotspotPx()
                 removeOverlayInternal()
@@ -227,7 +320,7 @@ object CursorOverlayController {
                     attachOverlayInternal(
                         initialX = (rx - hotspot).roundToInt(),
                         initialY = (ry - hotspot).roundToInt(),
-                        initialVisible = wasVisible
+                        initialVisible = true
                     )
                 }
             }
@@ -270,16 +363,44 @@ object CursorOverlayController {
                 )
             }
             mainHandler.removeCallbacks(verifyVisibilityRunnable)
-            mainHandler.postDelayed(verifyVisibilityRunnable, 90L)
+            mainHandler.postDelayed(verifyVisibilityRunnable, OverlayHostPolicy.VERIFY_DELAY_MS)
         }
         requestMainCursorDispatch()
     }
 
     fun attachIfPermitted() {
-        if (!serviceActive) return
+        val ctx = appContext
+        if (ctx != null) {
+            rebindIfPermitted(ctx)
+        }
+    }
+
+    fun rebindIfPermitted(context: Context) {
+        appContext = context.applicationContext
+        if (!serviceActive) {
+            initialize(context)
+            return
+        }
         mainHandler.post {
             if (!serviceActive) return@post
-            ensureBestOverlayHost(initialVisible = false)
+            accessibilityHostBlocked = false
+            verifyFailures = 0
+            refreshDisplayBounds()
+            if (!smoother.isTargetVisible()) {
+                if (cursorView != null) {
+                    removeOverlayInternal()
+                    smoother.invalidateCommittedLayout()
+                }
+                return@post
+            }
+            val (rx, ry) = smoother.currentRenderPx()
+            val hotspot = smoother.currentHotspotPx()
+            ensureBestOverlayHost(
+                initialX = (rx - hotspot).roundToInt(),
+                initialY = (ry - hotspot).roundToInt(),
+                initialVisible = true
+            )
+            scheduleNextChoreographerFrameOnMain()
         }
     }
 
@@ -388,32 +509,44 @@ object CursorOverlayController {
         return hostMode != HostMode.ACCESSIBILITY_OVERLAY || attachedA11yRef?.get() !== a11y
     }
 
-    private fun isViewHealthyOrAttaching(v: CursorOverlayView?): Boolean {
-        if (v == null || v.visibility != View.VISIBLE) return false
-        val ageMs = SystemClock.elapsedRealtime() - attachedAtMs
-        if (ageMs > 350L && (!v.isAttachedToWindow || v.windowToken == null || v.display == null)) {
-            return false
-        }
-        return true
-    }
+    private fun isViewHealthyOrAttaching(v: CursorOverlayView?): Boolean =
+        OverlayHostPolicy.isViewHealthyOrAttaching(
+            hasView = v != null,
+            isVisible = v?.visibility == View.VISIBLE,
+            isAttached = v?.isAttachedToWindow == true,
+            hasWindowToken = v?.windowToken != null,
+            hasDisplay = v?.display != null,
+            attachedAgeMs = SystemClock.elapsedRealtime() - attachedAtMs,
+            unexpectedlyDetached = unexpectedlyDetached
+        )
 
     private fun isViewStaleDetached(): Boolean {
-        val v = cursorView ?: return false
-        return !v.isAttachedToWindow && (SystemClock.elapsedRealtime() - attachedAtMs) > 350L
+        val v = cursorView
+        return OverlayHostPolicy.isViewStaleDetached(
+            hasView = v != null,
+            isAttached = v?.isAttachedToWindow == true,
+            hasWindowToken = v?.windowToken != null,
+            attachedAgeMs = SystemClock.elapsedRealtime() - attachedAtMs,
+            unexpectedlyDetached = unexpectedlyDetached
+        )
     }
 
-    private fun isViewHealthyForVisibleDisplay(v: CursorOverlayView?): Boolean {
-        if (v == null) return false
-        if (!v.isAttachedToWindow || v.windowToken == null || v.display == null) return false
-        if (v.visibility != View.VISIBLE || v.windowVisibility != View.VISIBLE) return false
-        if (v.width <= 0 || v.height <= 0) return false
-        return true
-    }
+    private fun isViewHealthyForVisibleDisplay(v: CursorOverlayView?): Boolean =
+        OverlayHostPolicy.isViewHealthyForVisibleDisplay(
+            hasView = v != null,
+            isAttached = v?.isAttachedToWindow == true,
+            hasWindowToken = v?.windowToken != null,
+            hasDisplay = v?.display != null,
+            isVisible = v?.visibility == View.VISIBLE,
+            windowVisible = v?.windowVisibility == View.VISIBLE,
+            width = v?.width ?: 0,
+            height = v?.height ?: 0,
+            unexpectedlyDetached = unexpectedlyDetached
+        )
 
     private fun resolveDesiredHostMode(a11yRunning: Boolean): HostMode {
-        if (a11yRunning && !accessibilityHostBlocked) return HostMode.ACCESSIBILITY_OVERLAY
-        val ctx = appContext ?: return HostMode.NONE
-        return if (Settings.canDrawOverlays(ctx)) HostMode.APPLICATION_OVERLAY else HostMode.NONE
+        val canDraw = appContext?.let { Settings.canDrawOverlays(it) } == true
+        return OverlayHostPolicy.resolveDesiredHostMode(a11yRunning, accessibilityHostBlocked, canDraw)
     }
 
     private fun ensureBestOverlayHost(
@@ -497,6 +630,7 @@ object CursorOverlayController {
 
         view.visibility = if (initialVisible) View.VISIBLE else View.GONE
         view.alpha = 1.0f
+        view.addOnAttachStateChangeListener(attachStateListener)
         val added = runCatching {
             wm.addView(view, params)
         }.onFailure {
@@ -504,6 +638,7 @@ object CursorOverlayController {
         }.isSuccess
 
         if (added) {
+            unexpectedlyDetached = false
             activeWindowManager = wm
             cursorView = view
             overlayParams = params
@@ -513,7 +648,10 @@ object CursorOverlayController {
             if (initialVisible) {
                 Log.i(TAG, "Attached cursor overlay mode=$desiredMode pos=($initialX,$initialY) size=$sz")
             }
-        } else if (desiredMode == HostMode.ACCESSIBILITY_OVERLAY && Settings.canDrawOverlays(ctx)) {
+        } else {
+            view.removeOnAttachStateChangeListener(attachStateListener)
+        }
+        if (!added && desiredMode == HostMode.ACCESSIBILITY_OVERLAY && Settings.canDrawOverlays(ctx)) {
             // Fallback to APPLICATION_OVERLAY if Accessibility WindowManager rejects addView
             val appCtx = appContext ?: return
             val appWm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
@@ -533,6 +671,7 @@ object CursorOverlayController {
                 gravity = Gravity.TOP or Gravity.LEFT
                 x = initialX
                 y = initialY
+                alpha = 1.0f
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     layoutInDisplayCutoutMode =
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -540,14 +679,19 @@ object CursorOverlayController {
             }
             val fallbackView = CursorOverlayView(appCtx, displayDensity).apply {
                 visibility = if (initialVisible) View.VISIBLE else View.GONE
+                alpha = 1.0f
+                addOnAttachStateChangeListener(attachStateListener)
             }
             if (runCatching { appWm.addView(fallbackView, fallbackParams) }.isSuccess) {
+                unexpectedlyDetached = false
                 activeWindowManager = appWm
                 cursorView = fallbackView
                 overlayParams = fallbackParams
                 hostMode = HostMode.APPLICATION_OVERLAY
                 attachedA11yRef = null
                 attachedAtMs = SystemClock.elapsedRealtime()
+            } else {
+                fallbackView.removeOnAttachStateChangeListener(attachStateListener)
             }
         }
     }
@@ -555,12 +699,20 @@ object CursorOverlayController {
     private fun removeOverlayInternal() {
         val view = cursorView
         val wm = activeWindowManager
-        if (view != null && wm != null) {
-            if (view.isAttachedToWindow) {
-                runCatching { wm.removeViewImmediate(view) }
-            } else {
-                runCatching { wm.removeView(view) }
+        intentionalDetach = true
+        try {
+            if (view != null) {
+                view.removeOnAttachStateChangeListener(attachStateListener)
             }
+            if (view != null && wm != null) {
+                if (view.isAttachedToWindow) {
+                    runCatching { wm.removeViewImmediate(view) }
+                } else {
+                    runCatching { wm.removeView(view) }
+                }
+            }
+        } finally {
+            intentionalDetach = false
         }
         cursorView = null
         overlayParams = null
@@ -568,6 +720,7 @@ object CursorOverlayController {
         hostMode = HostMode.NONE
         attachedA11yRef = null
         attachedAtMs = 0L
+        unexpectedlyDetached = false
     }
 
     private fun refreshDisplayBounds(

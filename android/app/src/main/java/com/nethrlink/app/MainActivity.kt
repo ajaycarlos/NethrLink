@@ -1,6 +1,7 @@
 package com.nethrlink.app
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,7 +10,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -42,6 +45,19 @@ class MainActivity : ComponentActivity() {
     private val fallbackConn = MutableStateFlow(ConnectionUiState())
     private val fallbackTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
     private val pendingShareUris = mutableListOf<Uri>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var appOpsManager: AppOpsManager? = null
+    private var overlayOpWatcherRegistered = false
+
+    private val overlayRecheckRunnable = Runnable {
+        refreshPermissionsAndOverlay()
+    }
+
+    private val overlayOpListener = AppOpsManager.OnOpChangedListener { op, pkg ->
+        if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) {
+            mainHandler.post { refreshPermissionsAndOverlay() }
+        }
+    }
 
     private val notifPermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -60,6 +76,7 @@ class MainActivity : ComponentActivity() {
             val b = binder as? NethrLinkService.LocalBinder ?: return
             val svc = b.getService()
             linkService = svc
+            refreshPermissionsAndOverlay()
             if (pendingShareUris.isNotEmpty()) {
                 val batch = pendingShareUris.toList()
                 pendingShareUris.clear()
@@ -119,8 +136,14 @@ class MainActivity : ComponentActivity() {
         }
 
         val svcIntent = Intent(this, NethrLinkService::class.java)
-        runCatching { ContextCompat.startForegroundService(this, svcIntent) }
+        runCatching { startService(svcIntent) }.recoverCatching {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(svcIntent).putExtra(NethrLinkService.EXTRA_FOREGROUND_REQUIRED, true)
+            )
+        }
         runCatching { bindService(svcIntent, serviceConn, Context.BIND_AUTO_CREATE) }
+        appOpsManager = getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
         handleIncomingShareIntent(intent)
 
         val prefs = getSharedPreferences("nethrlink_prefs", Context.MODE_PRIVATE)
@@ -157,7 +180,7 @@ class MainActivity : ComponentActivity() {
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
                 val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
 
-                LaunchedEffect(hasOverlay, effectiveHasAccessibility) {
+                LaunchedEffect(hasOverlay, effectiveHasAccessibility, linkService) {
                     if (hasOverlay || effectiveHasAccessibility) {
                         linkService?.attachOverlayIfPermitted()
                     }
@@ -189,7 +212,7 @@ class MainActivity : ComponentActivity() {
                         onRequestAccessibility = requestA11yFn,
                         onOpenAppInfo = openAppInfoFn,
                         onDisconnect = {
-                            linkService?.clientManager?.disconnect()
+                            linkService?.disconnectFromUi()
                         },
                         onSendFiles = {
                             filePickerLauncher.launch(arrayOf("*/*"))
@@ -209,17 +232,62 @@ class MainActivity : ComponentActivity() {
         handleIncomingShareIntent(intent)
     }
 
-    override fun onResume() {
-        super.onResume()
-        hasOverlay = Settings.canDrawOverlays(this)
-        hasAccessibility = NethrAccessibilityService.isRunning()
-        accessibilityEnabledInSettings = NethrAccessibilityService.isEnabledInSettings(this)
-        if (hasOverlay || hasAccessibility) {
+    private fun refreshPermissionsAndOverlay() {
+        val overlayNow = Settings.canDrawOverlays(this)
+        val a11yNow = NethrAccessibilityService.isRunning()
+        val a11yEnabled = NethrAccessibilityService.isEnabledInSettings(this)
+        hasOverlay = overlayNow
+        hasAccessibility = a11yNow
+        accessibilityEnabledInSettings = a11yEnabled
+        if (overlayNow || a11yNow) {
             linkService?.attachOverlayIfPermitted()
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!overlayOpWatcherRegistered) {
+            runCatching {
+                appOpsManager?.startWatchingMode(
+                    AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                    packageName,
+                    overlayOpListener
+                )
+                overlayOpWatcherRegistered = true
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionsAndOverlay()
+        // Android 10 AppOps overlay toggle can propagate slightly after onResume(); re-check once after 280ms.
+        mainHandler.removeCallbacks(overlayRecheckRunnable)
+        mainHandler.postDelayed(overlayRecheckRunnable, 280L)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            refreshPermissionsAndOverlay()
+        }
+    }
+
+    override fun onPause() {
+        mainHandler.removeCallbacks(overlayRecheckRunnable)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        if (overlayOpWatcherRegistered) {
+            runCatching { appOpsManager?.stopWatchingMode(overlayOpListener) }
+            overlayOpWatcherRegistered = false
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacks(overlayRecheckRunnable)
         runCatching { unbindService(serviceConn) }
         super.onDestroy()
     }
