@@ -12,6 +12,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <functional>
 #include <map>
 #include <memory>
@@ -50,6 +51,9 @@ private:
     void save_prefs();
     void load_prefs();
     void ensure_screen_attached(const std::string& device_id);
+    std::string serial_for_adb_device(const std::string& device_id) const;
+    void launch_bg_worker(std::function<void()> fn);
+    void wait_bg_workers();
     void log_verbose(const char* fmt, ...) const;
     void log_startup_error(const char* fmt, ...) const;
 
@@ -92,6 +96,10 @@ private:
 
     std::mutex task_mtx_;
     std::vector<std::function<void()>> pending_tasks_;
+
+    std::mutex bg_workers_mtx_;
+    std::condition_variable bg_workers_cv_;
+    size_t active_bg_workers_ = 0;
 
     std::atomic<bool> quit_requested_{false};
     bool window_visible_ = true;

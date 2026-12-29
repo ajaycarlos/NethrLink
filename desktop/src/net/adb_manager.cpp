@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <sstream>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -28,8 +29,56 @@ namespace nethrlink::desktop {
 
 namespace {
 
-std::string run_command_capture(const std::string& cmd, int& exit_code, const std::atomic<bool>* running_flag = nullptr) {
+constexpr const char* kDaemonLaunchShell =
+    "pkg=$(pm path com.nethrlink.app 2>/dev/null | head -n1 | cut -d: -f2); "
+    "if [ -n \"$pkg\" ]; then "
+    "pkill -f 'com.nethrlink.app.accessibility.NethrInputDaemon$' 2>/dev/null || true; "
+    "CLASSPATH=\"$pkg\" setsid app_process / com.nethrlink.app.accessibility.NethrInputDaemon --ensure-v2 "
+    "</dev/null >/dev/null 2>&1 & sleep 0.35; fi";
+
+bool is_valid_adb_serial(const std::string& s) noexcept {
+    if (s.empty() || s.front() == '-') return false;
+    for (unsigned char c : s) {
+        if (c <= 0x20 || c == 0x7f) return false;
+    }
+    return true;
+}
+
+#ifdef _WIN32
+void append_win32_arg(std::string& cmdline, const std::string& arg) {
+    if (!cmdline.empty()) cmdline.push_back(' ');
+    const bool need_quotes = arg.empty() || arg.find_first_of(" \t\n\v\"") != std::string::npos;
+    if (!need_quotes) {
+        cmdline += arg;
+        return;
+    }
+    cmdline.push_back('"');
+    size_t backslashes = 0;
+    for (char ch : arg) {
+        if (ch == '\\') {
+            ++backslashes;
+        } else if (ch == '"') {
+            cmdline.append(backslashes * 2 + 1, '\\');
+            cmdline.push_back('"');
+            backslashes = 0;
+        } else {
+            cmdline.append(backslashes, '\\');
+            cmdline.push_back(ch);
+            backslashes = 0;
+        }
+    }
+    cmdline.append(backslashes * 2, '\\');
+    cmdline.push_back('"');
+}
+#endif
+
+std::string run_process_capture(
+    const std::vector<std::string>& argv,
+    int& exit_code,
+    const std::atomic<bool>* running_flag = nullptr
+) {
     exit_code = -1;
+    if (argv.empty() || argv[0].empty()) return {};
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
@@ -46,8 +95,12 @@ std::string run_command_capture(const std::string& cmd, int& exit_code, const st
     si.hStdOutput = write_pipe;
     si.hStdError = write_pipe;
 
+    std::string mutable_cmd;
+    for (const auto& a : argv) {
+        append_win32_arg(mutable_cmd, a);
+    }
+
     PROCESS_INFORMATION pi{};
-    std::string mutable_cmd = "cmd.exe /c " + cmd;
     BOOL ok = CreateProcessA(
         nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE,
         CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi
@@ -60,11 +113,40 @@ std::string run_command_capture(const std::string& cmd, int& exit_code, const st
 
     std::string out;
     char buf[512];
-    DWORD bytes_read = 0;
-    while (ReadFile(read_pipe, buf, sizeof(buf), &bytes_read, nullptr) && bytes_read > 0) {
-        out.append(buf, bytes_read);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(4000);
+    bool timed_out = false;
+    while (true) {
+        DWORD avail = 0;
+        if (PeekNamedPipe(read_pipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+            DWORD bytes_read = 0;
+            if (ReadFile(read_pipe, buf, sizeof(buf), &bytes_read, nullptr) && bytes_read > 0) {
+                out.append(buf, bytes_read);
+                continue;
+            }
+        }
+        DWORD wr = WaitForSingleObject(pi.hProcess, 50);
+        if (wr == WAIT_OBJECT_0) {
+            while (PeekNamedPipe(read_pipe, nullptr, 0, nullptr, &avail, nullptr) && avail > 0) {
+                DWORD bytes_read = 0;
+                if (!ReadFile(read_pipe, buf, sizeof(buf), &bytes_read, nullptr) || bytes_read == 0) break;
+                out.append(buf, bytes_read);
+            }
+            break;
+        }
+        if ((running_flag && !running_flag->load()) || std::chrono::steady_clock::now() >= deadline) {
+            timed_out = true;
+            break;
+        }
     }
-    WaitForSingleObject(pi.hProcess, 4000);
+    if (timed_out) {
+        TerminateProcess(pi.hProcess, 1);
+        WaitForSingleObject(pi.hProcess, 500);
+        exit_code = -2;
+        CloseHandle(pi.hProcess);
+        CloseHandle(pi.hThread);
+        CloseHandle(read_pipe);
+        return out + "\n[timeout after 4000ms]";
+    }
     DWORD code = 0;
     if (GetExitCodeProcess(pi.hProcess, &code)) {
         exit_code = static_cast<int>(code);
@@ -74,6 +156,13 @@ std::string run_command_capture(const std::string& cmd, int& exit_code, const st
     CloseHandle(read_pipe);
     return out;
 #else
+    std::vector<char*> exec_argv;
+    exec_argv.reserve(argv.size() + 1);
+    for (const auto& a : argv) {
+        exec_argv.push_back(const_cast<char*>(a.c_str()));
+    }
+    exec_argv.push_back(nullptr);
+
     int pipefd[2]{-1, -1};
     if (::pipe(pipefd) != 0) return {};
 
@@ -108,7 +197,7 @@ std::string run_command_capture(const std::string& cmd, int& exit_code, const st
                 ::close(fd);
             }
         }
-        ::execl("/bin/sh", "sh", "-c", cmd.c_str(), static_cast<char*>(nullptr));
+        ::execvp(exec_argv[0], exec_argv.data());
         ::_exit(127);
     }
 
@@ -138,8 +227,7 @@ std::string run_command_capture(const std::string& cmd, int& exit_code, const st
                 break;
             }
         } else if (pr == 0) {
-            timed_out = true;
-            break;
+            continue;
         } else if (errno != EINTR) {
             break;
         }
@@ -160,10 +248,6 @@ std::string run_command_capture(const std::string& cmd, int& exit_code, const st
     }
     return out;
 #endif
-}
-
-std::string quote_path(const std::string& p) {
-    return "\"" + p + "\"";
 }
 
 } // namespace
@@ -217,11 +301,20 @@ void AdbManager::trigger_scan_now() {
 }
 
 bool AdbManager::forward_device(const std::string& serial, uint16_t local_port, uint16_t remote_port) {
+    if (!is_valid_adb_serial(serial)) return false;
     int code = -1;
-    std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
-                      " forward tcp:" + std::to_string(local_port) +
-                      " tcp:" + std::to_string(remote_port);
-    std::string out = run_command_capture(cmd, code);
+    std::string out = run_process_capture(
+        {
+            adb_path_,
+            "-s",
+            serial,
+            "forward",
+            "tcp:" + std::to_string(local_port),
+            "tcp:" + std::to_string(remote_port),
+        },
+        code,
+        &running_
+    );
     if (code != 0) {
         std::fprintf(stderr, "[NethrLink][ADB] forward failed (code=%d): %s\n", code, out.c_str());
     }
@@ -229,28 +322,36 @@ bool AdbManager::forward_device(const std::string& serial, uint16_t local_port, 
 }
 
 bool AdbManager::remove_forward(const std::string& serial, uint16_t local_port) {
+    if (!is_valid_adb_serial(serial)) return false;
     int code = -1;
-    std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
-                      " forward --remove tcp:" + std::to_string(local_port);
-    run_command_capture(cmd, code);
+    run_process_capture(
+        {
+            adb_path_,
+            "-s",
+            serial,
+            "forward",
+            "--remove",
+            "tcp:" + std::to_string(local_port),
+        },
+        code
+    );
     return code == 0;
 }
 
 void AdbManager::ensure_input_daemon(const std::string& serial) {
+    if (!is_valid_adb_serial(serial)) return;
     int code = -1;
     // Launch NethrInputDaemon detached under ADB shell (port 55129); --ensure-v2 upgrades any legacy daemon.
-    std::string cmd = quote_path(adb_path_) + " -s " + quote_path(serial) +
-        " shell \"pkg=\\$(pm path com.nethrlink.app 2>/dev/null | head -n1 | cut -d: -f2); "
-        "if [ -n \\\"\\$pkg\\\" ]; then "
-        "pkill -f 'com.nethrlink.app.accessibility.NethrInputDaemon$' 2>/dev/null || true; "
-        "CLASSPATH=\\\"\\$pkg\\\" setsid app_process / com.nethrlink.app.accessibility.NethrInputDaemon --ensure-v2 "
-        "</dev/null >/dev/null 2>&1 & sleep 0.35; fi\"";
-    run_command_capture(cmd, code, &running_);
+    run_process_capture(
+        {adb_path_, "-s", serial, "shell", kDaemonLaunchShell},
+        code,
+        &running_
+    );
 }
 
 std::vector<ManagedDevice> AdbManager::query_devices() {
     int code = -1;
-    std::string output = run_command_capture(quote_path(adb_path_) + " devices -l", code, &running_);
+    std::string output = run_process_capture({adb_path_, "devices", "-l"}, code, &running_);
     if (code != 0) {
         adb_available_.store(false);
         return {};

@@ -17,6 +17,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 using socklen_t_nl = int;
+using native_socket_t = SOCKET;
 #define CLOSE_SOCKET(s) closesocket(static_cast<SOCKET>(s))
 #define SHUTDOWN_SOCKET(s) ::shutdown(static_cast<SOCKET>(s), SD_BOTH)
 #else
@@ -29,6 +30,7 @@ using socklen_t_nl = int;
 #include <sys/socket.h>
 #include <unistd.h>
 using socklen_t_nl = socklen_t;
+using native_socket_t = int;
 #define CLOSE_SOCKET(s) ::close(static_cast<int>(s))
 #define SHUTDOWN_SOCKET(s) ::shutdown(static_cast<int>(s), SHUT_RDWR)
 #endif
@@ -258,6 +260,23 @@ void UsbTransportServer::stop() {
     disconnect_all();
 
     if (hb_thread_.joinable()) hb_thread_.join();
+    {
+        std::unique_lock<std::mutex> lk(workers_mtx_);
+        workers_cv_.wait(lk, [this]() { return active_workers_ == 0; });
+    }
+}
+
+void UsbTransportServer::begin_worker() {
+    std::lock_guard<std::mutex> lk(workers_mtx_);
+    ++active_workers_;
+}
+
+void UsbTransportServer::end_worker() {
+    {
+        std::lock_guard<std::mutex> lk(workers_mtx_);
+        if (active_workers_ > 0) --active_workers_;
+    }
+    workers_cv_.notify_all();
 }
 
 bool UsbTransportServer::connect_adb_forwarded(const std::string& serial, const std::string& name, uint16_t local_port) {
@@ -267,7 +286,7 @@ bool UsbTransportServer::connect_adb_forwarded(const std::string& serial, const 
     set_fd_cloexec(sock);
 
     int nodelay = 1;
-    setsockopt(static_cast<int>(sock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+    setsockopt(static_cast<native_socket_t>(sock), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
     set_low_delay_tos(sock);
     enable_tcp_keepalive(sock);
 
@@ -296,10 +315,40 @@ bool UsbTransportServer::connect_adb_forwarded(const std::string& serial, const 
     }
     if (flags >= 0) ::fcntl(static_cast<int>(sock), F_SETFL, flags);
 #else
-    if (::connect(static_cast<int>(sock), reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+    u_long nonblocking = 1;
+    if (ioctlsocket(static_cast<SOCKET>(sock), FIONBIO, &nonblocking) != 0) {
         CLOSE_SOCKET(sock);
         return false;
     }
+    int rc = ::connect(static_cast<SOCKET>(sock), reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    if (rc != 0) {
+        int werr = WSAGetLastError();
+        if (werr != WSAEWOULDBLOCK && werr != WSAEINPROGRESS) {
+            CLOSE_SOCKET(sock);
+            return false;
+        }
+        fd_set wfds;
+        fd_set efds;
+        FD_ZERO(&wfds);
+        FD_ZERO(&efds);
+        FD_SET(static_cast<SOCKET>(sock), &wfds);
+        FD_SET(static_cast<SOCKET>(sock), &efds);
+        timeval tv{};
+        tv.tv_sec = 3;
+        tv.tv_usec = 0;
+        int sel = ::select(0, nullptr, &wfds, &efds, &tv);
+        int so_err = 0;
+        int slen = sizeof(so_err);
+        if (sel <= 0 ||
+            !FD_ISSET(static_cast<SOCKET>(sock), &wfds) ||
+            ::getsockopt(static_cast<SOCKET>(sock), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &slen) != 0 ||
+            so_err != 0) {
+            CLOSE_SOCKET(sock);
+            return false;
+        }
+    }
+    nonblocking = 0;
+    ioctlsocket(static_cast<SOCKET>(sock), FIONBIO, &nonblocking);
 #endif
 
     auto session = std::make_shared<PeerSession>();
@@ -320,7 +369,22 @@ bool UsbTransportServer::connect_adb_forwarded(const std::string& serial, const 
         shutdown_and_close_sock(old_session->tcp_sock);
     }
 
-    std::thread(&UsbTransportServer::handle_tcp_client, this, session).detach();
+    begin_worker();
+    try {
+        std::thread([this, session = std::move(session)]() mutable {
+            struct WorkerScope {
+                UsbTransportServer* srv;
+                ~WorkerScope() { srv->end_worker(); }
+            } scope{this};
+            handle_tcp_client(std::move(session));
+        }).detach();
+    } catch (...) {
+        end_worker();
+        if (session && session->tcp_sock >= 0) {
+            shutdown_and_close_sock(session->tcp_sock);
+        }
+        return false;
+    }
     return true;
 }
 
@@ -480,8 +544,14 @@ uint32_t UsbTransportServer::send_file(const std::string& device_id, const std::
         });
     }
 
-    std::thread([this, sess, tx, flags]() {
-        constexpr uint32_t kChunkSize = 8192;
+    begin_worker();
+    try {
+        std::thread([this, sess, tx, flags]() {
+            struct WorkerScope {
+                UsbTransportServer* srv;
+                ~WorkerScope() { srv->end_worker(); }
+            } scope{this};
+            constexpr uint32_t kChunkSize = 8192;
         std::ifstream ifs(tx->local_path, std::ios::binary);
         if (!ifs) {
             if (callbacks_.on_file_transfer_updated) {
@@ -611,7 +681,12 @@ uint32_t UsbTransportServer::send_file(const std::string& device_id, const std::
             std::lock_guard<std::mutex> lk(transfers_mtx_);
             outgoing_transfers_.erase(tx->transfer_id);
         }
-    }).detach();
+        }).detach();
+    } catch (...) {
+        end_worker();
+        std::lock_guard<std::mutex> lk(transfers_mtx_);
+        outgoing_transfers_.erase(tx->transfer_id);
+    }
 
     return tid;
 }
@@ -652,6 +727,7 @@ bool UsbTransportServer::send_tcp_packet(
     uint32_t seq = session->tx_seq++;
     uint64_t ts = now_us();
     auto wire = proto::encode_packet(type, seq, ts, payload, 0);
+    if (wire.empty()) return false;
     return send_all_tcp(session->tcp_sock, wire);
 }
 
@@ -688,7 +764,7 @@ void UsbTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session)
             continue;
         }
         int n = ::recv(
-            static_cast<int>(session->tcp_sock),
+            static_cast<native_socket_t>(session->tcp_sock),
             reinterpret_cast<char*>(rx_buf.data()),
             static_cast<int>(rx_buf.size()),
             0

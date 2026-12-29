@@ -6,6 +6,7 @@
 #include "nethrlink/state_machine.hpp"
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <fstream>
 #include <functional>
@@ -92,6 +93,8 @@ private:
     void process_packet(const std::shared_ptr<PeerSession>& session, const proto::Packet& pkt);
     void close_session(const std::string& device_id);
     void close_session_if_match(const std::shared_ptr<PeerSession>& session);
+    void begin_worker();
+    void end_worker();
 
     std::atomic<bool> running_{false};
     UsbTransportCallbacks callbacks_;
@@ -103,6 +106,10 @@ private:
 
     std::mutex sessions_mtx_;
     std::map<std::string, std::shared_ptr<PeerSession>> sessions_;
+
+    std::mutex workers_mtx_;
+    std::condition_variable workers_cv_;
+    size_t active_workers_ = 0;
 
     std::thread hb_thread_;
 };

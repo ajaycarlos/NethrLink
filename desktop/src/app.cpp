@@ -368,6 +368,50 @@ void DesktopApp::handle_input_actions(const std::vector<InputAction>& actions) {
     }
 }
 
+std::string DesktopApp::serial_for_adb_device(const std::string& device_id) const {
+    for (const auto& d : devices_) {
+        if (d.id == device_id && d.transport == TransportType::UsbAdb && !d.address.empty()) {
+            return d.address;
+        }
+    }
+    if (device_id.rfind("adb:", 0) == 0 && device_id.size() > 4) {
+        return device_id.substr(4);
+    }
+    return {};
+}
+
+void DesktopApp::launch_bg_worker(std::function<void()> fn) {
+    {
+        std::lock_guard<std::mutex> lk(bg_workers_mtx_);
+        if (quit_requested_.load()) return;
+        ++active_bg_workers_;
+    }
+    try {
+        std::thread([this, f = std::move(fn)]() mutable {
+            try {
+                f();
+            } catch (...) {
+            }
+            {
+                std::lock_guard<std::mutex> lk(bg_workers_mtx_);
+                if (active_bg_workers_ > 0) --active_bg_workers_;
+            }
+            bg_workers_cv_.notify_all();
+        }).detach();
+    } catch (...) {
+        {
+            std::lock_guard<std::mutex> lk(bg_workers_mtx_);
+            if (active_bg_workers_ > 0) --active_bg_workers_;
+        }
+        bg_workers_cv_.notify_all();
+    }
+}
+
+void DesktopApp::wait_bg_workers() {
+    std::unique_lock<std::mutex> lk(bg_workers_mtx_);
+    bg_workers_cv_.wait(lk, [this]() { return active_bg_workers_ == 0; });
+}
+
 void DesktopApp::connect_adb_device(const std::string& device_id) {
     for (auto& d : devices_) {
         if (d.id == device_id && d.transport == TransportType::UsbAdb && !d.connected && !d.connecting) {
@@ -383,14 +427,14 @@ void DesktopApp::connect_adb_device(const std::string& device_id) {
             std::string serial = d.address;
             std::string name = d.name;
             log_verbose("Connecting ADB device %s (%s) on local port %u", device_id.c_str(), name.c_str(), local_port);
-            std::thread([this, serial, name, local_port, prev_port, device_id]() {
+            launch_bg_worker([this, serial, name, local_port, prev_port, device_id]() {
                 if (prev_port > 0) {
                     adb_.remove_forward(serial, prev_port);
                 }
                 bool fwd = adb_.forward_device(serial, local_port, 55123);
                 bool tcp_ok = fwd && net_.connect_adb_forwarded(serial, name, local_port);
                 if (tcp_ok) {
-                    std::thread([this, serial]() { adb_.ensure_input_daemon(serial); }).detach();
+                    launch_bg_worker([this, serial]() { adb_.ensure_input_daemon(serial); });
                 }
                 log_verbose("ADB connect thread %s: forward=%s tcp=%s", device_id.c_str(), fwd ? "ok" : "fail", tcp_ok ? "ok" : "fail");
                 if (!tcp_ok) {
@@ -400,7 +444,11 @@ void DesktopApp::connect_adb_device(const std::string& device_id) {
                     std::string err = !fwd
                         ? "ADB forward failed (check USB cable & debugging)"
                         : "TCP connect failed — open NethrLink on Android";
-                    enqueue_ui_task([this, device_id, err]() {
+                    enqueue_ui_task([this, device_id, local_port, err]() {
+                        if (auto it = adb_forwarded_ports_.find(device_id);
+                            it != adb_forwarded_ports_.end() && it->second == local_port) {
+                            adb_forwarded_ports_.erase(it);
+                        }
                         for (auto& item : devices_) {
                             if (item.id == device_id) {
                                 item.connecting = false;
@@ -410,7 +458,7 @@ void DesktopApp::connect_adb_device(const std::string& device_id) {
                         }
                     });
                 }
-            }).detach();
+            });
             break;
         }
     }
@@ -419,17 +467,11 @@ void DesktopApp::connect_adb_device(const std::string& device_id) {
 void DesktopApp::disconnect_device(const std::string& device_id) {
     net_.disconnect_device(device_id);
     if (auto it = adb_forwarded_ports_.find(device_id); it != adb_forwarded_ports_.end()) {
-        std::string serial;
-        for (const auto& d : devices_) {
-            if (d.id == device_id && d.transport == TransportType::UsbAdb) {
-                serial = d.address;
-                break;
-            }
-        }
+        std::string serial = serial_for_adb_device(device_id);
         uint16_t port = it->second;
         adb_forwarded_ports_.erase(it);
         if (!serial.empty()) {
-            std::thread([this, serial, port]() { adb_.remove_forward(serial, port); }).detach();
+            launch_bg_worker([this, serial, port]() { adb_.remove_forward(serial, port); });
         }
     }
     if (auto* sn = workspace_.find_screen(device_id)) {
@@ -853,10 +895,24 @@ int DesktopApp::run() {
     // Start ADB polling
     adb_.start([this](std::vector<ManagedDevice> usb_list) {
         enqueue_ui_task([this, usb_list = std::move(usb_list)]() {
+            std::vector<std::string> vanished_active;
+            for (const auto& existing : devices_) {
+                if (!existing.connected && !existing.connecting) continue;
+                bool still_ready = false;
+                for (const auto& usb : usb_list) {
+                    if (usb.id == existing.id && usb.adb_status == AdbDeviceStatus::Ready) {
+                        still_ready = true;
+                        break;
+                    }
+                }
+                if (!still_ready) {
+                    vanished_active.push_back(existing.id);
+                }
+            }
             std::vector<ManagedDevice> merged;
             for (auto usb : usb_list) {
                 for (const auto& existing : devices_) {
-                    if (existing.id == usb.id) {
+                    if (existing.id == usb.id && usb.adb_status == AdbDeviceStatus::Ready) {
                         usb.connected = existing.connected;
                         usb.connecting = existing.connecting;
                         usb.width_px = existing.width_px;
@@ -874,6 +930,9 @@ int DesktopApp::run() {
                 merged.push_back(std::move(usb));
             }
             devices_ = std::move(merged);
+            for (const auto& vanished_id : vanished_active) {
+                disconnect_device(vanished_id);
+            }
             update_tray_indicator();
         });
     });
@@ -1135,21 +1194,21 @@ int DesktopApp::run() {
     }
 
     // Remove the tray icon immediately on Quit before slower network/ADB teardown.
+    quit_requested_.store(true);
     tray_->shutdown();
     input_hook_->shutdown();
     save_layout();
     save_prefs();
     for (const auto& [did, port] : adb_forwarded_ports_) {
-        for (const auto& d : devices_) {
-            if (d.id == did && d.transport == TransportType::UsbAdb) {
-                adb_.remove_forward(d.address, port);
-                break;
-            }
+        std::string serial = serial_for_adb_device(did);
+        if (!serial.empty()) {
+            adb_.remove_forward(serial, port);
         }
     }
     adb_forwarded_ports_.clear();
     adb_.stop();
     net_.stop();
+    wait_bg_workers();
     single_instance_.release();
 
     ImGui_ImplOpenGL3_Shutdown();

@@ -391,7 +391,7 @@ void render_onboarding_modal(
     bool& open,
     bool adb_available,
     const std::string& copy_feedback,
-    AppConfig& config,
+    [[maybe_unused]] AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions
 ) {
