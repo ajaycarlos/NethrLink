@@ -50,7 +50,7 @@ class CursorMotionSmoother(
         synchronized(lock) {
             screenWidth = widthPx.coerceAtLeast(2)
             screenHeight = heightPx.coerceAtLeast(2)
-            density = displayDensity.coerceAtLeast(1f)
+            density = if (displayDensity.isFinite()) displayDensity.coerceAtLeast(1f) else 1f
             hotspotPx = 1.5f * density
             val maxX = (screenWidth - 1).toFloat()
             val maxY = (screenHeight - 1).toFloat()
@@ -148,11 +148,12 @@ class CursorMotionSmoother(
             val dy = targetPxY - renderPxY
             val dist = hypot(dx.toDouble(), dy.toDouble()).toFloat()
 
-            if (dist > snapJumpThresholdPx || dist <= settleEpsilonPx || tauSec <= 0f) {
+            val safeTau = if (tauSec.isFinite()) tauSec else 0f
+            if (dist > snapJumpThresholdPx || dist <= settleEpsilonPx || safeTau <= 0f) {
                 renderPxX = targetPxX
                 renderPxY = targetPxY
             } else {
-                val alpha = (1.0 - exp((-dtSec / tauSec).toDouble())).toFloat().coerceIn(0.15f, 1.0f)
+                val alpha = (1.0 - exp((-dtSec / safeTau).toDouble())).toFloat().coerceIn(0.15f, 1.0f)
                 renderPxX += dx * alpha
                 renderPxY += dy * alpha
             }

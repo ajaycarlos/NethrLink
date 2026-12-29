@@ -60,7 +60,26 @@ object FileTransferHelper {
         return if (clean.isBlank() || clean == "." || clean == "..") "nethrlink_file" else clean
     }
 
+    internal fun isPathInsideRoots(candidatePath: String, blockedRoots: Iterable<String>): Boolean {
+        val resolved = runCatching { File(candidatePath).canonicalPath }.getOrNull() ?: return true
+        return blockedRoots.any { root ->
+            val cleanRoot = runCatching { File(root).canonicalPath }.getOrNull() ?: return@any false
+            val prefix = if (cleanRoot.endsWith(File.separator)) cleanRoot else cleanRoot + File.separator
+            resolved == cleanRoot || resolved.startsWith(prefix)
+        }
+    }
+
     fun readOutgoingFileSource(context: Context, uri: Uri): OutgoingFileSource? {
+        if ("file".equals(uri.scheme, ignoreCase = true)) {
+            val rawPath = uri.path
+            if (rawPath.isNullOrBlank()) return null
+            val blockedRoots = listOfNotNull(
+                context.dataDir?.absolutePath,
+                context.filesDir?.absolutePath,
+                context.cacheDir?.absolutePath
+            )
+            if (isPathInsideRoots(rawPath, blockedRoots)) return null
+        }
         val resolver = context.contentResolver
         var displayName: String? = null
         var size = -1L

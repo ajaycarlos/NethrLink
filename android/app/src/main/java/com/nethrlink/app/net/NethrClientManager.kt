@@ -616,6 +616,25 @@ class NethrClientManager internal constructor(
             }
             NethrProto.MsgType.FILE_OFFER -> {
                 NethrProto.deserializeFileOffer(payload)?.let { offer ->
+                    if (offer.fileSize < 0L) {
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    offer.transferId,
+                                    NethrProto.FileAckStatus.ERROR,
+                                    0L,
+                                    "Invalid file size"
+                                )
+                            )
+                        )
+                        return
+                    }
+                    incomingTransfers.remove(offer.transferId)?.let { prev ->
+                        runCatching { prev.sink.abort() }
+                    }
                     val sink = bridge.openIncomingFileSink(offer.fileName, offer.mimeType)
                     if (sink == null) {
                         sendTcpPacket(
@@ -669,6 +688,36 @@ class NethrClientManager internal constructor(
             NethrProto.MsgType.FILE_CHUNK -> {
                 NethrProto.deserializeFileChunk(payload)?.let { chunk ->
                     val inc = incomingTransfers[chunk.transferId] ?: return
+                    val chunkSize = chunk.data.size.toLong()
+                    if (chunk.offset != inc.bytesReceived || chunkSize > inc.totalBytes - inc.bytesReceived) {
+                        incomingTransfers.remove(chunk.transferId)
+                        runCatching { inc.sink.abort() }
+                        upsertTransfer(
+                            FileTransferProgress(
+                                transferId = inc.transferId,
+                                fileName = inc.fileName,
+                                direction = TransferDirection.INCOMING,
+                                bytesTransferred = inc.bytesReceived,
+                                totalBytes = inc.totalBytes,
+                                failed = true,
+                                message = "Invalid file chunk bounds"
+                            )
+                        )
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    chunk.transferId,
+                                    NethrProto.FileAckStatus.ERROR,
+                                    inc.bytesReceived,
+                                    "Invalid file chunk bounds"
+                                )
+                            )
+                        )
+                        return
+                    }
                     runCatching {
                         inc.sink.write(chunk.data, chunk.data.size)
                         inc.digest.update(chunk.data)

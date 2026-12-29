@@ -735,15 +735,17 @@ object CursorOverlayController {
         smoother.setDisplayMetrics(screenWidth, screenHeight, displayDensity)
     }
 
-    private fun cursorSizePx(density: Float): Int =
-        (24f * density.coerceAtLeast(1f)).roundToInt().coerceIn(24, 96)
+    private fun cursorSizePx(density: Float): Int {
+        val safeDensity = if (density.isFinite()) density.coerceAtLeast(1f) else 1f
+        return (24f * safeDensity).roundToInt().coerceIn(24, 96)
+    }
 }
 
 private class CursorOverlayView(
     context: Context,
     initialDensity: Float
 ) : View(context) {
-    private var density: Float = initialDensity.coerceAtLeast(1f)
+    private var density: Float = if (initialDensity.isFinite()) initialDensity.coerceAtLeast(1f) else 1f
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FAFAFA")

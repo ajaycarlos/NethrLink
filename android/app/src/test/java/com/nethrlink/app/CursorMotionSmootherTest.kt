@@ -344,4 +344,16 @@ class CursorMotionSmootherTest {
         smoother.setDisplayMetrics(800, 1340, 0.5f)
         assertTrue(smoother.currentHotspotPx() > 0f)
     }
+
+    @Test
+    fun nonFiniteDensityAndTauRemainSafeWithoutNaNPropagation() {
+        val smoother = CursorMotionSmoother(tauSec = Float.NaN)
+        smoother.setDisplayMetrics(800, 1340, Float.NaN)
+        assertTrue(smoother.currentHotspotPx().isFinite())
+        smoother.updateTarget(32768, 32768, true)
+        val f = smoother.stepFrame(1_000_000_000L)
+        assertTrue(f.pxX.isFinite() && f.pxY.isFinite())
+        smoother.setDisplayMetrics(800, 1340, Float.POSITIVE_INFINITY)
+        assertTrue(smoother.currentHotspotPx().isFinite())
+    }
 }

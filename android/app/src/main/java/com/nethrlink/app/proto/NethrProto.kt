@@ -136,6 +136,16 @@ object NethrProto {
         val reason: String
     )
 
+    private fun utf8PrefixMaxBytes(text: String, maxBytes: Int = 4096): ByteArray {
+        val raw = text.toByteArray(StandardCharsets.UTF_8)
+        if (raw.size <= maxBytes) return raw
+        var end = maxBytes
+        while (end > 0 && (raw[end].toInt() and 0xC0) == 0x80) {
+            --end
+        }
+        return raw.copyOf(end)
+    }
+
     fun encodePacket(
         msgType: Int,
         seq: Long,
@@ -143,6 +153,9 @@ object NethrProto {
         payload: ByteArray = ByteArray(0),
         flags: Int = 0
     ): ByteArray {
+        require(payload.size <= MAX_PAYLOAD_SIZE) {
+            "Payload exceeds MAX_PAYLOAD_SIZE (${payload.size} > $MAX_PAYLOAD_SIZE)"
+        }
         val buf = ByteBuffer.allocate(HEADER_SIZE + payload.size).order(ByteOrder.BIG_ENDIAN)
         buf.putShort(MAGIC.toShort())
         buf.put(VERSION.toByte())
@@ -157,6 +170,7 @@ object NethrProto {
     }
 
     fun tryDecode(data: ByteArray, offset: Int, length: Int): Pair<Packet?, Int> {
+        if (offset < 0 || length < 0 || offset > data.size - length) return Pair(null, -1)
         if (length < HEADER_SIZE) return Pair(null, 0)
         val buf = ByteBuffer.wrap(data, offset, length).order(ByteOrder.BIG_ENDIAN)
         val magic = buf.short.toInt() and 0xFFFF
@@ -183,8 +197,8 @@ object NethrProto {
     }
 
     fun serializeHello(p: HelloPayload): ByteArray {
-        val idBytes = p.deviceId.toByteArray(StandardCharsets.UTF_8)
-        val nameBytes = p.deviceName.toByteArray(StandardCharsets.UTF_8)
+        val idBytes = utf8PrefixMaxBytes(p.deviceId)
+        val nameBytes = utf8PrefixMaxBytes(p.deviceName)
         val buf = ByteBuffer.allocate(4 + 2 + idBytes.size + 2 + nameBytes.size).order(ByteOrder.BIG_ENDIAN)
         buf.putInt(p.capabilities)
         buf.putShort(idBytes.size.toShort())
@@ -271,7 +285,7 @@ object NethrProto {
     }
 
     fun serializeText(text: String): ByteArray {
-        val bytes = text.toByteArray(StandardCharsets.UTF_8)
+        val bytes = utf8PrefixMaxBytes(text)
         val buf = ByteBuffer.allocate(2 + bytes.size).order(ByteOrder.BIG_ENDIAN)
         buf.putShort(bytes.size.toShort())
         buf.put(bytes)
@@ -298,12 +312,8 @@ object NethrProto {
     }
 
     fun serializeFileOffer(p: FileOfferPayload): ByteArray {
-        val nameBytes = p.fileName.toByteArray(StandardCharsets.UTF_8).let {
-            if (it.size > 4096) it.copyOf(4096) else it
-        }
-        val mimeBytes = p.mimeType.toByteArray(StandardCharsets.UTF_8).let {
-            if (it.size > 4096) it.copyOf(4096) else it
-        }
+        val nameBytes = utf8PrefixMaxBytes(p.fileName)
+        val mimeBytes = utf8PrefixMaxBytes(p.mimeType)
         val buf = ByteBuffer.allocate(4 + 8 + 4 + 2 + 2 + nameBytes.size + 2 + mimeBytes.size)
             .order(ByteOrder.BIG_ENDIAN)
         buf.putInt(p.transferId.toInt())
@@ -387,9 +397,7 @@ object NethrProto {
     }
 
     fun serializeFileAck(p: FileAckPayload): ByteArray {
-        val msgBytes = p.message.toByteArray(StandardCharsets.UTF_8).let {
-            if (it.size > 4096) it.copyOf(4096) else it
-        }
+        val msgBytes = utf8PrefixMaxBytes(p.message)
         val buf = ByteBuffer.allocate(4 + 1 + 8 + 2 + msgBytes.size).order(ByteOrder.BIG_ENDIAN)
         buf.putInt(p.transferId.toInt())
         buf.put(p.status.toByte())
@@ -413,9 +421,7 @@ object NethrProto {
     }
 
     fun serializeFileCancel(p: FileCancelPayload): ByteArray {
-        val msgBytes = p.reason.toByteArray(StandardCharsets.UTF_8).let {
-            if (it.size > 4096) it.copyOf(4096) else it
-        }
+        val msgBytes = utf8PrefixMaxBytes(p.reason)
         val buf = ByteBuffer.allocate(4 + 2 + msgBytes.size).order(ByteOrder.BIG_ENDIAN)
         buf.putInt(p.transferId.toInt())
         buf.putShort(msgBytes.size.toShort())

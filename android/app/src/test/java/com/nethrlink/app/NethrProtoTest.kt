@@ -257,4 +257,23 @@ class NethrProtoTest {
         val bad = byteArrayOf(0x00, 0x10, 0x41, 0x42)
         assertEquals(null, NethrProto.deserializeText(bad))
     }
+
+    @Test
+    fun encodePacketRejectsOversizedPayloadAndTextClampPreservesUtf8() {
+        var threw = false
+        try {
+            NethrProto.encodePacket(NethrProto.MsgType.TEXT_UTF8, 1L, 1L, ByteArray(NethrProto.MAX_PAYLOAD_SIZE + 1))
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertEquals(true, threw)
+
+        val str = "a".repeat(4095) + "\u00E9"
+        val raw = NethrProto.serializeText(str)
+        assertEquals("a".repeat(4095), NethrProto.deserializeText(raw))
+
+        val (pkt, consumed) = NethrProto.tryDecode(ByteArray(24), 20, 10)
+        assertEquals(null, pkt)
+        assertEquals(-1, consumed)
+    }
 }

@@ -1,5 +1,6 @@
 package com.nethrlink.app
 
+import com.nethrlink.app.net.FileTransferHelper
 import com.nethrlink.app.net.IncomingFileSink
 import com.nethrlink.app.net.InputDispatchListener
 import com.nethrlink.app.net.NethrClientManager
@@ -74,6 +75,7 @@ class NethrClientManagerTest {
     private class TestBridge : PlatformBridge {
         val lastWrittenBytes = ByteArrayOutputStream()
         @Volatile var committed = false
+        val abortedCount = AtomicInteger(0)
 
         override fun deviceId(): String = "test-sm-x115"
         override fun deviceName(): String = "samsung SM-X115"
@@ -96,6 +98,7 @@ class NethrClientManagerTest {
                 }
 
                 override fun abort() {
+                    abortedCount.incrementAndGet()
                     lastWrittenBytes.reset()
                 }
             }
@@ -842,5 +845,86 @@ class NethrClientManagerTest {
         assertTrue(NethrLinkService.shouldTearDownOnUsbBroadcast(previousUsbConnected = null, currentUsbConnected = false, sessionActive = true))
         assertFalse(NethrLinkService.shouldTearDownOnUsbBroadcast(previousUsbConnected = false, currentUsbConnected = false, sessionActive = false))
         assertFalse(NethrLinkService.shouldTearDownOnUsbBroadcast(previousUsbConnected = false, currentUsbConnected = true, sessionActive = false))
+    }
+
+    @Test
+    fun fileTransferRejectsNegativeOfferDuplicateLeakAndOutOfBoundsChunk() {
+        val listener = TestListener()
+        val bridge = TestBridge()
+        val manager = NethrClientManager(listener = listener, bridge = bridge, usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+
+            Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 2000
+                val out = sock.getOutputStream()
+                val inp = sock.getInputStream()
+                val hello = NethrProto.serializeHello(NethrProto.HelloPayload(0x1F, "pc-1", "LinuxHost"))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.HELLO, 1L, 100L, hello))
+
+                // 1) Negative file size must return FILE_ACK ERROR without opening sink
+                val negOffer = NethrProto.serializeFileOffer(
+                    NethrProto.FileOfferPayload(101L, -5L, 8192, 0, "bad.bin", "application/octet-stream")
+                )
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.FILE_OFFER, 2L, 200L, negOffer))
+
+                // 2) Valid offer followed by duplicate offer must abort prior sink, then oversized chunk aborts again
+                val validOffer = NethrProto.serializeFileOffer(
+                    NethrProto.FileOfferPayload(102L, 4L, 8192, 0, "dup.bin", "application/octet-stream")
+                )
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.FILE_OFFER, 3L, 300L, validOffer))
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.FILE_OFFER, 4L, 400L, validOffer))
+                val oversizedChunk = NethrProto.serializeFileChunk(
+                    NethrProto.FileChunkPayload(102L, 0L, ByteArray(10) { 0x41 })
+                )
+                out.write(NethrProto.encodePacket(NethrProto.MsgType.FILE_CHUNK, 5L, 500L, oversizedChunk))
+                out.flush()
+
+                val acks = mutableListOf<NethrProto.FileAckPayload>()
+                val rxBuf = ByteArray(16384)
+                val acc = ByteArrayOutputStream()
+                val readDeadline = System.currentTimeMillis() + 2500L
+                while (System.currentTimeMillis() < readDeadline && acks.size < 4) {
+                    val n = inp.read(rxBuf)
+                    if (n <= 0) break
+                    acc.write(rxBuf, 0, n)
+                    var cur = acc.toByteArray()
+                    var off = 0
+                    while (true) {
+                        val (pkt, consumed) = NethrProto.tryDecode(cur, off, cur.size - off)
+                        if (consumed <= 0 || pkt == null) break
+                        off += consumed
+                        if (pkt.header.msgType == NethrProto.MsgType.FILE_ACK) {
+                            NethrProto.deserializeFileAck(pkt.payload)?.let { acks.add(it) }
+                        }
+                    }
+                    if (off > 0) {
+                        val rem = cur.copyOfRange(off, cur.size)
+                        acc.reset()
+                        acc.write(rem)
+                    }
+                }
+                assertTrue(acks.any { it.transferId == 101L && it.status == NethrProto.FileAckStatus.ERROR })
+                assertTrue(acks.any { it.transferId == 102L && it.status == NethrProto.FileAckStatus.ERROR })
+                assertTrue(bridge.abortedCount.get() >= 2)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
+
+    @Test
+    fun fileTransferHelperBlocksPrivateAppDataPaths() {
+        val roots = listOf("/data/user/0/com.nethrlink.app", "/data/data/com.nethrlink.app")
+        assertTrue(FileTransferHelper.isPathInsideRoots("/data/user/0/com.nethrlink.app/files/secret.txt", roots))
+        assertFalse(FileTransferHelper.isPathInsideRoots("/storage/emulated/0/Download/photo.jpg", roots))
     }
 }
