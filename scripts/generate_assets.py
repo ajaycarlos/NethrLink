@@ -219,7 +219,7 @@ def generate_wide_tile(icon_png: Path, out_path: Path, width: int, height: int) 
 
     tx = int(width * 0.14) + icon_sz
     draw.text((tx, int(height * 0.30)), "NethrLink", font=title_font, fill="#F5F5FA")
-    draw.text((tx, int(height * 0.60)), "CROSS-SCREEN PORTAL", font=sub_font, fill=ACTIVE_EMERALD)
+    draw.text((tx, int(height * 0.60)), "WIRED USB BRIDGE", font=sub_font, fill=ACTIVE_EMERALD)
 
     # Border line
     draw.rectangle((0, 0, width - 1, height - 1), outline=OBSIDIAN_BORDER, width=max(1, height // 80))
@@ -263,10 +263,18 @@ def generate_play_feature_graphic(icon_png: Path, out_path: Path) -> None:
     tag_font = load_font("Inter-Regular.ttf", 24)
     mono_font = load_font("JetBrainsMono-Regular.ttf", 17)
 
+    def draw_centered_pill_text(rect: tuple[int, int, int, int], text: str, fill: str) -> None:
+        bbox = draw.textbbox((0, 0), text, font=mono_font)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        px = rect[0] + (rect[2] - rect[0] - tw) // 2 - bbox[0]
+        py = rect[1] + (rect[3] - rect[1] - th) // 2 - bbox[1]
+        draw.text((px, py), text, font=mono_font, fill=fill)
+
     draw.text((448, 142), "NethrLink", font=title_font, fill="#FFFFFF")
     draw.text((448, 228), "Seamless PC <-> Android Cursor & Keyboard", font=tag_font, fill="#D5D5E2")
-    draw.text((466, 306), "USB + WI-FI PORTAL", font=mono_font, fill=ACTIVE_EMERALD)
-    draw.text((714, 306), "LOW-LATENCY INPUT", font=mono_font, fill=PORTAL_MAGENTA)
+    draw_centered_pill_text((448, 294, 676, 340), "WIRED USB (ADB)", ACTIVE_EMERALD)
+    draw_centered_pill_text((694, 294, 932, 340), "DIRECT INPUT BRIDGE", PORTAL_MAGENTA)
 
     img.save(out_path)
 
