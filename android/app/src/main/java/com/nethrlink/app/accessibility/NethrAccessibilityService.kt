@@ -22,6 +22,8 @@ import android.text.InputType
 import android.util.Log
 import android.view.Choreographer
 import android.view.ViewConfiguration
+import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -130,6 +132,7 @@ class NethrAccessibilityService : AccessibilityService() {
     private val multiFingerAccumulator = MultiFingerGestureHelper.MultiFingerAccumulator()
 
     private val systemVerticalSwipeController = SystemVerticalSwipeHelper.BurstController()
+    private val navBarGestureController = NavBarGestureHelper.BurstController()
     private var systemVerticalSwipeEpoch = 0L
     private var systemVerticalSwipeInFlight = false
     private var cachedDefaultLauncherPkg: String? = null
@@ -153,6 +156,7 @@ class NethrAccessibilityService : AccessibilityService() {
     private var lastScrollInputDeltaY = 0
     private var scrollStrokeStartedAtMs = 0L
     private var scrollLastPumpNs = 0L
+    private var lastScrollStrokeMovedAtMs = 0L
     private val scrollIdleReleaseRunnable = Runnable {
         if (!isRunning()) return@Runnable
         pendingIdleScrollRelease = true
@@ -286,6 +290,73 @@ class NethrAccessibilityService : AccessibilityService() {
 
     private fun displayDensity(): Float =
         DisplayBoundsHelper.getRealDisplayBounds(this).density.coerceAtLeast(1f)
+
+    private fun computeNavBarZoneHeightPx(screenHeight: Int, density: Float): Float {
+        var navBottom = 0
+        var mandatoryBottom = 0
+        var sideOnlyNav = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                val wi = wm?.maximumWindowMetrics?.windowInsets
+                if (wi != null) {
+                    val nav = wi.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars())
+                    val mand = wi.getInsetsIgnoringVisibility(WindowInsets.Type.mandatorySystemGestures())
+                    navBottom = nav.bottom
+                    mandatoryBottom = mand.bottom
+                    sideOnlyNav = nav.bottom == 0 && (nav.left > 0 || nav.right > 0) && mand.bottom == 0
+                }
+            }
+        }
+        val resId = resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        val resNavPx = if (resId > 0) runCatching { resources.getDimensionPixelSize(resId) }.getOrDefault(0) else 0
+        return NavBarGestureHelper.computeNavBarZoneHeightPx(
+            screenHeight = screenHeight,
+            density = density,
+            navInsetBottomPx = navBottom,
+            mandatoryGestureBottomPx = mandatoryBottom,
+            resourceNavHeightPx = resNavPx,
+            isSideOnlyNavBar = sideOnlyNav
+        )
+    }
+
+    private fun isSystemShadeCurrentlyOpen(screenHeight: Int): Boolean {
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+        if (activeRoot?.packageName?.toString() == "com.android.systemui") return true
+        val shadeRect = Rect()
+        val allWindows = runCatching { windows }.getOrNull().orEmpty()
+        return allWindows.any { w ->
+            if (w.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull()
+            if (pkg != "com.android.systemui") return@any false
+            runCatching { w.getBoundsInScreen(shadeRect) }
+            shadeRect.height() > screenHeight * 0.25f && (w.isFocused || w.isActive)
+        }
+    }
+
+    private fun tryHandleNavBarSwipeUp(
+        deltaX: Int,
+        deltaY: Int,
+        sx: Float,
+        sy: Float,
+        nowMs: Long
+    ): Boolean {
+        val (_, sh) = realDisplaySize()
+        val density = displayDensity()
+        val zonePx = computeNavBarZoneHeightPx(sh, density)
+        val inNavBar = NavBarGestureHelper.isInBottomNavBar(sy, sh, zonePx)
+        val shadeOpen = if (inNavBar) isSystemShadeCurrentlyOpen(sh) else false
+        return when (navBarGestureController.evaluate(inNavBar, shadeOpen, deltaX, deltaY, nowMs)) {
+            NavBarGestureHelper.ActionType.NONE -> false
+            NavBarGestureHelper.ActionType.CONSUMED_NOOP -> true
+            NavBarGestureHelper.ActionType.GO_HOME -> {
+                cancelActiveScrollGesture()
+                multiFingerAccumulator.reset()
+                runCatching { performGlobalAction(GLOBAL_ACTION_HOME) }
+                true
+            }
+        }
+    }
 
     private fun scrollBreakinPx(): Float {
         val slop = runCatching { ViewConfiguration.get(this).scaledTouchSlop }.getOrDefault(12)
@@ -671,6 +742,8 @@ class NethrAccessibilityService : AccessibilityService() {
         val isDiscreteWheel = (flags and NethrProto.SCROLL_FLAG_DISCRETE_WHEEL) != 0
         val isPinchZoom = (flags and NethrProto.SCROLL_FLAG_PINCH_ZOOM) != 0
         val isTwoFinger = (flags and NethrProto.SCROLL_FLAG_TWO_FINGER) != 0
+        val sx = clampScreenX(pxX)
+        val sy = clampScreenY(pxY)
 
         if (isPinchZoom) {
             cancelActiveScrollGesture()
@@ -679,12 +752,15 @@ class NethrAccessibilityService : AccessibilityService() {
                     mode = MultiFingerGestureHelper.MultiFingerMode.PINCH,
                     deltaX = 0,
                     deltaY = deltaY,
-                    pxX = clampScreenX(pxX),
-                    pxY = clampScreenY(pxY),
+                    pxX = sx,
+                    pxY = sy,
                     isDiscreteWheel = isDiscreteWheel
                 )
                 pumpMultiFingerGesture()
             }
+            return
+        }
+        if (tryHandleNavBarSwipeUp(deltaX, deltaY, sx, sy, nowMs)) {
             return
         }
         if (isTwoFinger) {
@@ -693,8 +769,8 @@ class NethrAccessibilityService : AccessibilityService() {
                 mode = MultiFingerGestureHelper.MultiFingerMode.TWO_FINGER,
                 deltaX = deltaX,
                 deltaY = deltaY,
-                pxX = clampScreenX(pxX),
-                pxY = clampScreenY(pxY),
+                pxX = sx,
+                pxY = sy,
                 isDiscreteWheel = isDiscreteWheel
             )
             pumpMultiFingerGesture()
@@ -703,8 +779,8 @@ class NethrAccessibilityService : AccessibilityService() {
 
         val isHorizontalDominant = kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY)
         scrollIsDiscreteWheel = isDiscreteWheel
-        lastScrollAnchorX = clampScreenX(pxX)
-        lastScrollAnchorY = clampScreenY(pxY)
+        lastScrollAnchorX = sx
+        lastScrollAnchorY = sy
         lastScrollInputDeltaX = deltaX
         lastScrollInputDeltaY = deltaY
 
@@ -746,14 +822,22 @@ class NethrAccessibilityService : AccessibilityService() {
         }
         val gain = if (isHorizontalDominant) baseGain * 1.45f else baseGain
         scrollAccumulator.pushSmoothDelta(deltaX, effectiveDeltaY, gain = gain, isDiscreteWheel = isDiscreteWheel)
-        pendingIdleScrollRelease = false
-        mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
-        val baseTimeoutMs = scrollVelocityTracker.computeIdleTimeoutMs(isDiscreteWheel)
-        val idleTimeoutMs = if (isHorizontalDominant) minOf(baseTimeoutMs, 62L) else baseTimeoutMs
-        mainHandler.postDelayed(
-            scrollIdleReleaseRunnable,
-            idleTimeoutMs
-        )
+        if (activeScrollStroke != null && !scrollStrokeInFlight &&
+            lastScrollStrokeMovedAtMs > 0L && (nowMs - lastScrollStrokeMovedAtMs) >= 240L
+        ) {
+            // Release stalled slow/stationary touch strokes before Android's 400ms long-press threshold.
+            releaseScrollGesture(reanchorAfter = false, preserveMomentum = false)
+        }
+        if (activeScrollStroke == null || scrollStrokeInFlight || scrollAccumulator.hasPending(0.4f)) {
+            pendingIdleScrollRelease = false
+            mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
+            val baseTimeoutMs = scrollVelocityTracker.computeIdleTimeoutMs(isDiscreteWheel)
+            val idleTimeoutMs = if (isHorizontalDominant) minOf(baseTimeoutMs, 62L) else baseTimeoutMs
+            mainHandler.postDelayed(
+                scrollIdleReleaseRunnable,
+                idleTimeoutMs
+            )
+        }
 
         if (!scrollStrokeInFlight) {
             pumpScrollGesture()
@@ -999,6 +1083,12 @@ class NethrAccessibilityService : AccessibilityService() {
         nowMs: Long
     ): Boolean {
         val surface = resolveSystemVerticalSurface(pxX, pxY)
+        if (surface == SystemVerticalSwipeHelper.SurfaceContext.HOME_WORKSPACE &&
+            deltaY < 0 &&
+            navBarGestureController.isWithinPostHomeCooldown(nowMs)
+        ) {
+            return true
+        }
         val (sw, sh) = realDisplaySize()
         val decision = systemVerticalSwipeController.evaluate(
             surface = surface,
@@ -1081,6 +1171,7 @@ class NethrAccessibilityService : AccessibilityService() {
         mainHandler.removeCallbacks(scrollIdleReleaseRunnable)
         cancelAdbScrollStream()
         scrollLastPumpNs = 0L
+        lastScrollStrokeMovedAtMs = 0L
         scrollVelocityTracker.reset()
         scrollAccumulator.reset()
         activeScrollStroke = null
@@ -1195,6 +1286,9 @@ class NethrAccessibilityService : AccessibilityService() {
             (seg.endX - seg.startX).toDouble(),
             (seg.endY - seg.startY).toDouble()
         ).toFloat()
+        if (existing == null || dist >= 1.5f) {
+            lastScrollStrokeMovedAtMs = SystemClock.elapsedRealtime()
+        }
         val targetSpeedPxPerMs = scrollVelocityTracker.computeTargetSwipeSpeedPxPerMs(scrollIsDiscreteWheel)
         val durationMs = ScrollGestureHelper.computeStrokeDurationMs(
             distancePx = dist,
@@ -1321,6 +1415,7 @@ class NethrAccessibilityService : AccessibilityService() {
         }
         scrollStrokeInFlight = true
         activeScrollStroke = null
+        lastScrollStrokeMovedAtMs = 0L
         pendingIdleScrollRelease = false
         val shouldReanchor = reanchorAfter || pendingScrollReanchor
         pendingScrollReanchor = shouldReanchor
@@ -1593,6 +1688,7 @@ class NethrAccessibilityService : AccessibilityService() {
             AdbInputBridge.dispatchPointerEvent("CANCEL", dragLastDispatchedX, dragLastDispatchedY) {}
         }
         cancelActiveMultiFingerGesture()
+        navBarGestureController.reset()
         cancelActiveScrollGesture()
         cancelActivePointerStroke(emitUp = true)
         clipboardRestoreRunnable?.let { mainHandler.removeCallbacks(it) }
