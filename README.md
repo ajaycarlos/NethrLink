@@ -105,3 +105,7 @@ Builds Windows (`x86_64`) and 32-bit (`i686`) statically linked executables, `Ne
 ./scripts/build_android.sh
 ```
 Runs Android JVM unit tests and produces `NethrLink-v9.5.2.apk` and `app-release.aab` in `dist/android/`.
+
+## Privacy Policy
+
+NethrLink operates exclusively over a wired USB/ADB connection with zero cloud relays, ads, or analytics. See [PRIVACY.md](PRIVACY.md) for complete permission and local-data disclosures.
