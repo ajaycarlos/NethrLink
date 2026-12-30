@@ -54,17 +54,23 @@ private:
     std::string serial_for_adb_device(const std::string& device_id) const;
     void launch_bg_worker(std::function<void()> fn);
     void wait_bg_workers();
+    void append_diag_log(const std::string& line);
+    void refresh_system_theme(bool force_apply = false);
     void log_verbose(const char* fmt, ...) const;
     void log_startup_error(const char* fmt, ...) const;
 
     std::string assets_dir_;
     bool verbose_ = false;
+    bool cli_verbose_ = false;
+    bool system_is_dark_ = true;
+    std::chrono::steady_clock::time_point last_theme_poll_{};
     uint64_t outbound_packets_ = 0;
     AppConfig config_;
     WorkspaceEngine workspace_;
     InputStateMachine state_machine_;
     TransitionGlowState portal_glow_;
     std::string releases_copy_feedback_;
+    std::string log_copy_feedback_;
 
     std::vector<ManagedDevice> devices_;
     std::string selected_screen_id_;
@@ -100,6 +106,9 @@ private:
     std::mutex bg_workers_mtx_;
     std::condition_variable bg_workers_cv_;
     size_t active_bg_workers_ = 0;
+
+    mutable std::mutex log_mtx_;
+    mutable std::vector<std::string> diagnostic_logs_;
 
     std::atomic<bool> quit_requested_{false};
     bool window_visible_ = true;

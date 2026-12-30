@@ -1,8 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 
+#include "app_state.hpp"
 #include "ui/canvas_viewport.hpp"
 
+using nethrlink::desktop::ThemeMode;
+using nethrlink::desktop::parse_theme_mode;
+using nethrlink::desktop::theme_mode_label;
+using nethrlink::desktop::theme_mode_to_string;
 using nethrlink::desktop::ui::CanvasViewport;
 
 TEST_CASE("CanvasViewport translates world coordinates by pan and zoom", "[canvas]") {
@@ -43,4 +48,22 @@ TEST_CASE("CanvasViewport zoom_around_local keeps cursor world point stationary 
     REQUIRE(vp.zoom == Catch::Approx(CanvasViewport::kDefaultZoom));
     REQUIRE(vp.pan_x == Catch::Approx(CanvasViewport::kDefaultPanX));
     REQUIRE(vp.pan_y == Catch::Approx(CanvasViewport::kDefaultPanY));
+}
+
+TEST_CASE("ThemeMode strings parse and serialize cleanly with Dark default", "[ui]") {
+    REQUIRE(parse_theme_mode("") == ThemeMode::Dark);
+    REQUIRE(parse_theme_mode("unknown") == ThemeMode::Dark);
+    REQUIRE(parse_theme_mode("dark") == ThemeMode::Dark);
+    REQUIRE(parse_theme_mode("light") == ThemeMode::Light);
+    REQUIRE(parse_theme_mode("Light") == ThemeMode::Light);
+    REQUIRE(parse_theme_mode("system") == ThemeMode::System);
+    REQUIRE(parse_theme_mode("System") == ThemeMode::System);
+
+    REQUIRE(std::string(theme_mode_to_string(ThemeMode::Dark)) == "dark");
+    REQUIRE(std::string(theme_mode_to_string(ThemeMode::Light)) == "light");
+    REQUIRE(std::string(theme_mode_to_string(ThemeMode::System)) == "system");
+
+    REQUIRE(std::string(theme_mode_label(ThemeMode::Dark)) == "Dark");
+    REQUIRE(std::string(theme_mode_label(ThemeMode::Light)) == "Light");
+    REQUIRE(std::string(theme_mode_label(ThemeMode::System)) == "System");
 }

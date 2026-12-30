@@ -34,21 +34,52 @@ namespace nethrlink::desktop {
 DesktopApp::DesktopApp(std::string assets_dir, bool start_minimized, bool verbose)
     : assets_dir_(std::move(assets_dir))
     , verbose_(verbose)
+    , cli_verbose_(verbose)
     , state_machine_(workspace_)
     , window_visible_(!start_minimized) {
     config_.start_minimized = start_minimized;
+    config_.verbose_diagnostics = verbose;
 }
 
 DesktopApp::~DesktopApp() = default;
 
+void DesktopApp::append_diag_log(const std::string& line) {
+    std::lock_guard<std::mutex> lk(log_mtx_);
+    diagnostic_logs_.push_back(line);
+    if (diagnostic_logs_.size() > 200) {
+        diagnostic_logs_.erase(diagnostic_logs_.begin(), diagnostic_logs_.begin() + (diagnostic_logs_.size() - 200));
+    }
+}
+
+void DesktopApp::refresh_system_theme(bool force_apply) {
+    if (config_.theme_mode == ThemeMode::System) {
+        bool detected = ui::detect_system_dark_mode();
+        if (force_apply || detected != system_is_dark_) {
+            system_is_dark_ = detected;
+            ui::apply_theme_mode(config_.theme_mode, system_is_dark_);
+        }
+    } else if (force_apply) {
+        ui::apply_theme_mode(config_.theme_mode, system_is_dark_);
+    }
+}
+
 void DesktopApp::log_verbose(const char* fmt, ...) const {
-    if (!verbose_) return;
-    std::fprintf(stderr, "[NethrLink] ");
+    char buf[1024]{};
     va_list args;
     va_start(args, fmt);
-    std::vfprintf(stderr, fmt, args);
+    std::vsnprintf(buf, sizeof(buf), fmt, args);
     va_end(args);
-    std::fprintf(stderr, "\n");
+
+    {
+        std::lock_guard<std::mutex> lk(log_mtx_);
+        diagnostic_logs_.emplace_back(std::string("[INFO] ") + buf);
+        if (diagnostic_logs_.size() > 200) {
+            diagnostic_logs_.erase(diagnostic_logs_.begin(), diagnostic_logs_.begin() + (diagnostic_logs_.size() - 200));
+        }
+    }
+
+    if (!verbose_ && !config_.verbose_diagnostics) return;
+    std::fprintf(stderr, "[NethrLink] %s\n", buf);
     std::fflush(stderr);
 }
 
@@ -74,6 +105,14 @@ void DesktopApp::log_startup_error(const char* fmt, ...) const {
 
     std::fprintf(stderr, "[NethrLink][Error] %s\n", buf);
     std::fflush(stderr);
+
+    {
+        std::lock_guard<std::mutex> lk(log_mtx_);
+        diagnostic_logs_.emplace_back(std::string("[ERROR] ") + buf);
+        if (diagnostic_logs_.size() > 200) {
+            diagnostic_logs_.erase(diagnostic_logs_.begin(), diagnostic_logs_.begin() + (diagnostic_logs_.size() - 200));
+        }
+    }
 
     std::ofstream ofs(startup_log_path(), std::ios::app);
     if (ofs) {
@@ -113,6 +152,9 @@ void DesktopApp::save_prefs() {
         ofs << "onboarding_completed=" << (config_.onboarding_completed ? 1 : 0) << "\n";
         ofs << "clipboard_sync=" << (config_.clipboard_sync ? 1 : 0) << "\n";
         ofs << "minimize_to_tray=" << (config_.minimize_to_tray ? 1 : 0) << "\n";
+        ofs << "start_minimized=" << (config_.start_minimized ? 1 : 0) << "\n";
+        ofs << "theme_mode=" << theme_mode_to_string(config_.theme_mode) << "\n";
+        ofs << "verbose_diagnostics=" << (config_.verbose_diagnostics ? 1 : 0) << "\n";
     }
 }
 
@@ -128,6 +170,12 @@ void DesktopApp::load_prefs() {
         if (key == "onboarding_completed") config_.onboarding_completed = (val == "1");
         else if (key == "clipboard_sync") config_.clipboard_sync = (val != "0");
         else if (key == "minimize_to_tray") config_.minimize_to_tray = (val != "0");
+        else if (key == "start_minimized") config_.start_minimized = (val == "1");
+        else if (key == "theme_mode") config_.theme_mode = parse_theme_mode(val);
+        else if (key == "verbose_diagnostics") config_.verbose_diagnostics = (val == "1");
+    }
+    if (cli_verbose_) {
+        config_.verbose_diagnostics = true;
     }
 }
 
@@ -662,6 +710,9 @@ int DesktopApp::run() {
     }
 
     load_prefs();
+    system_is_dark_ = ui::detect_system_dark_mode();
+    ui::apply_theme_mode(config_.theme_mode, system_is_dark_);
+    last_theme_poll_ = std::chrono::steady_clock::now();
     if (!config_.onboarding_completed && !config_.start_minimized) {
         config_.show_onboarding_modal = true;
     }
@@ -947,6 +998,22 @@ int DesktopApp::run() {
         handle_input_actions(state_machine_.trigger_panic_reclaim(pc_id));
     };
     ui_actions.on_save_layout = [this]() { save_layout(); };
+    ui_actions.on_save_prefs = [this]() { save_prefs(); };
+    ui_actions.on_reset_prefs = [this]() {
+        config_.clipboard_sync = true;
+        config_.minimize_to_tray = true;
+        config_.start_minimized = false;
+        config_.theme_mode = ThemeMode::Dark;
+        config_.verbose_diagnostics = cli_verbose_;
+        refresh_system_theme(true);
+        save_prefs();
+        log_verbose("Local preferences reset to Obsidian Desk defaults.");
+    };
+    ui_actions.on_theme_changed = [this](ThemeMode mode) {
+        config_.theme_mode = mode;
+        refresh_system_theme(true);
+        save_prefs();
+    };
     ui_actions.on_edge_toggled = [this](const std::string& sid, Edge edge, bool enabled) {
         if (const auto* sn = workspace_.find_screen(sid)) {
             log_verbose(
@@ -985,6 +1052,25 @@ int DesktopApp::run() {
     ui_actions.on_copy_releases_url = [this]() {
         SDL_SetClipboardText(ui::kGithubReleasesUrl);
         releases_copy_feedback_ = "Copied GitHub Releases link to clipboard!";
+    };
+    ui_actions.on_copy_diagnostics_logs = [this]() {
+        std::string combined;
+        {
+            std::lock_guard<std::mutex> lk(log_mtx_);
+            for (const auto& line : diagnostic_logs_) {
+                combined += line;
+                combined.push_back('\n');
+            }
+        }
+        SDL_SetClipboardText(combined.c_str());
+        log_copy_feedback_ = "Copied session logs!";
+    };
+    ui_actions.on_clear_diagnostics_logs = [this]() {
+        {
+            std::lock_guard<std::mutex> lk(log_mtx_);
+            diagnostic_logs_.clear();
+        }
+        log_copy_feedback_.clear();
     };
     ui_actions.on_complete_onboarding = [this]() {
         config_.onboarding_completed = true;
@@ -1095,6 +1181,13 @@ int DesktopApp::run() {
         if (portal_glow_.intensity > 0.0f) {
             portal_glow_.intensity = std::max(0.0f, portal_glow_.intensity - dt * 1.4f);
         }
+        if (config_.theme_mode == ThemeMode::System) {
+            const auto steady_now = std::chrono::steady_clock::now();
+            if (steady_now - last_theme_poll_ >= std::chrono::seconds(3)) {
+                last_theme_poll_ = steady_now;
+                refresh_system_theme(false);
+            }
+        }
 
         const bool remote_active = (state_machine_.owner() == ControlOwner::RemoteAndroid);
         if (window_visible_) {
@@ -1125,17 +1218,64 @@ int DesktopApp::run() {
                     workspace_, state_machine_, config_, fonts, ui_actions
                 );
 
-                ui::render_device_manager_panel(
-                    devices_, workspace_, state_machine_, selected_screen_id_,
-                    config_, adb_.adb_available(), fonts, ui_actions,
-                    transfers_, clipboard_has_files_ ? copied_local_files_.size() : 0
-                );
-                ImGui::SameLine();
-                ui::render_workspace_canvas(
-                    workspace_, state_machine_, portal_glow_, selected_screen_id_,
-                    fonts, ui_actions, dt,
-                    os_file_drag_active_, &tile_hitboxes_
-                );
+                const bool compact_layout = vp->WorkSize.x < 860.0f;
+                ui::render_navigation_shell(config_, devices_, compact_layout, fonts, ui_actions);
+                if (!compact_layout) {
+                    ImGui::SameLine();
+                }
+
+                if (config_.active_page != DesktopPage::Displays) {
+                    tile_hitboxes_.clear();
+                }
+
+                ImGui::BeginChild("ActivePageHost", ImVec2(0.0f, 0.0f), false);
+                switch (config_.active_page) {
+                    case DesktopPage::Bridge:
+                        ui::render_bridge_page(
+                            devices_, workspace_, state_machine_, selected_screen_id_,
+                            config_, adb_.adb_available(), fonts, ui_actions,
+                            clipboard_has_files_ ? copied_local_files_.size() : 0
+                        );
+                        break;
+                    case DesktopPage::Displays:
+                        ui::render_displays_page(
+                            workspace_, state_machine_, portal_glow_, selected_screen_id_,
+                            fonts, ui_actions, dt,
+                            os_file_drag_active_, &tile_hitboxes_
+                        );
+                        break;
+                    case DesktopPage::Input:
+                        ui::render_input_gestures_page(config_, fonts, ui_actions);
+                        break;
+                    case DesktopPage::Transfers: {
+                        DiagnosticsSnapshot diag;
+                        diag.adb_available = adb_.adb_available();
+                        diag.outbound_packets = outbound_packets_;
+                        for (const auto& [did, port] : adb_forwarded_ports_) {
+                            diag.forwarded_ports.emplace_back(did, port);
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(log_mtx_);
+                            diag.logs = diagnostic_logs_;
+                        }
+                        ui::render_transfers_diagnostics_page(
+                            devices_, transfers_, diag, log_copy_feedback_,
+                            clipboard_has_files_ ? copied_local_files_.size() : 0,
+                            fonts, ui_actions
+                        );
+                        break;
+                    }
+                    case DesktopPage::Settings:
+                        ui::render_settings_page(config_, system_is_dark_, fonts, ui_actions);
+                        break;
+                    case DesktopPage::About:
+                        ui::render_about_page(adb_.adb_available(), config_, fonts, ui_actions);
+                        break;
+                    case DesktopPage::Privacy:
+                        ui::render_privacy_page(releases_copy_feedback_, fonts);
+                        break;
+                }
+                ImGui::EndChild();
 
                 ui::render_usb_assistant_modal(config_.show_usb_assistant, adb_.adb_available(), devices_, fonts, ui_actions);
                 ui::render_releases_qr_modal(config_.show_releases_qr_modal, releases_copy_feedback_, fonts, ui_actions);
@@ -1174,7 +1314,8 @@ int DesktopApp::run() {
 
                 ImGui::Render();
                 glViewport(0, 0, static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y));
-                glClearColor(0.035f, 0.035f, 0.043f, 1.0f);
+                const auto& clear_col = ui::current_palette().canvas_bg;
+                glClearColor(clear_col.x, clear_col.y, clear_col.z, 1.0f);
                 glClear(GL_COLOR_BUFFER_BIT);
                 ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
                 SDL_GL_SwapWindow(window);

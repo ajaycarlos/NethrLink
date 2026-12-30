@@ -12,6 +12,46 @@
 
 namespace nethrlink::desktop {
 
+enum class ThemeMode : uint8_t {
+    Dark = 0,
+    Light = 1,
+    System = 2,
+};
+
+inline const char* theme_mode_to_string(ThemeMode mode) noexcept {
+    switch (mode) {
+        case ThemeMode::Light: return "light";
+        case ThemeMode::System: return "system";
+        case ThemeMode::Dark:
+        default: return "dark";
+    }
+}
+
+inline const char* theme_mode_label(ThemeMode mode) noexcept {
+    switch (mode) {
+        case ThemeMode::Light: return "Light";
+        case ThemeMode::System: return "System";
+        case ThemeMode::Dark:
+        default: return "Dark";
+    }
+}
+
+inline ThemeMode parse_theme_mode(const std::string& value) noexcept {
+    if (value == "light" || value == "Light") return ThemeMode::Light;
+    if (value == "system" || value == "System") return ThemeMode::System;
+    return ThemeMode::Dark;
+}
+
+enum class DesktopPage : uint8_t {
+    Bridge = 0,
+    Displays = 1,
+    Input = 2,
+    Transfers = 3,
+    Settings = 4,
+    About = 5,
+    Privacy = 6,
+};
+
 enum class AdbDeviceStatus {
     Ready,
     Unauthorized,
@@ -44,6 +84,9 @@ struct AppConfig {
     bool onboarding_completed = false;
     bool show_onboarding_modal = false;
     bool show_releases_qr_modal = false;
+    ThemeMode theme_mode = ThemeMode::Dark;
+    bool verbose_diagnostics = false;
+    DesktopPage active_page = DesktopPage::Bridge;
 };
 
 struct TransitionGlowState {
@@ -69,6 +112,13 @@ struct FileTransferStatus {
     bool completed = false;
     bool failed = false;
     std::string message;
+};
+
+struct DiagnosticsSnapshot {
+    bool adb_available = false;
+    std::vector<std::pair<std::string, uint16_t>> forwarded_ports;
+    uint64_t outbound_packets = 0;
+    std::vector<std::string> logs;
 };
 
 } // namespace nethrlink::desktop
