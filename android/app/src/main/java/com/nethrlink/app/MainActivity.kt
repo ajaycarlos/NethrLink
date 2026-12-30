@@ -38,8 +38,6 @@ import com.nethrlink.app.ui.MainScreen
 import com.nethrlink.app.ui.NethrLinkTheme
 import com.nethrlink.app.ui.OnboardingScreen
 import com.nethrlink.app.ui.SetupChecklistState
-import com.nethrlink.app.ui.ThemeMode
-import com.nethrlink.app.ui.isThemeDark
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
@@ -164,13 +162,12 @@ class MainActivity : ComponentActivity() {
 
         val prefs = getSharedPreferences("nethrlink_prefs", Context.MODE_PRIVATE)
         val initialOnboardingDone = prefs.getBoolean("onboarding_completed", false)
-        val initialThemeMode = ThemeMode.fromPref(prefs.getString("theme_mode", ThemeMode.DARK.prefValue))
         val initialDevMode = prefs.getBoolean("dev_mode", false)
         val initialOverlayPolicy = OverlayHostPolicy.OverlayFallbackPolicy.fromPref(
             prefs.getString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
         )
         CursorOverlayController.fallbackPolicy = initialOverlayPolicy
-        NethrDiagLog.append("App", "Started NethrLink v10.5.0 (theme=${initialThemeMode.prefValue}, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
+        NethrDiagLog.append("App", "Started NethrLink v10.5.0 (theme=obsidian_portal, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
 
         val openAboutDeviceFn = {
             val deviceInfo = Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply {
@@ -231,24 +228,10 @@ class MainActivity : ComponentActivity() {
             Unit
         }
         setContent {
-            var themeMode by remember { mutableStateOf(initialThemeMode) }
             var devMode by remember { mutableStateOf(initialDevMode) }
             var overlayFallbackPolicy by remember { mutableStateOf(initialOverlayPolicy) }
-            val effectiveDark = isThemeDark(themeMode)
 
-            LaunchedEffect(effectiveDark) {
-                val barStyle = if (effectiveDark) {
-                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
-                }
-                enableEdgeToEdge(
-                    statusBarStyle = barStyle,
-                    navigationBarStyle = barStyle
-                )
-            }
-
-            NethrLinkTheme(themeMode = themeMode) {
+            NethrLinkTheme {
                 var showOnboarding by remember { mutableStateOf(!initialOnboardingDone) }
                 val serviceRunning by NethrAccessibilityService.runningState.collectAsState()
                 val effectiveHasAccessibility = hasAccessibility || serviceRunning
@@ -300,14 +283,8 @@ class MainActivity : ComponentActivity() {
                         setupChecklistState = setupChecklistState,
                         accessibilityEnabledInSettings = accessibilityEnabledInSettings && !effectiveHasAccessibility,
                         showRestrictedSettingsHint = showRestrictedHint,
-                        themeMode = themeMode,
                         devMode = devMode,
                         overlayFallbackPolicy = overlayFallbackPolicy,
-                        onThemeModeChange = { next ->
-                            themeMode = next
-                            prefs.edit().putString("theme_mode", next.prefValue).apply()
-                            NethrDiagLog.append("UI", "Theme switched to ${next.label}")
-                        },
                         onDevModeChange = { next ->
                             devMode = next
                             prefs.edit().putBoolean("dev_mode", next).apply()
@@ -337,12 +314,10 @@ class MainActivity : ComponentActivity() {
                             NethrDiagLog.clear()
                         },
                         onResetPreferences = {
-                            themeMode = ThemeMode.DARK
                             devMode = false
                             overlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
                             CursorOverlayController.fallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
                             prefs.edit()
-                                .putString("theme_mode", ThemeMode.DARK.prefValue)
                                 .putBoolean("dev_mode", false)
                                 .putString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
                                 .putBoolean("onboarding_completed", false)

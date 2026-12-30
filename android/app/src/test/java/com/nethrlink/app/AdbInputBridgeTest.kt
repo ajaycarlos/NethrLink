@@ -234,4 +234,21 @@ class AdbInputBridgeTest {
         assertEquals(listOf("KEY DOWN ${KeyEvent.KEYCODE_DPAD_LEFT} 0"), leftDown)
         assertEquals(listOf("KEY UP ${KeyEvent.KEYCODE_DPAD_RIGHT} 0"), rightUp)
     }
+
+    @Test
+    fun dampsRapidVerticalScrollNotchesWhileKeepingMicroTicksOneToOne() {
+        assertEquals(-0.20f, AdbInputBridge.dampVerticalScrollNotches(-0.20f), 0.001f)
+        assertEquals(0.35f, AdbInputBridge.dampVerticalScrollNotches(0.35f), 0.001f)
+
+        val dampedBurst = AdbInputBridge.dampVerticalScrollNotches(-1.8f, isHighVelocitySpike = true)
+        assertTrue("High-velocity vertical notch ($dampedBurst) should damp smoothly into -0.95..-0.45", dampedBurst in -0.95f..-0.45f)
+    }
+
+    @Test
+    fun clearsVerticalScrollBacklogEpochOnDirectionFlip() {
+        val before = AdbInputBridge.currentVerticalScrollEpoch()
+        AdbInputBridge.clearVerticalScrollBacklog()
+        val after = AdbInputBridge.currentVerticalScrollEpoch()
+        assertTrue("Expected vertical scroll epoch to advance ($after > $before)", after > before)
+    }
 }

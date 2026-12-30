@@ -4,10 +4,10 @@
 #include "app_state.hpp"
 #include "ui/canvas_viewport.hpp"
 
-using nethrlink::desktop::ThemeMode;
-using nethrlink::desktop::parse_theme_mode;
-using nethrlink::desktop::theme_mode_label;
-using nethrlink::desktop::theme_mode_to_string;
+using nethrlink::PlacementSide;
+using nethrlink::desktop::parse_placement_side;
+using nethrlink::desktop::placement_side_label;
+using nethrlink::desktop::placement_side_to_string;
 using nethrlink::desktop::ui::CanvasViewport;
 
 TEST_CASE("CanvasViewport translates world coordinates by pan and zoom", "[canvas]") {
@@ -50,30 +50,46 @@ TEST_CASE("CanvasViewport zoom_around_local keeps cursor world point stationary 
     REQUIRE(vp.pan_y == Catch::Approx(CanvasViewport::kDefaultPanY));
 }
 
-TEST_CASE("ThemeMode strings parse and serialize cleanly with Dark default", "[ui]") {
-    REQUIRE(parse_theme_mode("") == ThemeMode::Dark);
-    REQUIRE(parse_theme_mode("unknown") == ThemeMode::Dark);
-    REQUIRE(parse_theme_mode("dark") == ThemeMode::Dark);
-    REQUIRE(parse_theme_mode("light") == ThemeMode::Light);
-    REQUIRE(parse_theme_mode("Light") == ThemeMode::Light);
-    REQUIRE(parse_theme_mode("system") == ThemeMode::System);
-    REQUIRE(parse_theme_mode("System") == ThemeMode::System);
+TEST_CASE("PlacementSide strings parse and serialize cleanly with Right default", "[ui]") {
+    REQUIRE(parse_placement_side("") == PlacementSide::Right);
+    REQUIRE(parse_placement_side("unknown") == PlacementSide::Right);
+    REQUIRE(parse_placement_side("left") == PlacementSide::Left);
+    REQUIRE(parse_placement_side("Left") == PlacementSide::Left);
+    REQUIRE(parse_placement_side("right") == PlacementSide::Right);
+    REQUIRE(parse_placement_side("top") == PlacementSide::Top);
+    REQUIRE(parse_placement_side("Bottom") == PlacementSide::Bottom);
 
-    REQUIRE(std::string(theme_mode_to_string(ThemeMode::Dark)) == "dark");
-    REQUIRE(std::string(theme_mode_to_string(ThemeMode::Light)) == "light");
-    REQUIRE(std::string(theme_mode_to_string(ThemeMode::System)) == "system");
+    REQUIRE(std::string(placement_side_to_string(PlacementSide::Left)) == "left");
+    REQUIRE(std::string(placement_side_to_string(PlacementSide::Right)) == "right");
+    REQUIRE(std::string(placement_side_to_string(PlacementSide::Top)) == "top");
+    REQUIRE(std::string(placement_side_to_string(PlacementSide::Bottom)) == "bottom");
 
-    REQUIRE(std::string(theme_mode_label(ThemeMode::Dark)) == "Dark");
-    REQUIRE(std::string(theme_mode_label(ThemeMode::Light)) == "Light");
-    REQUIRE(std::string(theme_mode_label(ThemeMode::System)) == "System");
+    REQUIRE(std::string(placement_side_label(PlacementSide::Left)) == "Left");
+    REQUIRE(std::string(placement_side_label(PlacementSide::Right)) == "Right");
+    REQUIRE(std::string(placement_side_label(PlacementSide::Top)) == "Top");
+    REQUIRE(std::string(placement_side_label(PlacementSide::Bottom)) == "Bottom");
 }
 
-TEST_CASE("AppConfig defaults hide DevMode and enable post-connect drag callout", "[ui]") {
+TEST_CASE("CanvasViewport frame_bounds centers negative Left/Top layouts cleanly", "[canvas]") {
+    CanvasViewport vp;
+    vp.frame_bounds(-800.0, 0.0, 1920.0, 1080.0, 800.0f, 400.0f, 48.0f);
+    float left_x = 0.0f, left_y = 0.0f;
+    float right_x = 0.0f, right_y = 0.0f;
+    vp.world_to_local(-800.0, 0.0, left_x, left_y);
+    vp.world_to_local(1920.0, 1080.0, right_x, right_y);
+    REQUIRE(left_x >= 47.5f);
+    REQUIRE(right_x <= 752.5f);
+    REQUIRE(left_y >= 47.5f);
+    REQUIRE(right_y <= 352.5f);
+}
+
+TEST_CASE("AppConfig defaults hide DevMode and use unified dark portal layout defaults", "[ui]") {
     nethrlink::desktop::AppConfig cfg;
     REQUIRE_FALSE(cfg.dev_mode);
     REQUIRE_FALSE(cfg.verbose_diagnostics);
     REQUIRE_FALSE(cfg.suppress_drag_device_hint);
     REQUIRE_FALSE(cfg.show_drag_device_callout);
-    REQUIRE(cfg.theme_mode == ThemeMode::Dark);
+    REQUIRE_FALSE(cfg.device_position_chosen);
+    REQUIRE(cfg.preferred_placement == PlacementSide::Right);
     REQUIRE(cfg.active_page == nethrlink::desktop::DesktopPage::Bridge);
 }

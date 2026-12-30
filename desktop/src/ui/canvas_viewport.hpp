@@ -22,6 +22,32 @@ struct CanvasViewport {
         pan_y = kDefaultPanY;
     }
 
+    void frame_bounds(
+        double min_wx,
+        double min_wy,
+        double max_wx,
+        double max_wy,
+        float viewport_w,
+        float viewport_h,
+        float padding_px = 48.0f
+    ) noexcept {
+        if (!std::isfinite(min_wx) || !std::isfinite(min_wy) ||
+            !std::isfinite(max_wx) || !std::isfinite(max_wy) ||
+            viewport_w <= padding_px * 2.0f || viewport_h <= padding_px * 2.0f) {
+            return;
+        }
+        const double world_w = std::max(1.0, max_wx - min_wx);
+        const double world_h = std::max(1.0, max_wy - min_wy);
+        const float usable_w = viewport_w - padding_px * 2.0f;
+        const float usable_h = viewport_h - padding_px * 2.0f;
+        const float fit_zoom = static_cast<float>(std::min(usable_w / world_w, usable_h / world_h));
+        zoom = std::clamp(fit_zoom, kMinZoom, kMaxZoom);
+        const double cx = (min_wx + max_wx) * 0.5;
+        const double cy = (min_wy + max_wy) * 0.5;
+        pan_x = viewport_w * 0.5f - static_cast<float>(cx) * zoom;
+        pan_y = viewport_h * 0.5f - static_cast<float>(cy) * zoom;
+    }
+
     void pan_by(float dx, float dy) noexcept {
         if (std::isfinite(dx)) pan_x += dx;
         if (std::isfinite(dy)) pan_y += dy;

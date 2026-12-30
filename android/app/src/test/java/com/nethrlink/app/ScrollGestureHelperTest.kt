@@ -217,11 +217,11 @@ class ScrollGestureHelperTest {
             tracker.recordCanonicalSample(deltaX = 0, deltaY = -45, nowMs = t, isDiscreteWheel = false)
             t += 12L
         }
-        assertTrue("Expected acceleration gain > 1.8x, was ${tracker.touchpadAccelerationGain()}", tracker.touchpadAccelerationGain() > 1.8f)
+        assertTrue("Expected logarithmic damped gain in 1.15..1.42x, was ${tracker.touchpadAccelerationGain()}", tracker.touchpadAccelerationGain() in 1.15f..1.42f)
 
         // Finger lifts 58ms after last sample
         val (vx, vy) = tracker.computeReleaseVelocity(nowMs = t + 46L, isDiscreteWheel = false)
-        assertTrue("Expected strong negative vy exit velocity, was $vy", vy < -2.0f)
+        assertTrue("Expected controlled negative vy exit velocity, was $vy", vy in -1.90f..-0.95f)
 
         val release = ScrollGestureHelper.computeKineticReleaseSegment(
             curX = 400f,
@@ -233,7 +233,7 @@ class ScrollGestureHelperTest {
         )
         assertNotNull(release)
         assertTrue("Expected moving release segment (endY < startY)", release!!.segment.endY < release.segment.startY)
-        assertTrue("Expected high kinetic exit speed (> 2.0 px/ms), was ${release.exitSpeedPxPerMs}", release.exitSpeedPxPerMs > 2.0f)
+        assertTrue("Expected controlled kinetic exit speed in 0.95..2.0 px/ms, was ${release.exitSpeedPxPerMs}", release.exitSpeedPxPerMs in 0.95f..2.0f)
     }
 
     @Test
@@ -388,7 +388,7 @@ class ScrollGestureHelperTest {
         assertFalse("Isolated micro-nudge must not launch kinetic coast", step.active)
         assertFalse(engine.isActive())
 
-        // Sustained fast touchpad flick tracks 1:1 during active finger drag and coasts after lift
+        // Sustained fast touchpad flick applies logarithmic delta & velocity damping without runaway surging
         var t = 6000L
         var activeStep: ScrollGestureHelper.MomentumPhysicsEngine.PhysicsStep? = null
         repeat(5) {
@@ -397,11 +397,11 @@ class ScrollGestureHelperTest {
             t += 12L
         }
         assertTrue("Fast sustained swipe should activate momentum", engine.isActive())
-        assertEquals(-118.4f, activeStep!!.dyPx, 5.0f)
+        assertTrue("Expected damped per-frame step in -76..-42px (non-runaway), got ${activeStep!!.dyPx}", activeStep!!.dyPx in -76.0f..-42.0f)
         val (_, vy) = engine.currentVelocityPxPerSec()
-        assertTrue("Expected high negative velocity, got $vy", vy < -1000f)
+        assertTrue("Expected damped high velocity in -2200..-1000 px/s, got $vy", vy in -2200f..-1000f)
         val liftStep = engine.step(0.016f, nowMs = t + 50L)
-        assertTrue("Coast should engage after finger lift without extra impulse, got $liftStep", liftStep.dyPx < -50f && liftStep.active)
+        assertTrue("Coast should engage smoothly after finger lift without runaway, got $liftStep", liftStep.dyPx in -48f..-20f && liftStep.active)
 
         // Horizontal swipe near left/right edge clears >= 56dp system edge-back gesture zone at high DPI too
         val leftEdge = ScrollGestureHelper.computeSwipeSegment(
@@ -690,5 +690,100 @@ class ScrollGestureHelperTest {
         val four = ScrollGestureHelper.scaleAxisPx(480, 104f)
         assertEquals(104f, one, 0.1f)
         assertTrue(four > one * 2f && four < one * 4f)
+    }
+
+    @Test
+    fun momentumPhysicsEngineHandsOffFromDragToCoastWithoutMultiFrameHitch() {
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+        var t = 1000L
+        repeat(4) {
+            engine.pushImpulse(deltaX = 0, deltaY = -45, nowMs = t, isDiscreteWheel = false)
+            val drag = engine.step(0.016667f, nowMs = t)
+            assertTrue("Active drag step should move downward", drag.dyPx < -30f)
+            t += 16L
+        }
+        // Very next 60Hz frame (16ms after last input, well below old 44ms dead zone) must coast immediately
+        val firstCoast = engine.step(0.016667f, nowMs = t)
+        assertTrue("Expected immediate coast handoff at +16ms without zero-frame hitch, got $firstCoast", firstCoast.dyPx < -15f && firstCoast.active)
+    }
+
+    @Test
+    fun momentumPhysicsEnginePreservesMomentumOnSingleFastFlickWhileStoppingMicroNudges() {
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+        // Strong single-packet flick (~64px base >= 42px) retains kinetic glide
+        engine.pushImpulse(deltaX = 0, deltaY = -60, nowMs = 2000L, isDiscreteWheel = false)
+        assertTrue("Strong single flick should stay active for smooth coast", engine.isActive())
+        val (_, vy) = engine.currentVelocityPxPerSec()
+        assertTrue("Expected negative coast velocity on fast flick, got $vy", vy < -500f)
+
+        // Small single micro-nudge still stops 1:1 with zero coast
+        engine.stop()
+        engine.pushImpulse(deltaX = 0, deltaY = -10, nowMs = 3000L, isDiscreteWheel = false)
+        assertEquals(Pair(0f, 0f), engine.currentVelocityPxPerSec())
+        val nudgeStep = engine.step(0.016667f, nowMs = 3016L)
+        assertFalse("Micro-nudge must not launch coast", nudgeStep.active)
+        assertFalse(engine.isActive())
+    }
+
+    @Test
+    fun quantizedMouseScrollPreservesSubPixelRemainderAndCapsSingleFrameJumps() {
+        val acc = ScrollGestureHelper.ScrollAccumulator()
+        val factor = 85.2f // SM-X115 64dp * 1.33125
+
+        // Sub-pixel input (< 1.502 physics px) stays buffered until crossing 1 full Android pixel
+        acc.pushPixelDelta(0f, -0.9f)
+        assertNull(acc.consumeQuantizedMouseScroll(factor, factor, isDiscreteWheel = false))
+        acc.pushPixelDelta(0f, -0.9f) // total -1.8px -> 1 Android px (-1.502px consumed, -0.298px retained)
+        val first = acc.consumeQuantizedMouseScroll(factor, factor, isDiscreteWheel = false)
+        assertNotNull(first)
+        assertEquals(-1, (first!!.vScroll * factor).toInt())
+
+        // Large single burst is capped per frame and drains smoothly without losing pixels
+        acc.clearAxis(clearY = true)
+        acc.pushPixelDelta(0f, -240f) // ~159.7 Android px
+        var totalAndroidPx = 0
+        var frames = 0
+        while (true) {
+            val step = acc.consumeQuantizedMouseScroll(factor, factor, isDiscreteWheel = false, maxAndroidPxPerStep = 64) ?: break
+            val framePx = (step.vScroll * factor).toInt()
+            assertTrue("Single-frame step ($framePx) must respect 64px cap", framePx in -64..-1)
+            totalAndroidPx += framePx
+            frames++
+        }
+        assertTrue("Burst should distribute smoothly over >= 2 frames, took $frames", frames >= 2)
+        assertEquals(-159, totalAndroidPx)
+    }
+
+    @Test
+    fun verticalScrollPreservesOneToOneMicroTicksAndAppliesPointSevenEightFrictionDamping() {
+        // Low-speed / short ticks preserve 1:1 fingertip pacing
+        assertEquals(-12f, ScrollGestureHelper.dampedVerticalPixelDelta(-12f), 0.001f)
+        assertEquals(24f, ScrollGestureHelper.dampedVerticalPixelDelta(24f), 0.001f)
+        assertEquals(1.0f, ScrollGestureHelper.verticalLogVelocityGain(220f), 0.001f)
+
+        // Rapid bursts compress logarithmically and never exceed 1.38x gain
+        val compressed = ScrollGestureHelper.dampedVerticalPixelDelta(-240f)
+        assertTrue("Expected large spike compressed below 85px, got $compressed", compressed in -85f..-55f)
+        assertTrue(ScrollGestureHelper.verticalLogVelocityGain(6000f) <= 1.38f)
+
+        // Continuous vertical coast applies progressive 0.78x decay per 60Hz tick
+        val engine = ScrollGestureHelper.MomentumPhysicsEngine()
+        var t = 1000L
+        repeat(8) {
+            engine.pushImpulse(deltaX = 0, deltaY = -90, nowMs = t, isDiscreteWheel = false)
+            engine.step(0.016667f, nowMs = t)
+            t += 16L
+        }
+        val (_, peakVy) = engine.currentVelocityPxPerSec()
+        assertTrue("Continuous swipe velocity ($peakVy) must be capped <= 2150 px/s", kotlin.math.abs(peakVy) <= 2150f)
+
+        val frame1 = engine.step(0.016667f, nowMs = t + 16L)
+        val frame2 = engine.step(0.016667f, nowMs = t + 33L)
+        assertEquals(frame1.velocityY * 0.78f, frame2.velocityY, 1.5f)
+
+        // Fast flick reversal clears prior negative direct/coast momentum without opposite leak
+        engine.pushImpulse(deltaX = 0, deltaY = 30, nowMs = t + 45L, isDiscreteWheel = false)
+        val revStep = engine.step(0.016667f, nowMs = t + 45L)
+        assertTrue("Fast flick reversal must emit zero residual downward scroll, got ${revStep.dyPx}", revStep.dyPx >= 0f)
     }
 }

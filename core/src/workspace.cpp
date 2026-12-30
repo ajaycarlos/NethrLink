@@ -152,6 +152,116 @@ bool WorkspaceEngine::snap_to_nearest_edge(const std::string& screen_id, double 
     return snapped;
 }
 
+bool WorkspaceEngine::align_device_to_host(
+    const std::string& screen_id,
+    PlacementSide side,
+    const std::string& host_id
+) {
+    ScreenNode* target = find_screen(screen_id);
+    if (!target || target->is_pc) return false;
+
+    ScreenNode* host = nullptr;
+    if (!host_id.empty()) {
+        host = find_screen(host_id);
+    } else {
+        for (auto& s : screens_) {
+            if (s.is_pc) {
+                host = &s;
+                break;
+            }
+        }
+    }
+    if (!host || host->id == target->id) return false;
+
+    const double hw = host->logical_width();
+    const double hh = host->logical_height();
+    const double tw = target->logical_width();
+    const double th = target->logical_height();
+
+    Edge host_edge = Edge::Right;
+    switch (side) {
+        case PlacementSide::Left:
+            target->x = host->x - tw;
+            target->y = host->y + (hh - th) * 0.5;
+            host_edge = Edge::Left;
+            break;
+        case PlacementSide::Right:
+            target->x = host->right();
+            target->y = host->y + (hh - th) * 0.5;
+            host_edge = Edge::Right;
+            break;
+        case PlacementSide::Top:
+            target->x = host->x + (hw - tw) * 0.5;
+            target->y = host->y - th;
+            host_edge = Edge::Top;
+            break;
+        case PlacementSide::Bottom:
+            target->x = host->x + (hw - tw) * 0.5;
+            target->y = host->bottom();
+            host_edge = Edge::Bottom;
+            break;
+    }
+
+    host->active_edges = host->active_edges | host_edge;
+    target->active_edges = target->active_edges | opposite_edge(host_edge);
+    return true;
+}
+
+std::optional<PlacementSide> WorkspaceEngine::infer_alignment_side(
+    const std::string& screen_id,
+    const std::string& host_id
+) const {
+    const ScreenNode* target = find_screen(screen_id);
+    if (!target || target->is_pc) return std::nullopt;
+
+    const ScreenNode* host = nullptr;
+    if (!host_id.empty()) {
+        host = find_screen(host_id);
+    } else {
+        for (const auto& s : screens_) {
+            if (s.is_pc) {
+                host = &s;
+                break;
+            }
+        }
+    }
+    if (!host || host->id == target->id) return std::nullopt;
+
+    constexpr double kAlignTol = 16.0;
+    const bool y_overlap = overlap_1d(target->y, target->bottom(), host->y, host->bottom()) > -kAlignTol;
+    const bool x_overlap = overlap_1d(target->x, target->right(), host->x, host->right()) > -kAlignTol;
+
+    double best_gap = kAlignTol + 0.001;
+    std::optional<PlacementSide> best_side;
+
+    if (y_overlap) {
+        const double gap_left = std::abs(target->right() - host->x);
+        if (gap_left < best_gap) {
+            best_gap = gap_left;
+            best_side = PlacementSide::Left;
+        }
+        const double gap_right = std::abs(target->x - host->right());
+        if (gap_right < best_gap) {
+            best_gap = gap_right;
+            best_side = PlacementSide::Right;
+        }
+    }
+    if (x_overlap) {
+        const double gap_top = std::abs(target->bottom() - host->y);
+        if (gap_top < best_gap) {
+            best_gap = gap_top;
+            best_side = PlacementSide::Top;
+        }
+        const double gap_bottom = std::abs(target->y - host->bottom());
+        if (gap_bottom < best_gap) {
+            best_gap = gap_bottom;
+            best_side = PlacementSide::Bottom;
+        }
+    }
+
+    return best_side;
+}
+
 const ScreenNode* WorkspaceEngine::screen_at_global(double gx, double gy) const {
     for (const auto& s : screens_) {
         if (!s.connected) continue;

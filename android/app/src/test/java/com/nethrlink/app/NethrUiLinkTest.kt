@@ -1,13 +1,14 @@
 package com.nethrlink.app
 
+import androidx.compose.ui.graphics.Color
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.nethrlink.app.net.NethrDiagLog
+import com.nethrlink.app.ui.DarkNethrPalette
 import com.nethrlink.app.ui.NethrLinks
 import com.nethrlink.app.ui.NethrPage
 import com.nethrlink.app.ui.SetupChecklistState
 import com.nethrlink.app.ui.SetupStepStatus
-import com.nethrlink.app.ui.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,12 +46,10 @@ class NethrUiLinkTest {
     }
 
     @Test
-    fun themeModePrefsRoundTripWithDarkDefault() {
-        assertEquals(ThemeMode.DARK, ThemeMode.fromPref(null))
-        assertEquals(ThemeMode.DARK, ThemeMode.fromPref("invalid"))
-        assertEquals(ThemeMode.DARK, ThemeMode.fromPref("dark"))
-        assertEquals(ThemeMode.LIGHT, ThemeMode.fromPref("LIGHT"))
-        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromPref("system"))
+    fun unifiedObsidianPortalPaletteAndVersionAreLocked() {
+        assertTrue(DarkNethrPalette.isDark)
+        assertEquals(Color.White, DarkNethrPalette.textPrimary)
+        assertEquals("Workspace", NethrPage.BRIDGE.title)
         assertEquals("10.5.0", NethrLinks.APP_VERSION)
         assertEquals(22, NethrLinks.VERSION_CODE)
         assertTrue(NethrLinks.PRIVACY_POLICY_URL.endsWith("/PRIVACY.md"))

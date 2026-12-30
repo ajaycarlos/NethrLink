@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Programmatic asset generator for NethrLink ("Obsidian Desk Portal" theme).
+"""Programmatic asset generator for NethrLink ("Obsidian & Nether Portal" theme).
 
-Generates crisp geometric master SVGs, Android VectorDrawables & adaptive/monochrome
-mipmaps, Desktop multi-size PNG/ICO/ICNS, embedded SDL window RGBA header, tray icons,
-Microsoft Store assets, and Google Play Store assets.
+Generates crisp pixel-authentic Obsidian + Nether Portal master SVGs, Android
+VectorDrawables & adaptive/monochrome mipmaps, Desktop multi-size PNG/ICO/ICNS,
+embedded SDL window RGBA header, seamless 32x32 OpenGL portal tile header,
+tray icons, Microsoft Store assets, and Google Play Store assets.
 """
 
 from __future__ import annotations
@@ -25,48 +26,92 @@ ANDROID_RES_DIR = ROOT / "android" / "app" / "src" / "main" / "res"
 DESKTOP_RES_DIR = ROOT / "desktop" / "resources"
 DESKTOP_UI_DIR = ROOT / "desktop" / "src" / "ui"
 
-# Obsidian Desk Palette (aligned across Android M3 & Desktop Fluent/ImGui)
+# Unified Obsidian & Nether Portal Palette
 OBSIDIAN_BG = "#09090B"
-OBSIDIAN_SURFACE = "#111114"
-OBSIDIAN_SURFACE_2 = "#18181C"
-OBSIDIAN_BORDER = "#27272D"
-PORTAL_BLUE = "#3B82F6"
-PORTAL_BLUE_BRIGHT = "#60A5FA"
-PORTAL_VIOLET = "#8B5CF6"
+OBSIDIAN_STONE_DARK = "#0E0C15"
+OBSIDIAN_STONE_MID = "#171324"
+OBSIDIAN_STONE_HIGH = "#261E3B"
+OBSIDIAN_BORDER = "#3B2D5E"
+PORTAL_GLOW_PURPLE = "#A855F7"
+PORTAL_BRIGHT_LAVENDER = "#C084FC"
+PORTAL_DEEP_VIOLET = "#7E22CE"
 ACTIVE_EMERALD = "#34D399"
-WARNING_AMBER = "#FBBF24"
 ERROR_CRIMSON = "#EF4444"
-INK_PRIMARY = "#F4F4F6"
+INK_PRIMARY = "#FFFFFF"
+INK_SECONDARY = "#E4E4E7"
 
-# Crisp geometric vector paths on a 512x512 canvas (safe zone [100..412]).
-# 1. Left host bracket / portal frame
-PATH_PORTAL_BRACKET = (
-    "M 244 126 H 158 A 36 36 0 0 0 122 162 V 350 A 36 36 0 0 0 158 386 "
-    "H 244 A 20 20 0 0 0 244 346 H 170 A 8 8 0 0 1 162 338 V 174 "
-    "A 8 8 0 0 1 170 166 H 244 A 20 20 0 0 0 244 126 Z"
-)
-# 2. Portal threshold seam (cleanly visible above & below the crossing cursor)
-PATH_THRESHOLD_TOP = (
-    "M 250 176 A 14 14 0 0 1 278 176 V 202 A 14 14 0 0 1 250 202 Z"
-)
-PATH_THRESHOLD_BOTTOM = (
-    "M 250 306 A 14 14 0 0 1 278 306 V 336 A 14 14 0 0 1 250 336 Z"
-)
-# Unified portal threshold bar (for full-color icon under cursor cutout)
-PATH_THRESHOLD_FULL = (
-    "M 250 172 A 14 14 0 0 1 278 172 V 340 A 14 14 0 0 1 250 340 Z"
-)
-# 3. Bold crossing pointer arrow (crosses portal threshold cleanly without nicking bracket)
-PATH_CURSOR_OUTER_CUTOUT = (
-    "M 230 190 L 398 252 L 340 278 L 372 330 L 330 356 L 298 304 L 250 336 Z"
-)
-PATH_CURSOR_ARROW = (
-    "M 244 204 L 380 254 L 324 278 L 356 330 L 332 344 L 300 292 L 262 322 Z"
-)
-# 4. Crisp host pulse dot inside the portal cavity (aligned vertically at center)
-PATH_LINK_PULSE = (
-    "M 192 256 A 14 14 0 1 0 220 256 A 14 14 0 1 0 192 256 Z"
-)
+# Authentic 8-shade purple palette sampled & refined from the Nether Portal texture
+PORTAL_SHADES = [
+    "#1C044E",  # 0: deepest shadow void
+    "#290570",  # 1: dark indigo
+    "#370B86",  # 2: royal nether purple
+    "#4A1498",  # 3: mid portal violet
+    "#5E21B2",  # 4: luminous violet
+    "#7834CC",  # 5: bright amethyst
+    "#9850E8",  # 6: swirling highlight
+    "#C084FC",  # 7: radiant vortex core spark
+]
+
+# 16x16 canonical swirling Nether Portal vortex tile (seamless 4-way pinwheel swirl inspired by 65fd8976.png)
+PORTAL_TILE_16 = [
+    [1, 1, 2, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0, 1],
+    [1, 2, 4, 5, 4, 2, 1, 0, 1, 3, 5, 6, 4, 2, 1, 1],
+    [2, 3, 5, 6, 5, 3, 1, 1, 2, 4, 6, 5, 3, 2, 1, 2],
+    [2, 4, 4, 3, 5, 4, 2, 1, 2, 3, 4, 3, 2, 2, 3, 2],
+    [1, 3, 2, 2, 4, 6, 5, 3, 1, 1, 2, 2, 3, 4, 5, 3],
+    [0, 1, 2, 3, 5, 7, 6, 4, 2, 0, 1, 2, 4, 6, 4, 1],
+    [1, 0, 1, 4, 6, 5, 4, 5, 3, 1, 0, 2, 5, 5, 3, 1],
+    [2, 1, 2, 5, 4, 2, 2, 4, 5, 3, 1, 1, 3, 4, 2, 1],
+    [3, 2, 3, 4, 3, 1, 2, 5, 6, 5, 2, 1, 2, 2, 1, 2],
+    [2, 4, 5, 3, 1, 0, 2, 4, 7, 6, 4, 2, 1, 0, 1, 2],
+    [1, 3, 6, 4, 2, 1, 1, 3, 5, 5, 5, 3, 2, 1, 2, 3],
+    [1, 2, 4, 5, 3, 2, 1, 1, 2, 3, 4, 5, 4, 2, 1, 1],
+    [2, 1, 2, 3, 4, 5, 3, 2, 1, 2, 3, 4, 5, 3, 1, 0],
+    [2, 2, 1, 2, 4, 6, 5, 3, 1, 0, 1, 3, 5, 4, 2, 1],
+    [1, 3, 2, 1, 2, 4, 5, 4, 2, 1, 1, 2, 4, 3, 2, 1],
+    [1, 2, 3, 2, 1, 2, 3, 2, 1, 1, 2, 3, 3, 2, 1, 1],
+]
+
+# 12x12 centered swirling Nether Portal vortex for the obsidian-framed app icon
+ICON_PORTAL_12 = [
+    [1, 2, 2, 3, 4, 3, 2, 1, 1, 2, 3, 2],
+    [1, 2, 4, 5, 6, 5, 3, 2, 1, 2, 4, 2],
+    [2, 3, 5, 6, 5, 4, 3, 2, 2, 3, 5, 3],
+    [2, 4, 5, 3, 2, 3, 4, 5, 4, 3, 4, 2],
+    [1, 3, 4, 2, 4, 6, 7, 6, 5, 2, 2, 1],
+    [1, 2, 3, 3, 6, 7, 6, 4, 4, 3, 1, 1],
+    [1, 1, 3, 4, 5, 6, 7, 6, 3, 3, 2, 1],
+    [1, 2, 2, 5, 6, 7, 6, 4, 2, 4, 3, 1],
+    [2, 4, 3, 4, 5, 4, 3, 2, 3, 5, 4, 2],
+    [3, 5, 3, 2, 2, 3, 4, 5, 6, 5, 3, 2],
+    [2, 4, 2, 1, 2, 3, 5, 6, 5, 4, 2, 1],
+    [2, 3, 2, 1, 1, 2, 3, 4, 3, 2, 2, 1],
+]
+
+
+def _hex_to_rgb(hex_col: str) -> tuple[int, int, int]:
+    h = hex_col.lstrip("#")
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def _grouped_pixel_paths(
+    grid: list[list[int]],
+    origin_x: float,
+    origin_y: float,
+    cell_size: float,
+    palette: list[str],
+) -> list[tuple[str, str]]:
+    """Group pixel grid cells by shade into single SVG/VectorDrawable path strings."""
+    by_color: dict[str, list[str]] = {}
+    for row_idx, row in enumerate(grid):
+        y = origin_y + row_idx * cell_size
+        for col_idx, shade in enumerate(row):
+            x = origin_x + col_idx * cell_size
+            col = palette[shade % len(palette)]
+            by_color.setdefault(col, []).append(
+                f"M{x:.2f},{y:.2f}h{cell_size:.2f}v{cell_size:.2f}h-{cell_size:.2f}z"
+            )
+    return [(col, "".join(cmds)) for col, cmds in by_color.items()]
 
 
 def render_svg_to_png(svg_path: Path, png_path: Path, width: int, height: int) -> None:
@@ -111,57 +156,83 @@ def master_portal_svg(
     include_bg: bool = True,
     monochrome_color: str | None = None,
 ) -> str:
-    """Return crisp geometric SVG for the NethrLink portal+cursor mark."""
+    """Return crisp Obsidian Frame + pixelated Nether Portal vortex SVG."""
     if monochrome_color is not None:
         return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <path d="{PATH_PORTAL_BRACKET}" fill="{monochrome_color}"/>
-  <path d="{PATH_THRESHOLD_TOP}" fill="{monochrome_color}" fill-opacity="0.72"/>
-  <path d="{PATH_THRESHOLD_BOTTOM}" fill="{monochrome_color}" fill-opacity="0.72"/>
-  <path d="{PATH_CURSOR_ARROW}" fill="{monochrome_color}"/>
+  <path d="M120 76 H392 A28 28 0 0 1 420 104 V408 A28 28 0 0 1 392 436 H120 A28 28 0 0 1 92 408 V104 A28 28 0 0 1 120 76 Z M148 132 V380 H364 V132 Z" fill="{monochrome_color}" fill-rule="evenodd"/>
+  <path d="M196 176 H316 V220 H240 V292 H284 V244 H324 V336 H188 V176 Z" fill="{monochrome_color}" fill-opacity="0.82"/>
 </svg>
 """
 
-    bg_svg = (
-        f'<rect x="16" y="16" width="480" height="480" rx="112" fill="{OBSIDIAN_BG}" '
-        f'stroke="{OBSIDIAN_BORDER}" stroke-width="8"/>'
+    bg_rect = (
+        f'<rect x="16" y="16" width="480" height="480" rx="108" fill="{OBSIDIAN_BG}" '
+        f'stroke="{OBSIDIAN_BORDER}" stroke-width="6"/>'
         if include_bg
         else ""
     )
-    cutout_fill = OBSIDIAN_BG
+
+    # Obsidian portal stone frame enclosing a 12x12 pixelated swirling Nether Portal cavity [124..388]
+    # Cavity size = 264x264 (each pixel = 22x22)
+    pixel_paths = _grouped_pixel_paths(
+        ICON_PORTAL_12, origin_x=124.0, origin_y=124.0, cell_size=22.0, palette=PORTAL_SHADES
+    )
+    pixel_svg = "\n    ".join(
+        f'<path d="{d}" fill="{col}"/>' for col, d in pixel_paths
+    )
+
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <linearGradient id="portalSeamGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="{PORTAL_BLUE_BRIGHT}"/>
-      <stop offset="52%" stop-color="{PORTAL_VIOLET}"/>
-      <stop offset="100%" stop-color="{ACTIVE_EMERALD}"/>
+    <radialGradient id="portalAura" cx="50%" cy="50%" r="54%">
+      <stop offset="0%" stop-color="{PORTAL_GLOW_PURPLE}" stop-opacity="0.46"/>
+      <stop offset="68%" stop-color="{PORTAL_DEEP_VIOLET}" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="{OBSIDIAN_BG}" stop-opacity="0.0"/>
+    </radialGradient>
+    <linearGradient id="obsidianFrameGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="{OBSIDIAN_STONE_HIGH}"/>
+      <stop offset="48%" stop-color="{OBSIDIAN_STONE_MID}"/>
+      <stop offset="100%" stop-color="{OBSIDIAN_STONE_DARK}"/>
     </linearGradient>
-    <linearGradient id="bracketGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#C8CCD6"/>
-    </linearGradient>
+    <clipPath id="portalCavityClip">
+      <rect x="124" y="124" width="264" height="264" rx="14"/>
+    </clipPath>
   </defs>
-  {bg_svg}
-  <path d="{PATH_PORTAL_BRACKET}" fill="url(#bracketGrad)"/>
-  <path d="{PATH_THRESHOLD_FULL}" fill="url(#portalSeamGrad)"/>
-  <path d="{PATH_LINK_PULSE}" fill="{ACTIVE_EMERALD}"/>
-  <path d="{PATH_CURSOR_OUTER_CUTOUT}" fill="{cutout_fill}"/>
-  <path d="{PATH_CURSOR_ARROW}" fill="#FFFFFF"/>
+  {bg_rect}
+  <circle cx="256" cy="256" r="218" fill="url(#portalAura)"/>
+  <!-- Obsidian outer monolith frame -->
+  <rect x="76" y="76" width="360" height="360" rx="44" fill="url(#obsidianFrameGrad)" stroke="#4C3778" stroke-width="4"/>
+  <!-- Stylized obsidian stone block facets -->
+  <rect x="86" y="86" width="76" height="30" rx="4" fill="#2F234B" fill-opacity="0.65"/>
+  <rect x="218" y="86" width="94" height="26" rx="4" fill="#231A38" fill-opacity="0.65"/>
+  <rect x="350" y="86" width="76" height="32" rx="4" fill="#171226" fill-opacity="0.75"/>
+  <rect x="86" y="394" width="84" height="32" rx="4" fill="#151022" fill-opacity="0.80"/>
+  <rect x="236" y="396" width="96" height="30" rx="4" fill="#2B2044" fill-opacity="0.65"/>
+  <rect x="86" y="176" width="28" height="106" rx="4" fill="#271D40" fill-opacity="0.65"/>
+  <rect x="398" y="216" width="28" height="114" rx="4" fill="#231A38" fill-opacity="0.65"/>
+  <!-- Deep purple pixelated Nether Portal vortex interior -->
+  <g clip-path="url(#portalCavityClip)">
+    {pixel_svg}
+    <!-- Subtle inner swirling highlight overlay -->
+    <rect x="200" y="200" width="112" height="112" rx="56" fill="{PORTAL_BRIGHT_LAVENDER}" fill-opacity="0.16"/>
+  </g>
+  <!-- Crisp luminous portal rim inside obsidian frame -->
+  <rect x="124" y="124" width="264" height="264" rx="14" fill="none" stroke="{PORTAL_BRIGHT_LAVENDER}" stroke-opacity="0.78" stroke-width="5"/>
 </svg>
 """
 
 
 def tray_svg(accent_color: str, dot_color: str, muted: bool = False) -> str:
-    """High-contrast simplified SVG suited for 16-32px system tray rendering."""
-    bracket_fill = "#9CA3B0" if muted else INK_PRIMARY
+    """High-contrast simplified Obsidian Portal SVG suited for 16-32px system tray rendering."""
+    portal_fill = "#4C1D95" if muted else PORTAL_DEEP_VIOLET
+    portal_inner = "#6D28D9" if muted else PORTAL_GLOW_PURPLE
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
   <rect x="6" y="6" width="116" height="116" rx="28" fill="{OBSIDIAN_BG}" stroke="{OBSIDIAN_BORDER}" stroke-width="6"/>
-  <path d="M 68 26 H 38 A 12 12 0 0 0 26 38 V 90 A 12 12 0 0 0 38 102 H 68 A 6 6 0 0 0 68 90 H 40 V 38 H 68 A 6 6 0 0 0 68 26 Z" fill="{bracket_fill}"/>
-  <rect x="62" y="42" width="10" height="44" rx="5" fill="{accent_color}"/>
-  <path d="M 56 50 L 102 68 L 83 76 L 94 94 L 84 100 L 73 82 L 60 92 Z" fill="{OBSIDIAN_BG}"/>
-  <path d="M 60 54 L 96 68 L 80 74 L 90 91 L 84 95 L 74 78 L 63 87 Z" fill="#FFFFFF"/>
+  <rect x="20" y="20" width="88" height="88" rx="16" fill="{OBSIDIAN_STONE_MID}" stroke="{accent_color}" stroke-width="4"/>
+  <rect x="34" y="34" width="60" height="60" rx="8" fill="{portal_fill}"/>
+  <rect x="44" y="44" width="40" height="40" rx="5" fill="{portal_inner}"/>
+  <rect x="54" y="54" width="20" height="20" rx="3" fill="{PORTAL_BRIGHT_LAVENDER}"/>
   <circle cx="102" cy="100" r="18" fill="{OBSIDIAN_BG}"/>
   <circle cx="102" cy="100" r="12" fill="{dot_color}"/>
 </svg>
@@ -173,6 +244,14 @@ def write_android_vector_drawables() -> None:
     drawable_dir = ANDROID_RES_DIR / "drawable"
     drawable_dir.mkdir(parents=True, exist_ok=True)
 
+    pixel_paths = _grouped_pixel_paths(
+        ICON_PORTAL_12, origin_x=124.0, origin_y=124.0, cell_size=22.0, palette=PORTAL_SHADES
+    )
+    pixel_vector_nodes = "\n".join(
+        f'    <path\n        android:fillColor="{col}"\n        android:pathData="{d}" />'
+        for col, d in pixel_paths
+    )
+
     full_logo_xml = f"""<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
@@ -181,27 +260,27 @@ def write_android_vector_drawables() -> None:
     android:viewportHeight="512">
     <path
         android:fillColor="#09090B"
-        android:pathData="M128,16H384A112,112 0 0,1 496,128V384A112,112 0 0,1 384,496H128A112,112 0 0,1 16,384V128A112,112 0 0,1 128,16Z" />
+        android:pathData="M124,16H388A108,108 0 0,1 496,124V388A108,108 0 0,1 388,496H124A108,108 0 0,1 16,388V124A108,108 0 0,1 124,16Z" />
     <path
-        android:fillColor="#F4F4F6"
-        android:pathData="{PATH_PORTAL_BRACKET}" />
+        android:fillColor="#171324"
+        android:strokeColor="#4C3778"
+        android:strokeWidth="6"
+        android:pathData="M120,76H392A44,44 0 0,1 436,120V392A44,44 0 0,1 392,436H120A44,44 0 0,1 76,392V120A44,44 0 0,1 120,76Z" />
     <path
-        android:fillColor="#3B82F6"
-        android:pathData="{PATH_THRESHOLD_FULL}" />
+        android:fillColor="#2F234B"
+        android:pathData="M88,88h74v28h-74zM220,88h92v24h-92zM236,396h96v28h-96zM88,180h26v104h-26zM398,216h26v110h-26z" />
+{pixel_vector_nodes}
     <path
-        android:fillColor="#34D399"
-        android:pathData="{PATH_LINK_PULSE}" />
-    <path
-        android:fillColor="#09090B"
-        android:pathData="{PATH_CURSOR_OUTER_CUTOUT}" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="{PATH_CURSOR_ARROW}" />
+        android:fillColor="#00000000"
+        android:strokeColor="#C084FC"
+        android:strokeAlpha="0.82"
+        android:strokeWidth="6"
+        android:pathData="M136,124H376A12,12 0 0,1 388,136V376A12,12 0 0,1 376,388H136A12,12 0 0,1 124,376V136A12,12 0 0,1 136,124Z" />
 </vector>
 """
     (drawable_dir / "ic_nethrlink_logo.xml").write_text(full_logo_xml, encoding="utf-8")
 
-    mono_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+    mono_xml = """<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -209,43 +288,16 @@ def write_android_vector_drawables() -> None:
     android:viewportHeight="512">
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="{PATH_PORTAL_BRACKET}" />
+        android:fillType="evenOdd"
+        android:pathData="M120,76H392A28,28 0 0,1 420,104V408A28,28 0 0,1 392,436H120A28,28 0 0,1 92,408V104A28,28 0 0,1 120,76ZM148,132V380H364V132Z" />
     <path
         android:fillColor="#FFFFFFFF"
-        android:fillAlpha="0.72"
-        android:pathData="{PATH_THRESHOLD_TOP}" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:fillAlpha="0.72"
-        android:pathData="{PATH_THRESHOLD_BOTTOM}" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="{PATH_CURSOR_ARROW}" />
+        android:fillAlpha="0.82"
+        android:pathData="M196,176H316V220H240V292H284V244H324V336H188V176Z" />
 </vector>
 """
     (drawable_dir / "ic_nethrlink_monochrome.xml").write_text(mono_xml, encoding="utf-8")
-
-    stat_xml = f"""<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
-    android:viewportWidth="512"
-    android:viewportHeight="512">
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="{PATH_PORTAL_BRACKET}" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="{PATH_THRESHOLD_TOP}" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="{PATH_THRESHOLD_BOTTOM}" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="{PATH_CURSOR_ARROW}" />
-</vector>
-"""
-    (drawable_dir / "ic_stat_nethrlink.xml").write_text(stat_xml, encoding="utf-8")
+    (drawable_dir / "ic_stat_nethrlink.xml").write_text(mono_xml, encoding="utf-8")
 
 
 def write_icns(png_paths: dict[int, Path], out_icns: Path) -> None:
@@ -295,76 +347,121 @@ def write_desktop_logo_rgba_header(png_64: Path, out_hpp: Path) -> None:
     out_hpp.write_text("\n".join(lines), encoding="utf-8")
 
 
+def write_desktop_portal_texture_header(out_hpp: Path) -> None:
+    """Emit a seamless 32x32 Nether Portal pixel-art RGBA tile for ImGui GPU texture upload."""
+    # Build 32x32 seamless 2x2 grid of the 16x16 vortex with subtle quadrant twist
+    size = 32
+    raw = bytearray()
+    palette_rgb = [_hex_to_rgb(c) for c in PORTAL_SHADES]
+    for y in range(size):
+        for x in range(size):
+            tx = x % 16
+            ty = y % 16
+            quad = ((x // 16) ^ (y // 16)) & 1
+            if quad:
+                # Mirror slightly across diagonal for rich multi-vortex look while keeping 32x32 seamless
+                idx = PORTAL_TILE_16[(15 - ty) % 16][(tx + 3) % 16]
+            else:
+                idx = PORTAL_TILE_16[ty][tx]
+            r, g, b = palette_rgb[idx]
+            raw.extend((r, g, b, 255))
+
+    lines = [
+        "#pragma once",
+        "// Auto-generated by scripts/generate_assets.py — do not edit manually.",
+        "#include <cstdint>",
+        "",
+        "namespace nethrlink::desktop::ui {",
+        f"inline constexpr int kPortalTileSize = {size};",
+        f"inline constexpr uint8_t kPortalTileRgba32[{size} * {size} * 4] = {{",
+    ]
+    for i in range(0, len(raw), 16):
+        chunk = ", ".join(f"0x{b:02x}" for b in raw[i : i + 16])
+        lines.append(f"    {chunk},")
+    lines.append("};")
+    lines.append("} // namespace nethrlink::desktop::ui")
+    lines.append("")
+    out_hpp.parent.mkdir(parents=True, exist_ok=True)
+    out_hpp.write_text("\n".join(lines), encoding="utf-8")
+
+
+def _paint_portal_banner_bg(width: int, height: int, block_px: int = 16) -> Image.Image:
+    """Create a rich dark Nether Portal tiled pixel backdrop for store graphics."""
+    img = Image.new("RGBA", (width, height), OBSIDIAN_BG)
+    palette_rgb = [_hex_to_rgb(c) for c in PORTAL_SHADES]
+    draw = ImageDraw.Draw(img)
+    cols = (width + block_px - 1) // block_px
+    rows = (height + block_px - 1) // block_px
+    for r in range(rows):
+        for c in range(cols):
+            idx = PORTAL_TILE_16[r % 16][c % 16]
+            pr, pg, pb = palette_rgb[idx]
+            x0, y0 = c * block_px, r * block_px
+            draw.rectangle((x0, y0, x0 + block_px - 1, y0 + block_px - 1), fill=(pr, pg, pb, 96))
+
+    # Dark obsidian vignette so text & foreground icon pop cleanly
+    vignette = Image.new("RGBA", (width, height), (9, 9, 13, 165))
+    img = Image.alpha_composite(img, vignette)
+    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(glow)
+    gdraw.ellipse((-width // 8, -height // 4, int(width * 0.52), int(height * 1.1)), fill=(147, 51, 234, 88))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(12, height // 8)))
+    return Image.alpha_composite(img, glow)
+
+
 def load_font(name: str, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     font_path = ASSETS / "fonts" / name
     if font_path.exists():
         return ImageFont.truetype(str(font_path), size=size)
+    fallback = ASSETS / "fonts" / "Inter-Regular.ttf"
+    if fallback.exists():
+        return ImageFont.truetype(str(fallback), size=size)
     return ImageFont.load_default()
 
 
 def generate_wide_tile(icon_png: Path, out_path: Path, width: int, height: int) -> None:
-    """Generate Wide310x150Logo style wide banner with crisp portal icon + wordmark."""
+    """Generate Wide310x150Logo style wide banner with Nether Portal backdrop + bold typography."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    img = Image.new("RGBA", (width, height), OBSIDIAN_BG)
-
-    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    gdraw = ImageDraw.Draw(glow)
-    cx, cy = int(width * 0.23), height // 2
-    r = int(height * 0.58)
-    gdraw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(59, 130, 246, 75))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(8, height // 10)))
-    img = Image.alpha_composite(img, glow)
+    img = _paint_portal_banner_bg(width, height, block_px=max(8, height // 14))
 
     icon = Image.open(icon_png).convert("RGBA")
-    icon_sz = int(height * 0.68)
+    icon_sz = int(height * 0.64)
     icon = icon.resize((icon_sz, icon_sz), Image.Resampling.LANCZOS)
-    img.paste(icon, (int(width * 0.10), (height - icon_sz) // 2), icon)
+    icon_x = int(width * 0.08)
+    img.paste(icon, (icon_x, (height - icon_sz) // 2), icon)
 
     draw = ImageDraw.Draw(img)
-    title_font = load_font("Inter-Regular.ttf", max(18, int(height * 0.23)))
-    sub_font = load_font("JetBrainsMono-Regular.ttf", max(10, int(height * 0.095)))
+    title_font = load_font("PlusJakartaSans-ExtraBold.ttf", max(15, int(height * 0.19)))
+    sub_font = load_font("JetBrainsMono-Bold.ttf", max(9, int(height * 0.088)))
 
-    tx = int(width * 0.14) + icon_sz
+    tx = icon_x + icon_sz + max(10, int(width * 0.04))
     draw.text((tx, int(height * 0.30)), "NethrLink", font=title_font, fill=INK_PRIMARY)
-    draw.text((tx, int(height * 0.60)), "WIRED USB BRIDGE", font=sub_font, fill=ACTIVE_EMERALD)
+    draw.text((tx, int(height * 0.59)), "WIRED USB PORTAL", font=sub_font, fill=PORTAL_BRIGHT_LAVENDER)
 
     draw.rectangle((0, 0, width - 1, height - 1), outline=OBSIDIAN_BORDER, width=max(1, height // 80))
     img.save(out_path)
 
 
 def generate_play_feature_graphic(icon_png: Path, out_path: Path) -> None:
-    """Generate 1024x500 Google Play Feature Graphic."""
+    """Generate 1024x500 Google Play Feature Graphic with Obsidian & Nether Portal motif."""
     width, height = 1024, 500
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    img = Image.new("RGBA", (width, height), OBSIDIAN_BG)
-
-    glow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    gdraw = ImageDraw.Draw(glow)
-    gdraw.ellipse((-60, -80, 540, 540), fill=(59, 130, 246, 90))
-    gdraw.ellipse((460, 60, 1080, 580), fill=(52, 211, 153, 45))
-    glow = glow.filter(ImageFilter.GaussianBlur(radius=56))
-    img = Image.alpha_composite(img, glow)
-
-    draw = ImageDraw.Draw(img)
-    for x in range(0, width, 48):
-        draw.line([(x, 0), (x, height)], fill=(39, 39, 45, 70), width=1)
-    for y in range(0, height, 48):
-        draw.line([(0, y), (width, y)], fill=(39, 39, 45, 70), width=1)
+    img = _paint_portal_banner_bg(width, height, block_px=24)
 
     icon = Image.open(icon_png).convert("RGBA").resize((290, 290), Image.Resampling.LANCZOS)
     img.paste(icon, (78, 105), icon)
 
     card = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     cdraw = ImageDraw.Draw(card)
-    cdraw.rounded_rectangle((410, 108, 962, 392), radius=24, fill=(17, 17, 20, 242), outline=(39, 39, 45, 255), width=2)
-    cdraw.rounded_rectangle((448, 294, 676, 340), radius=10, fill=(16, 48, 38, 255), outline=ACTIVE_EMERALD, width=2)
-    cdraw.rounded_rectangle((694, 294, 932, 340), radius=10, fill=(22, 38, 68, 255), outline=PORTAL_BLUE, width=2)
+    cdraw.rounded_rectangle((410, 104, 962, 396), radius=24, fill=(14, 12, 22, 236), outline=(147, 51, 234, 210), width=3)
+    cdraw.rounded_rectangle((448, 294, 676, 342), radius=10, fill=(16, 48, 38, 255), outline=ACTIVE_EMERALD, width=2)
+    cdraw.rounded_rectangle((694, 294, 932, 342), radius=10, fill=(44, 18, 76, 255), outline=PORTAL_GLOW_PURPLE, width=2)
     img = Image.alpha_composite(img, card)
 
     draw = ImageDraw.Draw(img)
-    title_font = load_font("Inter-Regular.ttf", 66)
-    tag_font = load_font("Inter-Regular.ttf", 24)
-    mono_font = load_font("JetBrainsMono-Regular.ttf", 17)
+    title_font = load_font("PlusJakartaSans-ExtraBold.ttf", 64)
+    tag_font = load_font("PlusJakartaSans-SemiBold.ttf", 23)
+    mono_font = load_font("JetBrainsMono-Bold.ttf", 16)
 
     def draw_centered_pill_text(rect: tuple[int, int, int, int], text: str, fill: str) -> None:
         bbox = draw.textbbox((0, 0), text, font=mono_font)
@@ -374,10 +471,10 @@ def generate_play_feature_graphic(icon_png: Path, out_path: Path) -> None:
         py = rect[1] + (rect[3] - rect[1] - th) // 2 - bbox[1]
         draw.text((px, py), text, font=mono_font, fill=fill)
 
-    draw.text((448, 142), "NethrLink", font=title_font, fill="#FFFFFF")
-    draw.text((448, 228), "Seamless PC <-> Android Cursor & Keyboard", font=tag_font, fill="#D5D5E2")
-    draw_centered_pill_text((448, 294, 676, 340), "WIRED USB (ADB)", ACTIVE_EMERALD)
-    draw_centered_pill_text((694, 294, 932, 340), "DIRECT INPUT BRIDGE", PORTAL_BLUE_BRIGHT)
+    draw.text((448, 138), "NethrLink", font=title_font, fill="#FFFFFF")
+    draw.text((448, 226), "Seamless PC <-> Android Cursor & Keyboard", font=tag_font, fill=INK_SECONDARY)
+    draw_centered_pill_text((448, 294, 676, 342), "WIRED USB (ADB)", ACTIVE_EMERALD)
+    draw_centered_pill_text((694, 294, 932, 342), "NETHER PORTAL UI", PORTAL_BRIGHT_LAVENDER)
 
     img.save(out_path)
 
@@ -445,8 +542,8 @@ def main() -> int:
     )
 
     tray_defs = {
-        "tray_idle": (PORTAL_BLUE, PORTAL_BLUE_BRIGHT, False),
-        "tray_active": (PORTAL_BLUE, ACTIVE_EMERALD, False),
+        "tray_idle": (PORTAL_GLOW_PURPLE, PORTAL_BRIGHT_LAVENDER, False),
+        "tray_active": (PORTAL_GLOW_PURPLE, ACTIVE_EMERALD, False),
         "tray_disconnected": ("#52525B", ERROR_CRIMSON, True),
     }
     for name, (accent, dot, muted) in tray_defs.items():
@@ -455,7 +552,7 @@ def main() -> int:
         render_svg_to_png(svg_p, ICONS_DIR / f"{name}.png", 64, 64)
         render_svg_to_png(svg_p, ICONS_DIR / f"{name}_32.png", 32, 32)
 
-    # 2. Desktop PNGs, ICO, ICNS, and embedded SDL icon header
+    # 2. Desktop PNGs, ICO, ICNS, and embedded SDL/OpenGL headers
     png_by_size: dict[int, Path] = {}
     for sz in (512, 256, 128, 64, 48, 32, 24, 16):
         out_p = ICONS_DIR / f"nethrlink_{sz}.png"
@@ -473,6 +570,7 @@ def main() -> int:
     shutil.copy2(ICONS_DIR / "nethrlink.icns", DESKTOP_RES_DIR / "nethrlink.icns")
 
     write_desktop_logo_rgba_header(ICONS_DIR / "nethrlink_64.png", DESKTOP_UI_DIR / "logo_rgba.hpp")
+    write_desktop_portal_texture_header(DESKTOP_UI_DIR / "portal_texture.hpp")
 
     # 3. Microsoft Store Assets
     ms_squares = {

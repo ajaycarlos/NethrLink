@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <path d="M 244 126 H 158 A 36 36 0 0 0 122 162 V 350 A 36 36 0 0 0 158 386 H 244 A 20 20 0 0 0 244 346 H 170 A 8 8 0 0 1 162 338 V 174 A 8 8 0 0 1 170 166 H 244 A 20 20 0 0 0 244 126 Z" fill="#FFFFFF"/>
-  <path d="M 250 176 A 14 14 0 0 1 278 176 V 202 A 14 14 0 0 1 250 202 Z" fill="#FFFFFF" fill-opacity="0.72"/>
-  <path d="M 250 306 A 14 14 0 0 1 278 306 V 336 A 14 14 0 0 1 250 336 Z" fill="#FFFFFF" fill-opacity="0.72"/>
-  <path d="M 244 204 L 380 254 L 324 278 L 356 330 L 332 344 L 300 292 L 262 322 Z" fill="#FFFFFF"/>
+  <path d="M120 76 H392 A28 28 0 0 1 420 104 V408 A28 28 0 0 1 392 436 H120 A28 28 0 0 1 92 408 V104 A28 28 0 0 1 120 76 Z M148 132 V380 H364 V132 Z" fill="#FFFFFF" fill-rule="evenodd"/>
+  <path d="M196 176 H316 V220 H240 V292 H284 V244 H324 V336 H188 V176 Z" fill="#FFFFFF" fill-opacity="0.82"/>
 </svg>

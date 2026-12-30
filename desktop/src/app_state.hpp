@@ -12,34 +12,31 @@
 
 namespace nethrlink::desktop {
 
-enum class ThemeMode : uint8_t {
-    Dark = 0,
-    Light = 1,
-    System = 2,
-};
-
-inline const char* theme_mode_to_string(ThemeMode mode) noexcept {
-    switch (mode) {
-        case ThemeMode::Light: return "light";
-        case ThemeMode::System: return "system";
-        case ThemeMode::Dark:
-        default: return "dark";
+inline const char* placement_side_to_string(PlacementSide side) noexcept {
+    switch (side) {
+        case PlacementSide::Left: return "left";
+        case PlacementSide::Top: return "top";
+        case PlacementSide::Bottom: return "bottom";
+        case PlacementSide::Right:
+        default: return "right";
     }
 }
 
-inline const char* theme_mode_label(ThemeMode mode) noexcept {
-    switch (mode) {
-        case ThemeMode::Light: return "Light";
-        case ThemeMode::System: return "System";
-        case ThemeMode::Dark:
-        default: return "Dark";
+inline const char* placement_side_label(PlacementSide side) noexcept {
+    switch (side) {
+        case PlacementSide::Left: return "Left";
+        case PlacementSide::Top: return "Top";
+        case PlacementSide::Bottom: return "Bottom";
+        case PlacementSide::Right:
+        default: return "Right";
     }
 }
 
-inline ThemeMode parse_theme_mode(const std::string& value) noexcept {
-    if (value == "light" || value == "Light") return ThemeMode::Light;
-    if (value == "system" || value == "System") return ThemeMode::System;
-    return ThemeMode::Dark;
+inline PlacementSide parse_placement_side(const std::string& value) noexcept {
+    if (value == "left" || value == "Left") return PlacementSide::Left;
+    if (value == "top" || value == "Top") return PlacementSide::Top;
+    if (value == "bottom" || value == "Bottom") return PlacementSide::Bottom;
+    return PlacementSide::Right;
 }
 
 enum class DesktopPage : uint8_t {
@@ -84,11 +81,16 @@ struct AppConfig {
     bool onboarding_completed = false;
     bool show_onboarding_modal = false;
     bool show_releases_qr_modal = false;
-    ThemeMode theme_mode = ThemeMode::Dark;
     bool dev_mode = false;
     bool verbose_diagnostics = false;
     bool suppress_drag_device_hint = false;
     bool show_drag_device_callout = false;
+    bool device_position_chosen = false;
+    PlacementSide preferred_placement = PlacementSide::Right;
+    float canvas_pan_x = 110.0f;
+    float canvas_pan_y = 110.0f;
+    float canvas_zoom = 0.20f;
+    bool canvas_needs_frame = true;
     DesktopPage active_page = DesktopPage::Bridge;
 };
 

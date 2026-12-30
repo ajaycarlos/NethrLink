@@ -8,6 +8,13 @@
 
 namespace nethrlink {
 
+enum class PlacementSide : uint8_t {
+    Left = 0,
+    Right = 1,
+    Top = 2,
+    Bottom = 3,
+};
+
 struct EdgeTransition {
     std::string target_id;
     Edge crossed_edge = Edge::None;
@@ -34,6 +41,20 @@ public:
 
     // Snap `screen_id` cleanly onto the nearest edge of any other screen within `snap_threshold`.
     bool snap_to_nearest_edge(const std::string& screen_id, double snap_threshold = 36.0);
+
+    // Position `screen_id` cleanly on `side` of `host_id` (or primary host PC when empty),
+    // enabling the shared boundary edges so cursor crossing works immediately.
+    bool align_device_to_host(
+        const std::string& screen_id,
+        PlacementSide side,
+        const std::string& host_id = ""
+    );
+
+    // Infer which side of the primary host monitor `screen_id` is adjacent to, if aligned.
+    std::optional<PlacementSide> infer_alignment_side(
+        const std::string& screen_id,
+        const std::string& host_id = ""
+    ) const;
 
     // Find which screen contains global workspace coordinate (gx, gy).
     const ScreenNode* screen_at_global(double gx, double gy) const;

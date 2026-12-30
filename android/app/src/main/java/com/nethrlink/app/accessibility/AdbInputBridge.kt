@@ -33,6 +33,8 @@ object AdbInputBridge {
     private val lastProbeMs = AtomicLong(0L)
     private val probeInFlight = AtomicBoolean(false)
     private val sessionEpoch = AtomicLong(1L)
+    private val verticalScrollEpoch = AtomicLong(1L)
+    @Volatile private var lastVerticalScrollSign = 0
     private val socketLock = Any()
 
     private var persistentSocket: Socket? = null
@@ -40,10 +42,19 @@ object AdbInputBridge {
 
     fun resetSession() {
         sessionEpoch.incrementAndGet()
+        verticalScrollEpoch.incrementAndGet()
+        lastVerticalScrollSign = 0
         lastProbeMs.set(0L)
         pointerInjectionSupported.set(false)
         closePersistent()
     }
+
+    fun clearVerticalScrollBacklog() {
+        verticalScrollEpoch.incrementAndGet()
+        lastVerticalScrollSign = 0
+    }
+
+    internal fun currentVerticalScrollEpoch(): Long = verticalScrollEpoch.get()
 
     fun refreshAvailabilityAsync(force: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -216,6 +227,20 @@ object AdbInputBridge {
         return true
     }
 
+    /**
+     * Applies progressive logarithmic + 0.78x friction damping to rapid vertical scroll notches
+     * while preserving 1:1 fidelity on slow/fine trackpad ticks.
+     */
+    internal fun dampVerticalScrollNotches(vScrollNotches: Float, isHighVelocitySpike: Boolean = false): Float {
+        if (!vScrollNotches.isFinite() || vScrollNotches == 0f) return 0f
+        val mag = kotlin.math.abs(vScrollNotches)
+        if (mag <= 0.35f) return vScrollNotches
+        val sign = if (vScrollNotches > 0f) 1f else -1f
+        val logDamped = 0.35f + 0.32f * kotlin.math.ln(1f + (mag - 0.35f) / 0.32f)
+        val damped = if (isHighVelocitySpike || mag > 0.75f) logDamped * 0.78f else logDamped
+        return sign * damped.coerceAtMost(0.95f)
+    }
+
     internal fun buildScrollCommand(pxX: Float, pxY: Float, hScrollNotches: Float, vScrollNotches: Float): String? {
         if (!pxX.isFinite() || !pxY.isFinite() || !hScrollNotches.isFinite() || !vScrollNotches.isFinite()) {
             return null
@@ -245,11 +270,24 @@ object AdbInputBridge {
         onFallback: () -> Unit
     ): Boolean {
         if (!isBridgeActiveCached()) return false
-        val cmd = buildScrollCommand(pxX, pxY, hScrollNotches, vScrollNotches) ?: return true
+        val vSign = if (vScrollNotches > 1e-4f) 1 else if (vScrollNotches < -1e-4f) -1 else 0
+        if (vSign != 0 && lastVerticalScrollSign != 0 && vSign != lastVerticalScrollSign) {
+            clearVerticalScrollBacklog()
+        }
+        if (vSign != 0) {
+            lastVerticalScrollSign = vSign
+        }
+        val dampedV = dampVerticalScrollNotches(
+            vScrollNotches,
+            isHighVelocitySpike = kotlin.math.abs(vScrollNotches) > 0.65f
+        )
+        val cmd = buildScrollCommand(pxX, pxY, hScrollNotches, dampedV) ?: return true
 
         val epoch = sessionEpoch.get()
+        val vEpoch = verticalScrollEpoch.get()
         executor.execute {
             if (epoch != sessionEpoch.get()) return@execute
+            if (vSign != 0 && vEpoch != verticalScrollEpoch.get()) return@execute
             if (!sendLineSync(cmd)) {
                 Log.w(TAG, "Bridge scroll command failed ($cmd); falling back to Accessibility")
                 bridgeActive.set(false)

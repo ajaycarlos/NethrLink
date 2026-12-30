@@ -60,7 +60,8 @@ std::string resolve_assets_dir(const char* argv0) {
 
     for (const auto& c : candidates) {
         std::error_code ec;
-        if (fs::exists(c / "fonts" / "Inter-Regular.ttf", ec) ||
+        if (fs::exists(c / "fonts" / "PlusJakartaSans-Bold.ttf", ec) ||
+            fs::exists(c / "fonts" / "Inter-Regular.ttf", ec) ||
             fs::exists(c / "icons" / "nethrlink.png", ec)) {
             return fs::weakly_canonical(c, ec).string();
         }

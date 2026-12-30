@@ -12,70 +12,148 @@ ImU32 to_u32(const ImVec4& c) {
     return ImGui::ColorConvertFloat4ToU32(c);
 }
 
+constexpr uint8_t kBrandPortal8[8][8] = {
+    {1, 2, 3, 2, 1, 2, 3, 1},
+    {1, 3, 5, 4, 2, 1, 3, 2},
+    {2, 4, 5, 3, 4, 5, 4, 2},
+    {2, 3, 3, 6, 7, 5, 2, 1},
+    {1, 2, 5, 7, 6, 4, 3, 1},
+    {1, 3, 4, 5, 3, 5, 4, 2},
+    {2, 4, 2, 1, 3, 5, 4, 1},
+    {1, 2, 2, 1, 2, 3, 2, 1},
+};
+
+constexpr ImU32 kPortalShadeU32[8] = {
+    IM_COL32(28, 4, 78, 255),
+    IM_COL32(41, 5, 112, 255),
+    IM_COL32(55, 11, 134, 255),
+    IM_COL32(74, 20, 152, 255),
+    IM_COL32(94, 33, 178, 255),
+    IM_COL32(120, 52, 204, 255),
+    IM_COL32(152, 80, 232, 255),
+    IM_COL32(192, 132, 252, 255),
+};
+
 } // namespace
 
 void draw_nethrlink_brand_mark(ImDrawList* dl, ImVec2 pos, float size, bool draw_tile_bg) {
     if (!dl || size <= 2.0f) return;
-    const auto& pal = current_palette();
     const float s = size / 32.0f;
-    auto pt = [&](float x, float y) {
-        return ImVec2(pos.x + x * s, pos.y + y * s);
-    };
 
     if (draw_tile_bg) {
-        dl->AddRectFilled(pos, ImVec2(pos.x + size, pos.y + size), IM_COL32(9, 9, 11, 255), 7.0f * s);
-        dl->AddRect(pos, ImVec2(pos.x + size, pos.y + size), IM_COL32(39, 39, 45, 255), 7.0f * s, 0, std::max(1.0f, s));
+        dl->AddRectFilled(pos, ImVec2(pos.x + size, pos.y + size), IM_COL32(9, 9, 12, 255), 7.0f * s);
+        dl->AddRect(pos, ImVec2(pos.x + size, pos.y + size), IM_COL32(60, 44, 96, 255), 7.0f * s, 0, std::max(1.0f, s));
     }
 
-    // Left architectural portal C-bracket
-    const float stroke = std::max(2.0f, 3.0f * s);
-    const ImU32 bracket_col = draw_tile_bg ? IM_COL32(244, 244, 246, 255) : to_u32(pal.text_primary);
-    const ImVec2 bracket_pts[4] = {
-        pt(15.2f, 8.2f),
-        pt(9.2f, 8.2f),
-        pt(9.2f, 23.8f),
-        pt(15.2f, 23.8f),
-    };
-    dl->AddPolyline(bracket_pts, 4, bracket_col, 0, stroke);
+    // Obsidian monolith frame
+    const ImVec2 obs0(pos.x + 4.5f * s, pos.y + 4.5f * s);
+    const ImVec2 obs1(pos.x + 27.5f * s, pos.y + 27.5f * s);
+    dl->AddRectFilled(obs0, obs1, IM_COL32(22, 18, 36, 255), 4.0f * s);
+    dl->AddRect(obs0, obs1, IM_COL32(84, 58, 136, 255), 4.0f * s, 0, std::max(1.0f, 1.1f * s));
 
-    // Portal seam accent (top blue + bottom emerald)
-    const ImU32 seam_top = to_u32(pal.accent_primary);
-    const ImU32 seam_bot = to_u32(pal.success_emerald);
-    dl->AddLine(pt(16.6f, 10.6f), pt(16.6f, 14.2f), seam_top, std::max(1.5f, 2.0f * s));
-    dl->AddLine(pt(16.6f, 19.6f), pt(16.6f, 21.8f), seam_bot, std::max(1.5f, 2.0f * s));
-
-    // Host pulse dot
-    dl->AddCircleFilled(pt(12.8f, 16.0f), std::max(1.2f, 1.35f * s), seam_bot);
-
-    // Crossing cursor arrow (dark cutout + crisp arrow)
-    const ImVec2 cut_pts[5] = {
-        pt(14.8f, 12.2f),
-        pt(25.2f, 16.0f),
-        pt(20.6f, 18.0f),
-        pt(19.0f, 19.4f),
-        pt(16.0f, 22.0f),
-    };
-    if (draw_tile_bg) {
-        dl->AddConvexPolyFilled(cut_pts, 5, IM_COL32(9, 9, 11, 255));
+    // Inner 8x8 pixelated Nether Portal swirling vortex
+    const float cav0_x = pos.x + 8.0f * s;
+    const float cav0_y = pos.y + 8.0f * s;
+    const float cav_sz = 16.0f * s;
+    const float cell = cav_sz / 8.0f;
+    for (int r = 0; r < 8; ++r) {
+        for (int c = 0; c < 8; ++c) {
+            const float x0 = cav0_x + static_cast<float>(c) * cell;
+            const float y0 = cav0_y + static_cast<float>(r) * cell;
+            dl->AddRectFilled(
+                ImVec2(x0, y0),
+                ImVec2(x0 + cell + 0.35f, y0 + cell + 0.35f),
+                kPortalShadeU32[kBrandPortal8[r][c]]
+            );
+        }
     }
-    const ImVec2 arrow_pts[5] = {
-        pt(15.6f, 13.0f),
-        pt(24.0f, 16.1f),
-        pt(20.4f, 17.6f),
-        pt(22.6f, 21.2f),
-        pt(16.8f, 20.8f),
-    };
-    // Crisp arrow body + stem
-    const ImVec2 head_pts[4] = {
-        pt(15.6f, 13.0f),
-        pt(24.0f, 16.1f),
-        pt(20.2f, 17.7f),
-        pt(16.8f, 20.8f),
-    };
-    const ImU32 arrow_col = draw_tile_bg ? IM_COL32(255, 255, 255, 255) : to_u32(pal.text_primary);
-    dl->AddConvexPolyFilled(head_pts, 4, arrow_col);
-    dl->AddLine(pt(19.2f, 17.5f), pt(22.2f, 22.0f), arrow_col, std::max(1.6f, 1.9f * s));
-    (void)arrow_pts;
+    dl->AddRect(
+        ImVec2(cav0_x, cav0_y),
+        ImVec2(cav0_x + cav_sz, cav0_y + cav_sz),
+        IM_COL32(192, 132, 252, 215),
+        1.5f * s,
+        0,
+        std::max(1.0f, 1.1f * s)
+    );
+}
+
+void draw_arrangement_mini_icon(
+    ImDrawList* dl,
+    ImVec2 center,
+    float width_px,
+    float height_px,
+    PlacementSide side,
+    ImU32 host_col,
+    ImU32 dev_col,
+    ImU32 arrow_col
+) {
+    if (!dl) return;
+    const float scale = std::min(width_px / 44.0f, height_px / 24.0f);
+    const float host_w = 18.0f * scale;
+    const float host_h = 12.0f * scale;
+    const float dev_w  = (side == PlacementSide::Top || side == PlacementSide::Bottom) ? 14.0f * scale : 9.0f * scale;
+    const float dev_h  = (side == PlacementSide::Top || side == PlacementSide::Bottom) ? 8.0f * scale : 13.0f * scale;
+    const float gap = 6.0f * scale;
+
+    ImVec2 host_c = center;
+    ImVec2 dev_c = center;
+    switch (side) {
+        case PlacementSide::Left:
+            host_c.x = center.x + (dev_w + gap) * 0.45f;
+            dev_c.x  = host_c.x - host_w * 0.5f - gap - dev_w * 0.5f;
+            break;
+        case PlacementSide::Right:
+            host_c.x = center.x - (dev_w + gap) * 0.45f;
+            dev_c.x  = host_c.x + host_w * 0.5f + gap + dev_w * 0.5f;
+            break;
+        case PlacementSide::Top:
+            host_c.y = center.y + (dev_h + gap) * 0.42f;
+            dev_c.y  = host_c.y - host_h * 0.5f - gap - dev_h * 0.5f;
+            break;
+        case PlacementSide::Bottom:
+            host_c.y = center.y - (dev_h + gap) * 0.42f;
+            dev_c.y  = host_c.y + host_h * 0.5f + gap + dev_h * 0.5f;
+            break;
+    }
+
+    const ImVec2 h0(host_c.x - host_w * 0.5f, host_c.y - host_h * 0.5f);
+    const ImVec2 h1(host_c.x + host_w * 0.5f, host_c.y + host_h * 0.5f);
+    dl->AddRect(h0, h1, host_col, 2.0f * scale, 0, std::max(1.2f, 1.4f * scale));
+    dl->AddLine(
+        ImVec2(h0.x - 2.0f * scale, h1.y + 1.8f * scale),
+        ImVec2(h1.x + 2.0f * scale, h1.y + 1.8f * scale),
+        host_col,
+        std::max(1.2f, 1.4f * scale)
+    );
+
+    const ImVec2 d0(dev_c.x - dev_w * 0.5f, dev_c.y - dev_h * 0.5f);
+    const ImVec2 d1(dev_c.x + dev_w * 0.5f, dev_c.y + dev_h * 0.5f);
+    dl->AddRect(d0, d1, dev_col, 2.0f * scale, 0, std::max(1.3f, 1.6f * scale));
+
+    // Directional arrow from host edge toward connected device
+    const float stroke = std::max(1.2f, 1.4f * scale);
+    const float ah = 2.6f * scale;
+    if (side == PlacementSide::Left) {
+        const float y = center.y;
+        dl->AddLine(ImVec2(h0.x - 1.5f * scale, y), ImVec2(d1.x + 1.5f * scale, y), arrow_col, stroke);
+        dl->AddLine(ImVec2(d1.x + 1.5f * scale, y), ImVec2(d1.x + 1.5f * scale + ah, y - ah * 0.7f), arrow_col, stroke);
+        dl->AddLine(ImVec2(d1.x + 1.5f * scale, y), ImVec2(d1.x + 1.5f * scale + ah, y + ah * 0.7f), arrow_col, stroke);
+    } else if (side == PlacementSide::Right) {
+        const float y = center.y;
+        dl->AddLine(ImVec2(h1.x + 1.5f * scale, y), ImVec2(d0.x - 1.5f * scale, y), arrow_col, stroke);
+        dl->AddLine(ImVec2(d0.x - 1.5f * scale, y), ImVec2(d0.x - 1.5f * scale - ah, y - ah * 0.7f), arrow_col, stroke);
+        dl->AddLine(ImVec2(d0.x - 1.5f * scale, y), ImVec2(d0.x - 1.5f * scale - ah, y + ah * 0.7f), arrow_col, stroke);
+    } else if (side == PlacementSide::Top) {
+        const float x = center.x;
+        dl->AddLine(ImVec2(x, h0.y - 1.2f * scale), ImVec2(x, d1.y + 1.2f * scale), arrow_col, stroke);
+        dl->AddLine(ImVec2(x, d1.y + 1.2f * scale), ImVec2(x - ah * 0.7f, d1.y + 1.2f * scale + ah), arrow_col, stroke);
+        dl->AddLine(ImVec2(x, d1.y + 1.2f * scale), ImVec2(x + ah * 0.7f, d1.y + 1.2f * scale + ah), arrow_col, stroke);
+    } else {
+        const float x = center.x;
+        dl->AddLine(ImVec2(x, h1.y + 2.4f * scale), ImVec2(x, d0.y - 1.2f * scale), arrow_col, stroke);
+        dl->AddLine(ImVec2(x, d0.y - 1.2f * scale), ImVec2(x - ah * 0.7f, d0.y - 1.2f * scale - ah), arrow_col, stroke);
+        dl->AddLine(ImVec2(x, d0.y - 1.2f * scale), ImVec2(x + ah * 0.7f, d0.y - 1.2f * scale - ah), arrow_col, stroke);
+    }
 }
 
 void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 color) {
@@ -85,9 +163,15 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
     auto p = [&](float x, float y) { return ImVec2(pos.x + x * s, pos.y + y * s); };
 
     switch (kind) {
-        case IconKind::Bridge:
+        case IconKind::Bridge: {
+            // 4-tile Workspace Grid Icon
+            dl->AddRect(p(2.2f, 2.2f), p(7.0f, 7.0f), color, 1.2f * s, 0, t);
+            dl->AddRect(p(9.0f, 2.2f), p(13.8f, 7.0f), color, 1.2f * s, 0, t);
+            dl->AddRect(p(2.2f, 9.0f), p(7.0f, 13.8f), color, 1.2f * s, 0, t);
+            dl->AddRect(p(9.0f, 9.0f), p(13.8f, 13.8f), color, 1.2f * s, 0, t);
+            break;
+        }
         case IconKind::Usb: {
-            // Link / USB trident symbol
             dl->AddLine(p(8.0f, 13.5f), p(8.0f, 3.0f), color, t);
             dl->AddCircleFilled(p(8.0f, 13.0f), 1.8f * s, color);
             const ImVec2 tip[3] = {p(6.2f, 4.2f), p(8.0f, 1.6f), p(9.8f, 4.2f)};
@@ -101,7 +185,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             break;
         }
         case IconKind::Displays: {
-            // Desktop monitor + companion phone tile
             dl->AddRect(p(1.5f, 3.0f), p(10.5f, 10.5f), color, 1.5f * s, 0, t);
             dl->AddLine(p(4.5f, 12.8f), p(8.5f, 12.8f), color, t);
             dl->AddLine(p(6.0f, 10.5f), p(6.0f, 12.8f), color, t);
@@ -109,7 +192,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             break;
         }
         case IconKind::Input: {
-            // Cursor arrow + tap ring
             dl->AddCircle(p(5.0f, 5.0f), 3.0f * s, color, 16, t * 0.85f);
             const ImVec2 tri[4] = {p(6.0f, 5.5f), p(14.2f, 9.0f), p(10.5f, 10.5f), p(8.2f, 13.8f)};
             dl->AddConvexPolyFilled(tri, 4, color);
@@ -118,7 +200,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
         }
         case IconKind::Transfers:
         case IconKind::Folder: {
-            // Folder + transfer arrow
             const ImVec2 fpts[6] = {
                 p(1.8f, 3.5f), p(6.2f, 3.5f), p(7.6f, 5.2f),
                 p(14.2f, 5.2f), p(14.2f, 12.8f), p(1.8f, 12.8f),
@@ -130,7 +211,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             break;
         }
         case IconKind::Settings: {
-            // Sliders / Gear (3 clean equalizer tracks or 6-tooth gear)
             dl->AddCircle(p(8.0f, 8.0f), 2.5f * s, color, 16, t);
             dl->AddCircle(p(8.0f, 8.0f), 5.2f * s, color, 16, t * 0.85f);
             for (int i = 0; i < 6; ++i) {
@@ -152,13 +232,9 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
         }
         case IconKind::Privacy:
         case IconKind::Shield: {
-            const ImVec2 shield[5] = {
-                p(8.0f, 1.8f), p(13.6f, 3.8f), p(12.8f, 9.8f), p(8.0f, 14.2f), p(3.2f, 9.8f),
-            };
             const ImVec2 shield_closed[6] = {
                 p(8.0f, 1.8f), p(13.6f, 3.8f), p(12.8f, 9.8f), p(8.0f, 14.2f), p(3.2f, 9.8f), p(2.4f, 3.8f),
             };
-            (void)shield;
             dl->AddPolyline(shield_closed, 6, color, ImDrawFlags_Closed, t);
             const ImVec2 chk[3] = {p(5.5f, 8.0f), p(7.4f, 10.0f), p(10.8f, 6.2f)};
             dl->AddPolyline(chk, 3, color, 0, t);
@@ -176,29 +252,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             dl->AddRectFilled(p(12.2f, 9.5f), p(14.0f, 11.0f), color);
             break;
         }
-        case IconKind::ThemeDark: {
-            // Crescent moon
-            dl->AddCircle(p(8.2f, 8.0f), 5.4f * s, color, 20, t);
-            dl->AddCircleFilled(p(10.6f, 6.2f), 2.4f * s, color);
-            break;
-        }
-        case IconKind::ThemeLight: {
-            dl->AddCircle(p(8.0f, 8.0f), 3.1f * s, color, 16, t);
-            for (int i = 0; i < 8; ++i) {
-                float a = static_cast<float>(i) * 0.785398f;
-                dl->AddLine(
-                    p(8.0f + std::cos(a) * 4.8f, 8.0f + std::sin(a) * 4.8f),
-                    p(8.0f + std::cos(a) * 6.6f, 8.0f + std::sin(a) * 6.6f),
-                    color, t
-                );
-            }
-            break;
-        }
-        case IconKind::ThemeSystem: {
-            dl->AddCircle(p(8.0f, 8.0f), 5.8f * s, color, 20, t);
-            dl->AddCircleFilled(p(8.0f, 8.0f), 3.4f * s, color);
-            break;
-        }
         case IconKind::Help: {
             dl->AddCircle(p(8.0f, 8.0f), 6.2f * s, color, 20, t);
             const ImVec2 q[4] = {p(6.0f, 6.0f), p(8.0f, 4.4f), p(10.0f, 6.0f), p(8.0f, 8.6f)};
@@ -213,7 +266,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             break;
         }
         case IconKind::Connect: {
-            // Link arrow into circle
             dl->AddCircle(p(10.5f, 8.0f), 3.6f * s, color, 16, t);
             dl->AddLine(p(2.0f, 8.0f), p(9.8f, 8.0f), color, t);
             const ImVec2 head[3] = {p(7.6f, 5.8f), p(10.4f, 8.0f), p(7.6f, 10.2f)};
@@ -221,7 +273,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             break;
         }
         case IconKind::Disconnect: {
-            // Unlink / broken chain
             dl->AddLine(p(2.2f, 8.0f), p(6.0f, 8.0f), color, t);
             dl->AddLine(p(10.0f, 8.0f), p(13.8f, 8.0f), color, t);
             dl->AddLine(p(6.2f, 4.5f), p(9.8f, 11.5f), color, t);
@@ -236,7 +287,6 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             break;
         }
         case IconKind::Snap: {
-            // Target snap crosshairs
             dl->AddRect(p(2.5f, 2.5f), p(7.2f, 13.5f), color, 1.0f * s, 0, t);
             dl->AddRectFilled(p(8.8f, 4.5f), p(13.5f, 11.5f), color, 1.0f * s);
             break;
@@ -334,6 +384,26 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             dl->AddPolyline(chev, 3, color, 0, t);
             break;
         }
+        case IconKind::AlignLeft: {
+            dl->AddRectFilled(p(2.0f, 4.0f), p(5.5f, 12.0f), color, 0.8f * s);
+            dl->AddRect(p(7.5f, 3.5f), p(14.0f, 12.5f), color, 1.0f * s, 0, t);
+            break;
+        }
+        case IconKind::AlignRight: {
+            dl->AddRect(p(2.0f, 3.5f), p(8.5f, 12.5f), color, 1.0f * s, 0, t);
+            dl->AddRectFilled(p(10.5f, 4.0f), p(14.0f, 12.0f), color, 0.8f * s);
+            break;
+        }
+        case IconKind::AlignTop: {
+            dl->AddRectFilled(p(4.5f, 2.0f), p(11.5f, 5.5f), color, 0.8f * s);
+            dl->AddRect(p(3.0f, 7.5f), p(13.0f, 14.0f), color, 1.0f * s, 0, t);
+            break;
+        }
+        case IconKind::AlignBottom: {
+            dl->AddRect(p(3.0f, 2.0f), p(13.0f, 8.5f), color, 1.0f * s, 0, t);
+            dl->AddRectFilled(p(4.5f, 10.5f), p(11.5f, 14.0f), color, 0.8f * s);
+            break;
+        }
     }
 }
 
@@ -354,8 +424,10 @@ bool icon_button(
     IconKind icon,
     const char* label,
     ImVec2 size,
-    bool left_align
+    bool left_align,
+    ImFont* font
 ) {
+    if (font) ImGui::PushFont(font);
     ImGuiStyle& style = ImGui::GetStyle();
     const float icon_sz = 15.0f;
     const float gap = (label && label[0] != '\0') ? 7.0f : 0.0f;
@@ -390,6 +462,7 @@ bool icon_button(
         dl->AddText(ImVec2(text_x, text_y), fg, label);
         dl->PopClipRect();
     }
+    if (font) ImGui::PopFont();
     return clicked;
 }
 
@@ -411,7 +484,14 @@ bool icon_only_button(const char* id, IconKind icon, float side_px, const char* 
     return clicked;
 }
 
-void render_status_pill(const char* label, const ImVec4& dot_color, ImFont* font) {
+void render_status_pill(
+    const char* label,
+    const ImVec4& dot_color,
+    ImFont* font,
+    const ImVec4* text_color_override,
+    const ImVec4* bg_color_override,
+    const ImVec4* border_color_override
+) {
     const auto& pal = current_palette();
     if (font) ImGui::PushFont(font);
     const ImVec2 text_sz = ImGui::CalcTextSize(label);
@@ -425,10 +505,14 @@ void render_status_pill(const char* label, const ImVec4& dot_color, ImFont* font
     ImGui::Dummy(ImVec2(w, h));
     const ImVec2 p1(p0.x + w, p0.y + h);
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(p0, p1, to_u32(pal.surface_2), 8.0f);
-    dl->AddRect(p0, p1, to_u32(pal.border_subtle), 8.0f, 0, 1.0f);
+    dl->AddRectFilled(p0, p1, to_u32(bg_color_override ? *bg_color_override : pal.surface_2), 8.0f);
+    dl->AddRect(p0, p1, to_u32(border_color_override ? *border_color_override : pal.border_subtle), 8.0f, 0, 1.0f);
     dl->AddCircleFilled(ImVec2(p0.x + pad_x + dot_r, p0.y + h * 0.5f), dot_r, to_u32(dot_color));
-    dl->AddText(ImVec2(p0.x + pad_x + dot_r * 2.0f + 7.0f, p0.y + (h - text_sz.y) * 0.5f), to_u32(pal.text_secondary), label);
+    dl->AddText(
+        ImVec2(p0.x + pad_x + dot_r * 2.0f + 7.0f, p0.y + (h - text_sz.y) * 0.5f),
+        to_u32(text_color_override ? *text_color_override : pal.text_primary),
+        label
+    );
     if (font) ImGui::PopFont();
 }
 

@@ -358,6 +358,22 @@ class NethrAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun scrollFactorsPx(): Pair<Float, Float> {
+        val fallback = 64f * displayDensity()
+        val vc = runCatching { ViewConfiguration.get(this) }.getOrNull()
+        val vx = if (vc != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vc.scaledHorizontalScrollFactor.takeIf { it.isFinite() && it >= 16f } ?: fallback
+        } else {
+            fallback
+        }
+        val vy = if (vc != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vc.scaledVerticalScrollFactor.takeIf { it.isFinite() && it >= 16f } ?: fallback
+        } else {
+            fallback
+        }
+        return Pair(vx, vy)
+    }
+
     private fun scrollBreakinPx(): Float {
         val slop = runCatching { ViewConfiguration.get(this).scaledTouchSlop }.getOrDefault(12)
         return kotlin.math.max(16f, slop * 1.15f)
@@ -777,12 +793,26 @@ class NethrAccessibilityService : AccessibilityService() {
             return
         }
 
-        val isHorizontalDominant = kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY)
+        val activeVerticalSpeed = kotlin.math.abs(momentumEngine.currentVelocityPxPerSec().second)
+        val isHorizontalDominant = if (adbScrollFrameScheduled && activeVerticalSpeed > 150f && kotlin.math.abs(deltaX) < 12) {
+            false
+        } else {
+            kotlin.math.abs(deltaX) > kotlin.math.abs(deltaY)
+        }
         scrollIsDiscreteWheel = isDiscreteWheel
         lastScrollAnchorX = sx
         lastScrollAnchorY = sy
+        val prevDeltaY = lastScrollInputDeltaY
         lastScrollInputDeltaX = deltaX
         lastScrollInputDeltaY = deltaY
+        val activeVelY = momentumEngine.currentVelocityPxPerSec().second
+        val reversedY = (deltaY > 0 && (prevDeltaY < 0 || activeVelY < -20f)) ||
+            (deltaY < 0 && (prevDeltaY > 0 || activeVelY > 20f))
+        if (reversedY) {
+            adbScrollAccumulator.clearAxis(clearY = true)
+            scrollAccumulator.clearAxis(clearY = true)
+            AdbInputBridge.clearVerticalScrollBacklog()
+        }
 
         if (!isHorizontalDominant && tryHandleSystemVerticalScroll(deltaY, lastScrollAnchorX, lastScrollAnchorY, nowMs)) {
             return
@@ -799,7 +829,8 @@ class NethrAccessibilityService : AccessibilityService() {
                 scrollIsHorizontalDominant = false
                 scrollAccumulator.reset()
             }
-            momentumEngine.pushImpulse(deltaX, deltaY, nowMs, isDiscreteWheel)
+            val effectiveDeltaX = if (kotlin.math.abs(deltaX) <= kotlin.math.abs(deltaY) / 2) 0 else deltaX
+            momentumEngine.pushImpulse(effectiveDeltaX, deltaY, nowMs, isDiscreteWheel)
             scheduleAdbScrollFrame()
             return
         }
@@ -862,27 +893,28 @@ class NethrAccessibilityService : AccessibilityService() {
         }
         adbLastScrollFrameNs = frameTimeNs
 
+        val (factorX, factorY) = scrollFactorsPx()
         val phys = momentumEngine.step(dtSec, SystemClock.elapsedRealtime())
         adbScrollAccumulator.pushPixelDelta(phys.dxPx, phys.dyPx)
-        val step = adbScrollAccumulator.consumeStep(minStepPx = if (phys.active) 1.0f else 0.4f)
+        val step = adbScrollAccumulator.consumeQuantizedMouseScroll(
+            verticalFactorPx = factorY,
+            horizontalFactorPx = factorX,
+            isDiscreteWheel = scrollIsDiscreteWheel,
+            maxAndroidPxPerStep = 44
+        )
         if (step != null) {
-            val (hScroll, vScroll) = ScrollGestureHelper.pxToMouseNotches(
-                step.first,
-                step.second,
-                scrollIsDiscreteWheel
-            )
             val epoch = scrollGestureEpoch
             val dispatched = AdbInputBridge.dispatchScroll(
                 lastScrollAnchorX,
                 lastScrollAnchorY,
-                hScroll,
-                vScroll
+                step.hScroll,
+                step.vScroll
             ) {
                 mainHandler.post {
                     if (epoch != scrollGestureEpoch || !isRunning()) return@post
                     adbScrollFrameScheduled = false
                     adbLastScrollFrameNs = 0L
-                    scrollAccumulator.pushPixelDelta(step.first, step.second)
+                    scrollAccumulator.pushPixelDelta(step.emittedPxX, step.emittedPxY)
                     if (!scrollStrokeInFlight) {
                         pumpScrollGesture()
                     }
@@ -890,7 +922,7 @@ class NethrAccessibilityService : AccessibilityService() {
             }
             if (!dispatched) {
                 adbLastScrollFrameNs = 0L
-                scrollAccumulator.pushPixelDelta(step.first, step.second)
+                scrollAccumulator.pushPixelDelta(step.emittedPxX, step.emittedPxY)
                 if (!scrollStrokeInFlight) {
                     pumpScrollGesture()
                 }
@@ -898,7 +930,7 @@ class NethrAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (phys.active || adbScrollAccumulator.hasPending(0.4f)) {
+        if (phys.active || adbScrollAccumulator.hasQuantizedMouseScroll(factorY, factorX, scrollIsDiscreteWheel)) {
             scheduleAdbScrollFrame()
         } else {
             adbLastScrollFrameNs = 0L
@@ -1050,10 +1082,11 @@ class NethrAccessibilityService : AccessibilityService() {
         val shadeWinRect = Rect()
         val isShadeWinVisible = allWindows.any { w ->
             if (w.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
-            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull()
-            if (pkg != "com.android.systemui") return@any false
+            if (!w.isFocused && !w.isActive) return@any false
             runCatching { w.getBoundsInScreen(shadeWinRect) }
-            shadeWinRect.height() > sh * 0.25f && (w.isFocused || w.isActive)
+            if (shadeWinRect.height() <= sh * 0.25f) return@any false
+            val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull()
+            pkg == "com.android.systemui"
         }
         val launcherPkg = resolveDefaultLauncherPackage()
         var hasNonHomeSurface = false

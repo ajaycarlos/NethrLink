@@ -424,3 +424,42 @@ TEST_CASE("WorkspaceEngine handles non-finite coords and rejects malformed layou
     REQUIRE(ws.screens().size() == 1);
     REQUIRE(ws.screens()[0].id == "pc-0");
 }
+
+TEST_CASE("WorkspaceEngine align_device_to_host places and maps cursor across all 4 sides", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "Laptop", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .dpi_scale = 1.0,
+        .active_edges = Edge::None, .connected = true
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:tab", .name = "SM-X115", .is_pc = false,
+        .x = 5000.0, .y = 5000.0, .width_px = 1340, .height_px = 800, .dpi_scale = 1.33125,
+        .active_edges = Edge::None, .connected = true
+    });
+    REQUIRE_FALSE(ws.infer_alignment_side("adb:tab").has_value());
+
+    REQUIRE(ws.align_device_to_host("adb:tab", PlacementSide::Left));
+    REQUIRE(ws.infer_alignment_side("adb:tab") == PlacementSide::Left);
+    auto tr_left = ws.evaluate_crossing("pc-0", -4.0, 540.0);
+    REQUIRE(tr_left.has_value());
+    REQUIRE(tr_left->target_id == "adb:tab");
+
+    REQUIRE(ws.align_device_to_host("adb:tab", PlacementSide::Right));
+    REQUIRE(ws.infer_alignment_side("adb:tab") == PlacementSide::Right);
+    auto tr_right = ws.evaluate_crossing("pc-0", 1924.0, 540.0);
+    REQUIRE(tr_right.has_value());
+    REQUIRE(tr_right->target_id == "adb:tab");
+
+    REQUIRE(ws.align_device_to_host("adb:tab", PlacementSide::Top));
+    REQUIRE(ws.infer_alignment_side("adb:tab") == PlacementSide::Top);
+    auto tr_top = ws.evaluate_crossing("pc-0", 960.0, -4.0);
+    REQUIRE(tr_top.has_value());
+    REQUIRE(tr_top->target_id == "adb:tab");
+
+    REQUIRE(ws.align_device_to_host("adb:tab", PlacementSide::Bottom));
+    REQUIRE(ws.infer_alignment_side("adb:tab") == PlacementSide::Bottom);
+    auto tr_bot = ws.evaluate_crossing("pc-0", 960.0, 1084.0);
+    REQUIRE(tr_bot.has_value());
+    REQUIRE(tr_bot->target_id == "adb:tab");
+}

@@ -14,7 +14,7 @@ inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kAppVersion = "10.5.0";
 
-// Unified 4px / 8px Fluent 2 + Obsidian Desk spacing & radius tokens
+// Unified 4px / 8px Fluent 2 + Obsidian & Nether Portal spacing & radius tokens
 inline constexpr float kSpace4  = 4.0f;
 inline constexpr float kSpace8  = 8.0f;
 inline constexpr float kSpace12 = 12.0f;
@@ -23,7 +23,7 @@ inline constexpr float kSpace20 = 20.0f;
 inline constexpr float kSpace24 = 24.0f;
 inline constexpr float kSpace32 = 32.0f;
 
-inline constexpr float kRadiusSm = 4.0f;
+inline constexpr float kRadiusSm = 6.0f;
 inline constexpr float kRadiusMd = 8.0f;
 inline constexpr float kRadiusLg = 12.0f;
 
@@ -39,6 +39,8 @@ struct ThemePalette {
     ImVec4 accent_btn;
     ImVec4 accent_hover;
     ImVec4 accent_active;
+    ImVec4 portal_deep;
+    ImVec4 portal_glow;
     ImVec4 success_emerald;
     ImVec4 success_btn;
     ImVec4 success_btn_hover;
@@ -58,9 +60,13 @@ struct ThemePalette {
 struct UiFonts {
     ImFont* sans_small = nullptr;
     ImFont* sans = nullptr;
+    ImFont* sans_semibold = nullptr;
     ImFont* sans_bold = nullptr;
+    ImFont* sans_bold_sm = nullptr;
     ImFont* sans_title = nullptr;
+    ImFont* sans_hero = nullptr;
     ImFont* mono = nullptr;
+    ImFont* mono_bold = nullptr;
     ImFont* mono_large = nullptr;
 };
 
@@ -76,12 +82,12 @@ struct UiActions {
     std::function<void(const std::string& device_id)> on_connect_device;
     std::function<void(const std::string& device_id)> on_disconnect_device;
     std::function<void(const std::string& device_id)> on_rotate_device;
+    std::function<void(PlacementSide side)> on_align_device;
     std::function<void()> on_refresh_adb;
     std::function<void()> on_panic_reclaim;
     std::function<void()> on_save_layout;
     std::function<void()> on_save_prefs;
     std::function<void()> on_reset_prefs;
-    std::function<void(ThemeMode mode)> on_theme_changed;
     std::function<void(const std::string& screen_id, Edge edge, bool enabled)> on_edge_toggled;
     std::function<void(const std::string& screen_id)> on_snap_screen;
     std::function<void(const std::string& device_id)> on_paste_copied_files;
@@ -95,11 +101,21 @@ struct UiActions {
 };
 
 const ThemePalette& current_palette();
-ThemePalette make_dark_palette();
-ThemePalette make_light_palette();
-bool detect_system_dark_mode();
-void apply_theme_mode(ThemeMode mode, bool system_is_dark = true);
+ThemePalette make_obsidian_portal_palette();
 void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts);
+
+void init_portal_texture();
+void shutdown_portal_texture();
+unsigned int portal_texture_id();
+
+void draw_nether_portal_card_bg(
+    ImDrawList* dl,
+    ImVec2 p0,
+    ImVec2 p1,
+    float rounding,
+    float time_sec,
+    bool active_glow
+);
 
 void render_top_header_bar(
     const WorkspaceEngine& workspace,
@@ -119,8 +135,20 @@ void render_navigation_shell(
 );
 
 /**
- * Non-blocking post-connect callout instructing the user to press, hold, and drag
- * the connected device block to the matching side of their monitor.
+ * Interactive "Where is your connected device?" Position Guide bar with [Left] [Right] [Top] [Bottom]
+ * visual alignment toggles and live miniature laptop/tablet arrangement diagram.
+ */
+void render_position_guide_bar(
+    const WorkspaceEngine& workspace,
+    const std::vector<ManagedDevice>& devices,
+    AppConfig& config,
+    const UiFonts& fonts,
+    const UiActions& actions
+);
+
+/**
+ * Non-blocking post-connect callout prompting the user on first unaligned connection
+ * to select Left/Right/Top/Bottom for instant automatic display alignment.
  */
 void render_post_connect_drag_callout(
     AppConfig& config,
@@ -136,6 +164,7 @@ void render_bridge_page(
     std::string& selected_screen_id,
     AppConfig& config,
     bool adb_available,
+    float anim_time_sec,
     const UiFonts& fonts,
     const UiActions& actions,
     size_t copied_files_count = 0
@@ -146,6 +175,7 @@ void render_workspace_canvas(
     const InputStateMachine& state_machine,
     const TransitionGlowState& glow,
     std::string& selected_screen_id,
+    AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions,
     float dt_sec,
@@ -158,6 +188,8 @@ void render_displays_page(
     const InputStateMachine& state_machine,
     const TransitionGlowState& glow,
     std::string& selected_screen_id,
+    const std::vector<ManagedDevice>& devices,
+    AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions,
     float dt_sec,
@@ -184,7 +216,6 @@ void render_transfers_diagnostics_page(
 
 void render_settings_page(
     AppConfig& config,
-    bool system_is_dark,
     const UiFonts& fonts,
     const UiActions& actions
 );

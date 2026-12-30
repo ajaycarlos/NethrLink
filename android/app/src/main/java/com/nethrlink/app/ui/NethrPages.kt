@@ -1,6 +1,15 @@
 package com.nethrlink.app.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -10,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -28,19 +38,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Monitor
 import androidx.compose.material.icons.rounded.Mouse
@@ -84,8 +91,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -93,6 +104,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,7 +116,9 @@ import com.nethrlink.app.net.TransferDirection
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.overlay.DisplayBoundsHelper
 import com.nethrlink.app.overlay.OverlayHostPolicy
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 enum class NethrPage(
     val title: String,
@@ -112,7 +126,7 @@ enum class NethrPage(
     val icon: ImageVector,
     val inCompactBottomBar: Boolean
 ) {
-    BRIDGE("Bridge", "Bridge", Icons.Rounded.Usb, true),
+    BRIDGE("Workspace", "Workspace", Icons.Rounded.Usb, true),
     DISPLAYS("Displays", "Displays", Icons.Rounded.Devices, true),
     INPUT("Input & Gestures", "Input", Icons.Rounded.TouchApp, true),
     TRANSFERS("Transfers", "Transfers", Icons.Rounded.Folder, true),
@@ -125,6 +139,165 @@ enum class NethrPage(
 
     fun navShortLabel(devMode: Boolean): String =
         if (this == TRANSFERS && devMode) "Logs" else shortLabel
+}
+
+private val PORTAL_SHADES_ARGB = intArrayOf(
+    0xFF1C044E.toInt(),
+    0xFF290570.toInt(),
+    0xFF370B86.toInt(),
+    0xFF4A1498.toInt(),
+    0xFF5E21B2.toInt(),
+    0xFF7834CC.toInt(),
+    0xFF9850E8.toInt(),
+    0xFFC084FC.toInt()
+)
+
+private val PORTAL_TILE_16 = arrayOf(
+    intArrayOf(1, 1, 2, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0, 1),
+    intArrayOf(1, 2, 4, 5, 4, 2, 1, 0, 1, 3, 5, 6, 4, 2, 1, 1),
+    intArrayOf(2, 3, 5, 6, 5, 3, 1, 1, 2, 4, 6, 5, 3, 2, 1, 2),
+    intArrayOf(2, 4, 4, 3, 5, 4, 2, 1, 2, 3, 4, 3, 2, 2, 3, 2),
+    intArrayOf(1, 3, 2, 2, 4, 6, 5, 3, 1, 1, 2, 2, 3, 4, 5, 3),
+    intArrayOf(0, 1, 2, 3, 5, 7, 6, 4, 2, 0, 1, 2, 4, 6, 4, 1),
+    intArrayOf(1, 0, 1, 4, 6, 5, 4, 5, 3, 1, 0, 2, 5, 5, 3, 1),
+    intArrayOf(2, 1, 2, 5, 4, 2, 2, 4, 5, 3, 1, 1, 3, 4, 2, 1),
+    intArrayOf(3, 2, 3, 4, 3, 1, 2, 5, 6, 5, 2, 1, 2, 2, 1, 2),
+    intArrayOf(2, 4, 5, 3, 1, 0, 2, 4, 7, 6, 4, 2, 1, 0, 1, 2),
+    intArrayOf(1, 3, 6, 4, 2, 1, 1, 3, 5, 5, 5, 3, 2, 1, 2, 3),
+    intArrayOf(1, 2, 4, 5, 3, 2, 1, 1, 2, 3, 4, 5, 4, 2, 1, 1),
+    intArrayOf(2, 1, 2, 3, 4, 5, 3, 2, 1, 2, 3, 4, 5, 3, 1, 0),
+    intArrayOf(2, 2, 1, 2, 4, 6, 5, 3, 1, 0, 1, 3, 5, 4, 2, 1),
+    intArrayOf(1, 3, 2, 1, 2, 4, 5, 4, 2, 1, 1, 2, 4, 3, 2, 1),
+    intArrayOf(1, 2, 3, 2, 1, 2, 3, 2, 1, 1, 2, 3, 3, 2, 1, 1)
+)
+
+private fun createPortalTileBitmap(): Bitmap {
+    val size = 32
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        for (x in 0 until size) {
+            val tx = x % 16
+            val ty = y % 16
+            val quad = ((x / 16) xor (y / 16)) and 1
+            val idx = if (quad != 0) {
+                PORTAL_TILE_16[(15 - ty) % 16][(tx + 3) % 16]
+            } else {
+                PORTAL_TILE_16[ty][tx]
+            }
+            pixels[y * size + x] = PORTAL_SHADES_ARGB[idx]
+        }
+    }
+    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888)
+}
+
+@Composable
+internal fun NetherPortalBackdrop(
+    modifier: Modifier = Modifier,
+    activeGlow: Boolean = true,
+    content: @Composable BoxScope.() -> Unit = {}
+) {
+    val portalBmp = remember { createPortalTileBitmap() }
+    val shader = remember(portalBmp) {
+        BitmapShader(portalBmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+    }
+    val paint = remember(shader) {
+        android.graphics.Paint().apply {
+            isFilterBitmap = false
+            isAntiAlias = false
+            this.shader = shader
+            alpha = 235
+        }
+    }
+    val matrix = remember { Matrix() }
+
+    val transition = rememberInfiniteTransition(label = "netherPortalShimmer")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 7000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "portalDrift"
+    )
+
+    Box(modifier = modifier) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val blockPx = 5.dp.toPx()
+            val scale = blockPx * 1f // 32x32 tile -> each pixel block is 5dp
+            val driftX = sin(phase * 2.0 * PI).toFloat() * 14f
+            val driftY = phase * 32f * scale
+            matrix.reset()
+            matrix.postScale(scale, scale)
+            matrix.postTranslate(driftX, driftY)
+            shader.setLocalMatrix(matrix)
+            paint.alpha = if (activeGlow) 235 else 175
+
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, paint)
+            }
+
+            // High-contrast dark obsidian scrim so bold #FFFFFF text stays sharp
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xD90A0414),
+                        Color(0xA616082C),
+                        Color(0x66270E4B)
+                    )
+                )
+            )
+
+            // Subtle moving ambient portal glow
+            val glowCenterX = size.width * (0.48f + 0.34f * sin(phase * 2.0 * PI).toFloat())
+            val glowCenterY = size.height * 0.45f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(if (activeGlow) 0x45C084FC else 0x26A855F7),
+                        Color.Transparent
+                    ),
+                    center = Offset(glowCenterX, glowCenterY),
+                    radius = size.maxDimension * 0.65f
+                ),
+                radius = size.maxDimension * 0.65f,
+                center = Offset(glowCenterX, glowCenterY)
+            )
+        }
+        content()
+    }
+}
+
+@Composable
+internal fun StatusPillBadge(
+    label: String,
+    dotColor: Color,
+    textColor: Color = NethrColors.TextPrimary,
+    borderColor: Color = NethrColors.BorderSubtle
+) {
+    Surface(
+        shape = RoundedCornerShape(NethrSpace.radiusSm),
+        color = Color(0xCC110B1D),
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = label,
+                style = NethrTypography.statusBadge,
+                color = textColor
+            )
+        }
+    }
 }
 
 @Composable
@@ -187,13 +360,21 @@ internal fun BridgePageContent(
 
     @Composable
     fun HeroAndActions() {
-        ConnectionHeroCard(
-            connectionState = connectionState,
-            devMode = devMode,
-            onDisconnect = onDisconnect,
-            onSendFiles = onSendFiles,
-            onOpenGestures = { onNavigate(NethrPage.INPUT) }
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(NethrSpace.sm)) {
+            Text(
+                text = "Workspace Connection",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = NethrColors.TextPrimary
+            )
+            ConnectionHeroCard(
+                connectionState = connectionState,
+                devMode = devMode,
+                onDisconnect = onDisconnect,
+                onSendFiles = onSendFiles,
+                onOpenGestures = { onNavigate(NethrPage.INPUT) }
+            )
+        }
     }
 
     @Composable
@@ -400,7 +581,6 @@ internal fun DisplaysPageContent(
                 modifier = canvasHeightModifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(NethrSpace.radiusSm))
-                    .background(bgCol)
                     .pointerInput(Unit) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
@@ -408,6 +588,10 @@ internal fun DisplaysPageContent(
                         }
                     }
             ) {
+                NetherPortalBackdrop(
+                    modifier = Modifier.fillMaxSize(),
+                    activeGlow = connectionState.connected
+                )
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val step = 36.dp.toPx()
                     val startX = ((panOffset.x % step) + step) % step
@@ -416,7 +600,7 @@ internal fun DisplaysPageContent(
                     while (gx < size.width) {
                         var gy = startY
                         while (gy < size.height) {
-                            drawCircle(color = gridCol.copy(alpha = 0.65f), radius = 1.5f, center = Offset(gx, gy))
+                            drawCircle(color = accentCol.copy(alpha = 0.25f), radius = 1.5f, center = Offset(gx, gy))
                             gy += step
                         }
                         gx += step
@@ -819,12 +1003,10 @@ internal fun TransfersDiagnosticsPageContent(
 
 @Composable
 internal fun SettingsPageContent(
-    themeMode: ThemeMode,
     devMode: Boolean,
     overlayFallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy,
     isTwoPane: Boolean,
     isTallTablet: Boolean,
-    onThemeModeChange: (ThemeMode) -> Unit,
     onDevModeChange: (Boolean) -> Unit,
     onOverlayPolicyChange: (OverlayHostPolicy.OverlayFallbackPolicy) -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -840,14 +1022,14 @@ internal fun SettingsPageContent(
             containerColor = NethrColors.Surface1,
             titleContentColor = NethrColors.TextPrimary,
             textContentColor = NethrColors.TextSecondary,
-            title = { Text("Reset Local Preferences?") },
-            text = { Text("Restores Dark theme, disables Developer Mode, resets overlay fallback policy to Auto, and re-enables Setup onboarding.") },
+            title = { Text("Reset Local Preferences?", fontWeight = FontWeight.Bold) },
+            text = { Text("Disables Developer Mode, resets overlay fallback policy to Auto, and re-enables Setup onboarding.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmReset = false
                     onResetPreferences()
                 }) {
-                    Text("Reset", color = NethrColors.ErrorCrimson, fontWeight = FontWeight.SemiBold)
+                    Text("Reset", color = NethrColors.ErrorCrimson, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -859,52 +1041,26 @@ internal fun SettingsPageContent(
     }
 
     @Composable
-    fun AppearanceCard() {
-        NethrCard {
-            SectionHeader(Icons.Rounded.DarkMode, "Appearance Theme")
-            Text(
-                "Obsidian Desk Dark is the default. System follows your Android display theme.",
-                style = MaterialTheme.typography.bodySmall
-            )
+    fun ThemeInfoCard() {
+        NethrCard(borderColor = NethrColors.BorderActive.copy(alpha = 0.6f)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ThemeMode.entries.forEach { mode ->
-                    val selected = themeMode == mode
-                    val icon = when (mode) {
-                        ThemeMode.DARK -> Icons.Rounded.DarkMode
-                        ThemeMode.LIGHT -> Icons.Rounded.LightMode
-                        ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(NethrSpace.radiusSm),
-                        color = if (selected) NethrColors.AccentBtn else NethrColors.Surface2,
-                        border = BorderStroke(1.dp, if (selected) NethrColors.AccentBtn else NethrColors.BorderSubtle),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onThemeModeChange(mode) }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(vertical = NethrSpace.md, horizontal = NethrSpace.sm),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(NethrSpace.xs)
-                        ) {
-                            Icon(
-                                icon,
-                                contentDescription = null,
-                                tint = if (selected) Color.White else NethrColors.TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = mode.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) Color.White else NethrColors.TextPrimary
-                            )
-                        }
-                    }
-                }
+                SectionHeader(Icons.Rounded.Layers, "Obsidian & Nether Portal")
+                StatusPillBadge(
+                    label = "ACTIVE",
+                    dotColor = NethrColors.PortalGlow,
+                    textColor = NethrColors.AccentPrimary,
+                    borderColor = NethrColors.BorderActive
+                )
             }
+            Text(
+                "Unified dark Obsidian & Nether Portal visual theme with Plus Jakarta Sans bold typography.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NethrColors.TextSecondary
+            )
         }
     }
 
@@ -1074,7 +1230,7 @@ internal fun SettingsPageContent(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
             ) {
-                AppearanceCard()
+                ThemeInfoCard()
                 DeveloperModeCard()
                 if (devMode) {
                     OverlayPolicyCard()
@@ -1103,7 +1259,7 @@ internal fun SettingsPageContent(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
             ) {
-                AppearanceCard()
+                ThemeInfoCard()
                 DeveloperModeCard()
                 if (devMode) {
                     OverlayPolicyCard()
@@ -1123,7 +1279,7 @@ internal fun SettingsPageContent(
                 .padding(horizontal = NethrSpace.lg, vertical = NethrSpace.md),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
-            AppearanceCard()
+            ThemeInfoCard()
             DeveloperModeCard()
             if (devMode) {
                 OverlayPolicyCard()
@@ -1423,7 +1579,7 @@ internal fun PrivacyPolicyPageContent(
             PolicyCard(
                 Icons.Rounded.Folder,
                 "3. File Transfers & Local Storage",
-                "Clipboard text syncs only during an active wired session when enabled on Desktop. Files sent or received over USB save locally to Downloads/NethrLink. App preferences (onboarding_completed, theme_mode, dev_mode, overlay_fallback_policy) live locally in SharedPreferences and diagnostic logs remain in memory only."
+                "Clipboard text syncs only during an active wired session when enabled on Desktop. Files sent or received over USB save locally to Downloads/NethrLink. App preferences (onboarding_completed, dev_mode, overlay_fallback_policy) live locally in SharedPreferences and diagnostic logs remain in memory only."
             )
             PolicyCard(
                 Icons.Rounded.Info,
@@ -1496,9 +1652,9 @@ internal fun ConnectionHeroCard(
         )
 
     val borderColor = when {
-        connectionState.connected -> NethrColors.SuccessEmerald.copy(alpha = 0.55f)
-        isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.6f)
-        else -> NethrColors.BorderSubtle
+        connectionState.connected -> NethrColors.PortalGlow
+        isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.85f)
+        else -> NethrColors.BorderActive
     }
 
     val subtitleText = when {
@@ -1515,99 +1671,146 @@ internal fun ConnectionHeroCard(
         else -> "Keep this app open and click Connect on NethrLink Desktop."
     }
 
-    NethrCard(borderColor = borderColor) {
-        Row(
+    Surface(
+        shape = RoundedCornerShape(NethrSpace.radiusLg),
+        color = NethrColors.PortalDeep,
+        border = BorderStroke(1.5.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        NetherPortalBackdrop(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            activeGlow = connectionState.connected
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(NethrSpace.md),
-                modifier = Modifier.weight(1f)
+            Column(
+                modifier = Modifier.padding(NethrSpace.lg),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
-                val iconTint = if (connectionState.connected) NethrColors.SuccessEmerald else NethrColors.AccentPrimary
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(NethrSpace.radiusMd))
-                        .background(NethrColors.Surface2),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Usb, contentDescription = null, tint = iconTint)
+                    Text(
+                        text = "WORKSPACE:",
+                        style = NethrTypography.portalOverline
+                    )
+                    StatusPillBadge(
+                        label = when {
+                            connectionState.connected -> "CONNECTED"
+                            isErrorStatus -> "RETRY"
+                            else -> "READY"
+                        },
+                        dotColor = when {
+                            connectionState.connected -> NethrColors.SuccessEmerald
+                            isErrorStatus -> NethrColors.ErrorCrimson
+                            else -> NethrColors.AccentPrimary
+                        },
+                        textColor = when {
+                            connectionState.connected -> NethrColors.SuccessEmerald
+                            isErrorStatus -> NethrColors.ErrorCrimson
+                            else -> Color.White
+                        },
+                        borderColor = when {
+                            connectionState.connected -> NethrColors.SuccessEmerald.copy(alpha = 0.6f)
+                            isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.6f)
+                            else -> NethrColors.BorderActive
+                        }
+                    )
                 }
-                Column {
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = when {
                             connectionState.connected && connectionState.peerName.isNotBlank() ->
-                                "Connected to ${connectionState.peerName}"
+                                "Connected to ${connectionState.peerName} via USB"
                             connectionState.connected -> "Connected over USB"
                             else -> "Ready for USB Connection"
                         },
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
+                        style = NethrTypography.portalHeadline,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = subtitleText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NethrColors.TextSecondary
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            color = NethrColors.TextSecondary,
+                            shadow = Shadow(
+                                color = Color(0xE005020A),
+                                offset = Offset(0f, 2f),
+                                blurRadius = 4f
+                            )
+                        )
                     )
                 }
-            }
-        }
 
-        Text(
-            text = detailText,
-            style = MaterialTheme.typography.bodyMedium,
-            color = when {
-                isErrorStatus -> NethrColors.ErrorCrimson
-                connectionState.connected -> NethrColors.SuccessEmerald
-                else -> NethrColors.TextSecondary
-            }
-        )
+                Text(
+                    text = detailText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        color = when {
+                            isErrorStatus -> NethrColors.ErrorCrimson
+                            connectionState.connected -> NethrColors.SuccessEmerald
+                            else -> NethrColors.TextSecondary
+                        },
+                        shadow = Shadow(
+                            color = Color(0xD905020A),
+                            offset = Offset(0f, 1.5f),
+                            blurRadius = 3f
+                        )
+                    )
+                )
 
-        if (connectionState.connected) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
-            ) {
-                Button(
-                    onClick = onSendFiles,
-                    shape = RoundedCornerShape(NethrSpace.radiusSm),
-                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentBtn),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                ) {
-                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
-                    Spacer(Modifier.width(NethrSpace.xs))
-                    Text("Send Files", color = Color.White, fontWeight = FontWeight.SemiBold)
+                if (connectionState.connected) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
+                    ) {
+                        Button(
+                            onClick = onSendFiles,
+                            shape = RoundedCornerShape(NethrSpace.radiusSm),
+                            colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentBtn),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                            Spacer(Modifier.width(NethrSpace.xs))
+                            Text("Send Files", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onDisconnect,
+                            shape = RoundedCornerShape(NethrSpace.radiusSm),
+                            border = BorderStroke(1.dp, NethrColors.ErrorCrimson.copy(alpha = 0.75f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color(0xB8180B18),
+                                contentColor = NethrColors.ErrorCrimson
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                        ) {
+                            Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(NethrSpace.xs))
+                            Text("Disconnect", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onOpenGestures,
+                        shape = RoundedCornerShape(NethrSpace.radiusSm),
+                        border = BorderStroke(1.dp, NethrColors.AccentPrimary.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color(0xA6140924),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                        Spacer(Modifier.width(NethrSpace.sm))
+                        Text("View Controls & Gestures", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
                 }
-                OutlinedButton(
-                    onClick = onDisconnect,
-                    shape = RoundedCornerShape(NethrSpace.radiusSm),
-                    border = BorderStroke(1.dp, NethrColors.ErrorCrimson.copy(alpha = 0.6f)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = NethrColors.ErrorCrimson),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                ) {
-                    Icon(Icons.Rounded.LinkOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(NethrSpace.xs))
-                    Text("Disconnect", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        } else {
-            OutlinedButton(
-                onClick = onOpenGestures,
-                shape = RoundedCornerShape(NethrSpace.radiusSm),
-                border = BorderStroke(1.dp, NethrColors.BorderSubtle),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.TextPrimary)
-                Spacer(Modifier.width(NethrSpace.sm))
-                Text("View Controls & Gestures", color = NethrColors.TextPrimary)
             }
         }
     }

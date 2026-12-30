@@ -55,15 +55,12 @@ private:
     void launch_bg_worker(std::function<void()> fn);
     void wait_bg_workers();
     void append_diag_log(const std::string& line);
-    void refresh_system_theme(bool force_apply = false);
     void log_verbose(const char* fmt, ...) const;
     void log_startup_error(const char* fmt, ...) const;
 
     std::string assets_dir_;
     bool verbose_ = false;
     bool cli_verbose_ = false;
-    bool system_is_dark_ = true;
-    std::chrono::steady_clock::time_point last_theme_poll_{};
     uint64_t outbound_packets_ = 0;
     AppConfig config_;
     WorkspaceEngine workspace_;

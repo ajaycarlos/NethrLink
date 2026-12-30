@@ -175,8 +175,8 @@ fun GuidedSetupChecklistCard(
                     border = BorderStroke(1.dp, NethrColors.BorderSubtle)
                 ) {
                     Text(
-                        text = if (state.allReady) "Ready" else "${state.completedCount}/4",
-                        style = NethrTypography.mono,
+                        text = if (state.allReady) "READY" else "${state.completedCount}/4",
+                        style = NethrTypography.statusBadge,
                         color = if (state.allReady) NethrColors.SuccessEmerald else NethrColors.AccentPrimary,
                         modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = NethrSpace.xs)
                     )
@@ -349,12 +349,12 @@ private fun StepHeaderRow(
                 Text(
                     text = stepNumber.toString(),
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     color = badgeFg
                 )
             }
             Icon(icon, contentDescription = null, tint = badgeFg, modifier = Modifier.size(18.dp))
-            Text(title, style = MaterialTheme.typography.labelLarge, color = NethrColors.TextPrimary)
+            Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = NethrColors.TextPrimary)
         }
         Spacer(Modifier.width(NethrSpace.sm))
         Icon(

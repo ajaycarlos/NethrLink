@@ -3,6 +3,7 @@ package com.nethrlink.app.accessibility
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.pow
 
@@ -129,12 +130,12 @@ object ScrollGestureHelper {
 
             if (isDiscreteWheel) {
                 val burstMult = (1.0f + (consecutiveCount - 1) * 0.16f).coerceAtMost(2.10f)
-                pendingDirectX += baseDx * 0.55f * burstMult
-                pendingDirectY += baseDy * 0.55f * burstMult
-                val impulseVx = baseDx * 2.8f * burstMult
-                val impulseVy = baseDy * 2.8f * burstMult
-                velX += impulseVx * 0.65f
-                velY += impulseVy * 0.65f
+                pendingDirectX += baseDx * 0.22f * burstMult
+                pendingDirectY += baseDy * 0.22f * burstMult
+                val impulseVx = baseDx * 3.8f * burstMult
+                val impulseVy = baseDy * 3.8f * burstMult
+                velX += impulseVx
+                velY += impulseVy
                 coastEngaged = true
             } else {
                 val dtSec = if (lastInputMs > 0L && nowMs > lastInputMs && dtMs <= 220L) {
@@ -143,30 +144,53 @@ object ScrollGestureHelper {
                     0.024f
                 }
                 val instVx = baseDx / dtSec
-                val instVy = baseDy / dtSec
-                val instSpeed = hypot(instVx.toDouble(), instVy.toDouble()).toFloat()
-                val gain = if (instSpeed <= 350f) {
+                val speedX = abs(instVx)
+                val gainX = if (speedX <= 350f) {
                     1.0f
-                } else if (instSpeed <= 3500f) {
-                    val t = ((instSpeed - 350f) / 3150f).coerceIn(0f, 1f)
+                } else if (speedX <= 3500f) {
+                    val t = ((speedX - 350f) / 3150f).coerceIn(0f, 1f)
                     val smooth = t * t * (3f - 2f * t)
                     1.0f + smooth * 0.85f
                 } else {
                     1.85f
                 }
-                pendingDirectX += baseDx * gain
-                pendingDirectY += baseDy * gain
 
-                // Track exit velocity without emitting concurrent glide during active finger drag;
-                // slow/isolated positioning (< 260 px/s) clears coast velocity immediately.
+                // Vertical trackpad uses 1:1 micro-ticks paired with natural logarithmic delta & gain
+                // compression so rapid continuous sweeps never surge out of control.
+                val dampedDy = dampedVerticalPixelDelta(baseDy)
+                val instVy = dampedDy / dtSec
+                val gainY = verticalLogVelocityGain(abs(instVy))
+
+                pendingDirectX += baseDx * gainX
+                pendingDirectY = (pendingDirectY + dampedDy * gainY)
+                    .coerceIn(-MAX_VERTICAL_DIRECT_STEP_PX, MAX_VERTICAL_DIRECT_STEP_PX)
+
                 coastEngaged = false
-                if (dtMs > 220L || consecutiveCount < 2 || instSpeed < 260f) {
+                val isSingleFastFlickX = abs(baseDx) >= 42f && speedX >= 260f
+                if (speedX < 260f || ((dtMs > 220L || consecutiveCount < 2) && !isSingleFastFlickX)) {
                     velX = 0f
-                    velY = 0f
+                } else if (dtMs > 220L || consecutiveCount < 2) {
+                    velX = instVx * gainX * 0.65f
                 } else {
-                    velX = velX * 0.30f + instVx * gain * 0.70f
-                    velY = velY * 0.30f + instVy * gain * 0.70f
+                    velX = velX * 0.30f + instVx * gainX * 0.70f
                 }
+
+                val isSingleFastFlickY = abs(dampedDy) >= 38f && abs(instVy) >= 260f
+                if (abs(instVy) < 260f || ((dtMs > 220L || consecutiveCount < 2) && !isSingleFastFlickY)) {
+                    velY = 0f
+                } else if (dtMs > 220L || consecutiveCount < 2) {
+                    velY = instVy * gainY * 0.60f
+                } else {
+                    var velocity = velY * 0.35f + instVy * gainY * 0.65f
+                    if (consecutiveCount >= 3 || abs(velocity) > 1050f) {
+                        velocity = velocity * VERTICAL_SURGE_FRICTION
+                    }
+                    velY = velocity
+                }
+                velY = velY.coerceIn(
+                    -MAX_VERTICAL_TOUCHPAD_VELOCITY_PX_PER_SEC,
+                    MAX_VERTICAL_TOUCHPAD_VELOCITY_PX_PER_SEC
+                )
             }
 
             val speed = hypot(velX.toDouble(), velY.toDouble()).toFloat()
@@ -192,11 +216,25 @@ object ScrollGestureHelper {
                 return PhysicsStep(directX, directY, 0f, 0f, active = false)
             }
 
-            // For continuous touchpad swipes, defer coasting until finger lift/idle pause
-            // so direct tracking and coast velocity never double-count simultaneously.
+            val hasDirect = abs(directX) >= 0.05f || abs(directY) >= 0.05f
+            if (!discreteMode && hasDirect) {
+                // Active finger-drag tracking this frame: emit direct displacement without
+                // double-counting coast velocity, keeping coast primed for immediate handoff.
+                coastEngaged = false
+                return PhysicsStep(
+                    dxPx = directX,
+                    dyPx = directY,
+                    velocityX = velX,
+                    velocityY = velY,
+                    active = true
+                )
+            }
+
+            // For continuous touchpad swipes, defer coasting briefly across <12ms inter-poll jitter
+            // so direct tracking and coast velocity never double-count or hitch for multiple frames.
             if (!discreteMode && !coastEngaged) {
-                val idleMs = if (nowMs > 0L && lastInputMs > 0L) (nowMs - lastInputMs) else 48L
-                if (idleMs < 44L) {
+                val idleMs = if (nowMs > 0L && lastInputMs > 0L) (nowMs - lastInputMs) else 20L
+                if (idleMs < 12L) {
                     return PhysicsStep(
                         dxPx = directX,
                         dyPx = directY,
@@ -208,15 +246,27 @@ object ScrollGestureHelper {
                 coastEngaged = true
             }
 
-            val friction = if (discreteMode) wheelFriction else touchpadFriction
-            val decay = exp((-friction * dt).toDouble()).toFloat()
-            val integralFactor = if (friction > 1e-4f) (1f - decay) / friction else dt
+            val frictionX = if (discreteMode) wheelFriction else touchpadFriction
+            val decayX = exp((-frictionX * dt).toDouble()).toFloat()
+            val integralX = if (frictionX > 1e-4f) (1f - decayX) / frictionX else dt
 
-            val glideDx = velX * integralFactor
-            val glideDy = velY * integralFactor
+            val decayY: Float
+            val integralY: Float
+            if (discreteMode) {
+                decayY = decayX
+                integralY = integralX
+            } else {
+                // Continuous vertical touchpad coast applies progressive 0.78x per-frame damping
+                // scaled smoothly across refresh intervals so vertical flings decelerate naturally.
+                decayY = VERTICAL_COAST_FRICTION.toDouble().pow((dt * 60f).toDouble()).toFloat()
+                integralY = (1f - decayY) / TOUCHPAD_VERTICAL_COAST_FRICTION_PER_SEC
+            }
 
-            velX *= decay
-            velY *= decay
+            val glideDx = velX * integralX
+            val glideDy = velY * integralY
+
+            velX *= decayX
+            velY *= decayY
 
             if (hypot(velX.toDouble(), velY.toDouble()).toFloat() < stopThresholdPxPerSec) {
                 velX = 0f
@@ -268,7 +318,8 @@ object ScrollGestureHelper {
             val pxPerNotchX = if (isDiscreteWheel) WHEEL_HORIZONTAL_PX_PER_NOTCH else HORIZONTAL_SWIPE_PX_PER_NOTCH
             val pxPerNotchY = if (isDiscreteWheel) WHEEL_VERTICAL_PX_PER_NOTCH else VERTICAL_SWIPE_PX_PER_NOTCH
             val rawDx = -(deltaX.toFloat() / NOTCH_UNITS) * pxPerNotchX * safeGain
-            val rawDy = (deltaY.toFloat() / NOTCH_UNITS) * pxPerNotchY * safeGain
+            val baseDy = (deltaY.toFloat() / NOTCH_UNITS) * pxPerNotchY
+            val rawDy = (if (isDiscreteWheel) baseDy else dampedVerticalPixelDelta(baseDy)) * safeGain
             pushPixelDelta(rawDx, rawDy)
         }
 
@@ -293,6 +344,84 @@ object ScrollGestureHelper {
             remPxX = 0f
             remPxY = 0f
             return out
+        }
+
+        data class QuantizedScrollStep(
+            val hScroll: Float,
+            val vScroll: Float,
+            val emittedPxX: Float,
+            val emittedPxY: Float
+        )
+
+        fun clearAxis(clearX: Boolean = false, clearY: Boolean = false) {
+            if (clearX) remPxX = 0f
+            if (clearY) remPxY = 0f
+        }
+
+        private data class ScrollQuantums(
+            val factorX: Float,
+            val factorY: Float,
+            val quantumX: Float,
+            val quantumY: Float
+        )
+
+        private fun scrollQuantums(
+            verticalFactorPx: Float,
+            horizontalFactorPx: Float,
+            isDiscreteWheel: Boolean
+        ): ScrollQuantums {
+            val factorX = if (horizontalFactorPx.isFinite() && horizontalFactorPx >= 16f) horizontalFactorPx else 64f
+            val factorY = if (verticalFactorPx.isFinite() && verticalFactorPx >= 16f) verticalFactorPx else 64f
+            val pxPerNotchX = if (isDiscreteWheel) WHEEL_HORIZONTAL_PX_PER_NOTCH else HORIZONTAL_SWIPE_PX_PER_NOTCH
+            val pxPerNotchY = if (isDiscreteWheel) WHEEL_VERTICAL_PX_PER_NOTCH else VERTICAL_SWIPE_PX_PER_NOTCH
+            return ScrollQuantums(factorX, factorY, pxPerNotchX / factorX, pxPerNotchY / factorY)
+        }
+
+        fun hasQuantizedMouseScroll(
+            verticalFactorPx: Float,
+            horizontalFactorPx: Float,
+            isDiscreteWheel: Boolean
+        ): Boolean {
+            val q = scrollQuantums(verticalFactorPx, horizontalFactorPx, isDiscreteWheel)
+            return abs(remPxX) >= q.quantumX || abs(remPxY) >= q.quantumY
+        }
+
+        /**
+         * Emits integer Android scroll-factor pixels for `ACTION_SCROLL` (`View.onGenericMotionEvent`
+         * truncates `vscroll * factor` toward zero), capping per-frame emission to [maxAndroidPxPerStep]
+         * while retaining sub-pixel and excess remainders for smooth multi-frame VSYNC delivery.
+         */
+        fun consumeQuantizedMouseScroll(
+            verticalFactorPx: Float,
+            horizontalFactorPx: Float,
+            isDiscreteWheel: Boolean,
+            maxAndroidPxPerStep: Int = 64
+        ): QuantizedScrollStep? {
+            val q = scrollQuantums(verticalFactorPx, horizontalFactorPx, isDiscreteWheel)
+            val maxPx = maxAndroidPxPerStep.coerceAtLeast(1)
+
+            val androidPxX = (remPxX / q.quantumX).toInt().coerceIn(-maxPx, maxPx)
+            val androidPxY = (remPxY / q.quantumY).toInt().coerceIn(-maxPx, maxPx)
+            if (androidPxX == 0 && androidPxY == 0) return null
+
+            val consumedX = androidPxX * q.quantumX
+            val consumedY = androidPxY * q.quantumY
+            remPxX -= consumedX
+            remPxY -= consumedY
+
+            val hScroll = if (androidPxX != 0) {
+                val signX = if (androidPxX > 0) 1f else -1f
+                -(androidPxX.toFloat() + signX * 0.04f) / q.factorX
+            } else {
+                0f
+            }
+            val vScroll = if (androidPxY != 0) {
+                val signY = if (androidPxY > 0) 1f else -1f
+                (androidPxY.toFloat() + signY * 0.04f) / q.factorY
+            } else {
+                0f
+            }
+            return QuantizedScrollStep(hScroll, vScroll, consumedX, consumedY)
         }
 
         fun reset() {
@@ -437,13 +566,7 @@ object ScrollGestureHelper {
 
         fun touchpadAccelerationGain(): Float {
             val speed = currentBaseSpeedPxPerMs()
-            if (speed <= 0.35f) return 1.0f
-            if (speed <= 3.5f) {
-                val t = ((speed - 0.35f) / (3.5f - 0.35f)).coerceIn(0f, 1f)
-                val smooth = t * t * (3f - 2f * t)
-                return 1.0f + smooth * 0.90f
-            }
-            return 1.90f + ((speed - 3.5f) * 0.06f).coerceAtMost(0.25f)
+            return verticalLogVelocityGain(speed * 1000f)
         }
 
         fun wheelStepGain(): Float {
@@ -496,7 +619,12 @@ object ScrollGestureHelper {
 
                 val gain = touchpadAccelerationGain()
                 rawVx = emaVx * gain
-                rawVy = emaVy * gain
+                val verticalSpeed = abs(emaVy)
+                val verticalDamp = if (verticalSpeed > 0.35f) VERTICAL_SURGE_FRICTION else 1.0f
+                rawVy = (emaVy * gain * verticalDamp).coerceIn(
+                    -MAX_VERTICAL_RELEASE_SPEED_PX_PER_MS,
+                    MAX_VERTICAL_RELEASE_SPEED_PX_PER_MS
+                )
             }
 
             // Preserve full swipe exit velocity across the short finger-lift detection window (~60-75ms),
@@ -553,8 +681,35 @@ object ScrollGestureHelper {
     private const val TOUCH_SLOP_BREAKIN_PX = 16f
     private const val MIN_FLING_EXIT_SPEED_PX_PER_MS = 0.45f
     private const val MAX_RELEASE_SPEED_PX_PER_MS = 2.65f
+    private const val MAX_VERTICAL_RELEASE_SPEED_PX_PER_MS = 1.85f
+    private const val VERTICAL_SURGE_FRICTION = 0.78f
+    private const val VERTICAL_COAST_FRICTION = 0.78f
+    private const val TOUCHPAD_VERTICAL_COAST_FRICTION_PER_SEC = 14.9076f
+    private const val MAX_VERTICAL_TOUCHPAD_VELOCITY_PX_PER_SEC = 2150f
+    private const val MAX_VERTICAL_DIRECT_STEP_PX = 76f
     private const val RELEASE_STROKE_DURATION_MS = 22L
-    private const val ZERO_FLING_RELEASE_HOLD_MS = 112L
+    private const val ZERO_FLING_RELEASE_HOLD_MS = 52L
+
+    /**
+     * Preserves 1:1 fingertip pacing for fine/short vertical trackpad ticks while smoothly
+     * compressing sudden large bursts along a natural logarithmic curve.
+     */
+    fun dampedVerticalPixelDelta(rawDy: Float): Float {
+        if (!rawDy.isFinite() || rawDy == 0f) return 0f
+        val mag = abs(rawDy)
+        if (mag <= 24f) return rawDy
+        val sign = if (rawDy > 0f) 1f else -1f
+        return sign * (24f + 22f * ln(1f + (mag - 24f) / 22f))
+    }
+
+    /**
+     * Logarithmic speed gain curve for continuous trackpad motion: strictly 1:1 at low speeds
+     * and smoothly capped below runaway thresholds during rapid sweeps.
+     */
+    fun verticalLogVelocityGain(speedPxPerSec: Float): Float {
+        if (!speedPxPerSec.isFinite() || speedPxPerSec <= 340f) return 1.0f
+        return (1.0f + 0.16f * ln(1f + (speedPxPerSec - 340f) / 480f)).coerceAtMost(1.38f)
+    }
 
     fun pxToMouseNotches(dxPx: Float, dyPx: Float, isDiscreteWheel: Boolean): Pair<Float, Float> {
         val pxPerNotchX = if (isDiscreteWheel) WHEEL_HORIZONTAL_PX_PER_NOTCH else HORIZONTAL_SWIPE_PX_PER_NOTCH

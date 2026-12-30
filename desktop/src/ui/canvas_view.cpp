@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace nethrlink::desktop::ui {
 
@@ -28,6 +29,46 @@ std::string format_edges(Edge edges) {
     return out.empty() ? "None" : out;
 }
 
+void frame_workspace_screens(
+    const WorkspaceEngine& workspace,
+    CanvasViewport& viewport,
+    float canvas_w,
+    float canvas_h
+) {
+    const auto& screens = workspace.screens();
+    if (screens.empty()) {
+        viewport.reset();
+        return;
+    }
+
+    double min_wx = std::numeric_limits<double>::max();
+    double min_wy = std::numeric_limits<double>::max();
+    double max_wx = std::numeric_limits<double>::lowest();
+    double max_wy = std::numeric_limits<double>::lowest();
+    bool any = false;
+
+    for (const auto& s : screens) {
+        if (!s.is_pc && !s.connected) continue;
+        min_wx = std::min(min_wx, s.x);
+        min_wy = std::min(min_wy, s.y);
+        max_wx = std::max(max_wx, s.right());
+        max_wy = std::max(max_wy, s.bottom());
+        any = true;
+    }
+    if (!any) {
+        for (const auto& s : screens) {
+            min_wx = std::min(min_wx, s.x);
+            min_wy = std::min(min_wy, s.y);
+            max_wx = std::max(max_wx, s.right());
+            max_wy = std::max(max_wy, s.bottom());
+            any = true;
+        }
+    }
+    if (any) {
+        viewport.frame_bounds(min_wx, min_wy, max_wx, max_wy, canvas_w, canvas_h, 52.0f);
+    }
+}
+
 } // namespace
 
 void render_workspace_canvas(
@@ -35,6 +76,7 @@ void render_workspace_canvas(
     const InputStateMachine& state_machine,
     const TransitionGlowState& glow,
     std::string& selected_screen_id,
+    AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions,
     float dt_sec,
@@ -49,14 +91,11 @@ void render_workspace_canvas(
     ImGui::BeginChild("WorkspaceCanvasCard", ImVec2(0, 0), true, ImGuiWindowFlags_NoScrollbar);
     ImGui::PopStyleVar();
 
-    static CanvasViewport viewport;
-    static bool viewport_framed = false;
-    if (!viewport_framed) {
-        viewport.zoom = 0.14f;
-        viewport.pan_x = 64.0f;
-        viewport.pan_y = 24.0f;
-        viewport_framed = true;
-    }
+    CanvasViewport viewport;
+    viewport.zoom = config.canvas_zoom;
+    viewport.pan_x = config.canvas_pan_x;
+    viewport.pan_y = config.canvas_pan_y;
+
     static float last_canvas_w = 600.0f;
     static float last_canvas_h = 360.0f;
     static std::string dragging_id;
@@ -75,7 +114,7 @@ void render_workspace_canvas(
     if (ImGui::GetContentRegionAvail().x > 540.0f) {
         ImGui::SameLine();
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 2.0f);
-        ImGui::TextColored(pal.text_secondary, "  Drag a device block to the side where it sits physically.");
+        ImGui::TextColored(pal.text_muted, "  Fine-tune tile offset or use the Position Guide above.");
     }
 
     const float right_controls_w = 216.0f;
@@ -89,18 +128,18 @@ void render_workspace_canvas(
         viewport.zoom_around_local(last_canvas_w * 0.5f, last_canvas_h * 0.5f, -0.03f);
     }
     ImGui::SameLine(0.0f, kSpace4);
-    if (fonts.mono) ImGui::PushFont(fonts.mono);
+    if (fonts.mono_bold) ImGui::PushFont(fonts.mono_bold);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
     ImGui::TextColored(pal.text_secondary, "%3d%%", static_cast<int>(std::llround(viewport.zoom * 500.0f)));
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 4.0f);
-    if (fonts.mono) ImGui::PopFont();
+    if (fonts.mono_bold) ImGui::PopFont();
     ImGui::SameLine(0.0f, kSpace4);
     if (icon_only_button("##ZoomInBtn", IconKind::ZoomIn, 28.0f, "Zoom in")) {
         viewport.zoom_around_local(last_canvas_w * 0.5f, last_canvas_h * 0.5f, 0.03f);
     }
     ImGui::SameLine(0.0f, kSpace8);
-    if (icon_button("##ResetViewBtn", IconKind::ResetView, "Reset", ImVec2(84.0f, 28.0f))) {
-        viewport.reset();
+    if (icon_button("##ResetViewBtn", IconKind::ResetView, "Reset", ImVec2(84.0f, 28.0f), false, fonts.sans_semibold)) {
+        config.canvas_needs_frame = true;
         panning_canvas = false;
         pan_button = -1;
     }
@@ -113,6 +152,12 @@ void render_workspace_canvas(
     ImVec2 canvas_size(std::max(200.0f, avail.x), std::max(200.0f, avail.y - footer_h));
     last_canvas_w = canvas_size.x;
     last_canvas_h = canvas_size.y;
+
+    if (config.canvas_needs_frame) {
+        frame_workspace_screens(workspace, viewport, canvas_size.x, canvas_size.y);
+        config.canvas_needs_frame = false;
+    }
+
     ImVec2 canvas_p0 = ImGui::GetCursorScreenPos();
     ImVec2 canvas_p1(canvas_p0.x + canvas_size.x, canvas_p0.y + canvas_size.y);
 
@@ -165,6 +210,9 @@ void render_workspace_canvas(
         }
         ImVec2 r0 = to_canvas(s.x, s.y);
         ImVec2 r1 = to_canvas(s.right(), s.bottom());
+        if (out_hitboxes) {
+            out_hitboxes->push_back(ScreenTileHitbox{s.id, s.is_pc, s.connected, r0, r1});
+        }
         if (canvas_hovered && CanvasViewport::hit_test_rect(mouse_pos.x, mouse_pos.y, r0.x, r0.y, r1.x, r1.y)) {
             any_tile_hovered = true;
         }
@@ -172,9 +220,9 @@ void render_workspace_canvas(
 
     const bool space_held = ImGui::IsKeyDown(ImGuiKey_Space);
 
-    // Double-click empty background to reset pan & zoom
+    // Double-click empty background to auto-frame all displays
     if (canvas_hovered && !any_tile_hovered && !space_held && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-        viewport.reset();
+        frame_workspace_screens(workspace, viewport, canvas_size.x, canvas_size.y);
         panning_canvas = false;
         pan_button = -1;
         dragging_id.clear();
@@ -208,9 +256,6 @@ void render_workspace_canvas(
     for (const auto& s : screens_copy) {
         ImVec2 r0 = to_canvas(s.x, s.y);
         ImVec2 r1 = to_canvas(s.right(), s.bottom());
-        if (out_hitboxes) {
-            out_hitboxes->push_back(ScreenTileHitbox{s.id, s.is_pc, s.connected, r0, r1});
-        }
         bool is_active_target = (state_machine.active_screen_id() == s.id);
         bool is_selected = (selected_screen_id == s.id);
 
@@ -229,29 +274,29 @@ void render_workspace_canvas(
 
         ImU32 fill_col = s.is_pc
             ? col_u32(pal.surface_2)
-            : (s.connected ? col_u32(pal.surface_2) : col_u32(pal.surface_1, 0.92f));
+            : (s.connected ? IM_COL32(34, 18, 56, 245) : col_u32(pal.surface_1, 0.92f));
         dl->AddRectFilled(r0, r1, fill_col, kRadiusMd);
 
         if (drop_highlight) {
-            dl->AddRect(r0, r1, col_u32(pal.success_emerald), kRadiusMd, 0, 2.0f);
+            dl->AddRect(r0, r1, col_u32(pal.success_emerald), kRadiusMd, 0, 2.2f);
         } else if (is_active_target) {
-            ImVec4 border = s.is_pc ? pal.border_active : pal.accent_primary;
-            dl->AddRect(r0, r1, col_u32(border), kRadiusMd, 0, 2.0f);
+            ImVec4 border = s.is_pc ? pal.border_active : pal.portal_glow;
+            dl->AddRect(r0, r1, col_u32(border), kRadiusMd, 0, 2.2f);
         } else {
             dl->AddRect(
                 r0, r1,
                 is_selected ? col_u32(pal.accent_primary) : col_u32(pal.border_subtle),
-                kRadiusMd, 0, is_selected ? 1.5f : 1.0f
+                kRadiusMd, 0, is_selected ? 1.6f : 1.0f
             );
         }
 
         auto draw_edge_strip = [&](Edge e, ImVec2 a, ImVec2 b) {
             if (!has_edge(s.active_edges, e)) return;
-            ImU32 ec = s.connected ? col_u32(pal.accent_primary, 0.9f) : col_u32(pal.border_active);
+            ImU32 ec = s.connected ? col_u32(pal.portal_glow, 0.95f) : col_u32(pal.border_active);
             if (glow.intensity > 0.01f && is_active_target && glow.edge == e) {
                 ec = col_u32(pal.success_emerald, glow.intensity);
             }
-            dl->AddLine(a, b, ec, 2.5f);
+            dl->AddLine(a, b, ec, 2.8f);
         };
         draw_edge_strip(Edge::Left,   ImVec2(r0.x + 1, r0.y + 8), ImVec2(r0.x + 1, r1.y - 8));
         draw_edge_strip(Edge::Right,  ImVec2(r1.x - 1, r0.y + 8), ImVec2(r1.x - 1, r1.y - 8));
@@ -266,26 +311,30 @@ void render_workspace_canvas(
                 14.0f,
                 s.connected ? col_u32(pal.accent_primary) : col_u32(pal.text_secondary)
             );
+            if (fonts.sans_bold_sm) ImGui::PushFont(fonts.sans_bold_sm);
             dl->AddText(ImVec2(r0.x + kSpace32, r0.y + kSpace12 - 1.0f), col_u32(pal.text_primary), s.name.c_str());
+            if (fonts.sans_bold_sm) ImGui::PopFont();
 
             char dim_buf[64]{};
             std::snprintf(dim_buf, sizeof(dim_buf), "%dx%d", s.oriented_width_px(), s.oriented_height_px());
             if (fonts.mono) ImGui::PushFont(fonts.mono);
             dl->AddText(ImVec2(r0.x + kSpace12, r0.y + kSpace32), col_u32(pal.text_secondary), dim_buf);
+            if (fonts.mono) ImGui::PopFont();
 
             const char* badge = drop_highlight
                 ? "DROP TO SEND"
-                : (s.is_pc ? "HOST PC" : (s.connected ? "LINKED" : "OFFLINE"));
+                : (s.is_pc ? "HOST PC" : (s.connected ? "CONNECTED" : "OFFLINE"));
             ImU32 badge_col = drop_highlight
                 ? col_u32(pal.success_emerald)
-                : (s.connected ? col_u32(pal.success_emerald) : col_u32(pal.text_muted));
+                : (s.is_pc ? col_u32(pal.accent_primary) : (s.connected ? col_u32(pal.success_emerald) : col_u32(pal.text_muted)));
+            if (fonts.mono_bold) ImGui::PushFont(fonts.mono_bold);
             dl->AddText(ImVec2(r0.x + kSpace12, r1.y - kSpace24), badge_col, badge);
-            if (fonts.mono) ImGui::PopFont();
+            if (fonts.mono_bold) ImGui::PopFont();
         }
     }
 
     if (!has_connected_android) {
-        const char* hint = "No Android device connected — plug in via USB and connect from Bridge.";
+        const char* hint = "No Android device connected — plug in via USB and connect from Workspace.";
         ImVec2 tsz = ImGui::CalcTextSize(hint);
         dl->AddText(
             ImVec2(canvas_p0.x + (canvas_size.x - tsz.x) * 0.5f, canvas_p1.y - kSpace32),
@@ -313,11 +362,16 @@ void render_workspace_canvas(
     // Live cursor marker on active screen
     if (const auto* active = workspace.find_screen(state_machine.active_screen_id())) {
         ImVec2 cur_pt = to_canvas(active->x + state_machine.cursor_x(), active->y + state_machine.cursor_y());
-        dl->AddCircleFilled(cur_pt, 4.5f, col_u32(pal.accent_primary));
-        dl->AddCircle(cur_pt, 6.5f, col_u32(pal.text_primary, 0.85f), 16, 1.25f);
+        dl->AddCircleFilled(cur_pt, 4.5f, col_u32(pal.portal_glow));
+        dl->AddCircle(cur_pt, 6.5f, col_u32(pal.text_primary, 0.90f), 16, 1.35f);
     }
 
     dl->PopClipRect();
+
+    // Persist updated pan/zoom back to AppConfig
+    config.canvas_zoom = viewport.zoom;
+    config.canvas_pan_x = viewport.pan_x;
+    config.canvas_pan_y = viewport.pan_y;
 
     // Footer bar: selected screen edge toggles + actions
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
@@ -325,7 +379,9 @@ void render_workspace_canvas(
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
         ImGui::TextColored(pal.text_muted, "Selected:");
         ImGui::SameLine();
+        if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
         ImGui::TextColored(pal.text_primary, "%s", sel->name.c_str());
+        if (fonts.sans_semibold) ImGui::PopFont();
         ImGui::SameLine();
         ImGui::TextColored(pal.text_muted, "  ·  Active Edges:");
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 4.0f);
@@ -351,11 +407,11 @@ void render_workspace_canvas(
         edge_toggle("Bottom", Edge::Bottom);
         if (!sel->is_pc) {
             ImGui::SameLine();
-            if (icon_button("##SnapScreenBtn", IconKind::Snap, "Snap to PC", ImVec2(116.0f, 28.0f))) {
+            if (icon_button("##SnapScreenBtn", IconKind::Snap, "Snap to PC", ImVec2(116.0f, 28.0f), false, fonts.sans_semibold)) {
                 if (actions.on_snap_screen) actions.on_snap_screen(sel->id);
             }
             ImGui::SameLine();
-            if (icon_button("##RotateScreenBtn", IconKind::Rotate, "Rotate", ImVec2(92.0f, 28.0f))) {
+            if (icon_button("##RotateScreenBtn", IconKind::Rotate, "Rotate", ImVec2(92.0f, 28.0f), false, fonts.sans_semibold)) {
                 if (actions.on_rotate_device) actions.on_rotate_device(sel->id);
             }
         }
@@ -371,20 +427,24 @@ void render_displays_page(
     const InputStateMachine& state_machine,
     const TransitionGlowState& glow,
     std::string& selected_screen_id,
+    const std::vector<ManagedDevice>& devices,
+    AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions,
     float dt_sec,
     bool os_file_drag_active,
     std::vector<ScreenTileHitbox>* out_hitboxes
 ) {
+    render_position_guide_bar(workspace, devices, config, fonts, actions);
+
     const ThemePalette& pal = current_palette();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float bounds_panel_h = 136.0f;
-    const float canvas_h = std::max(280.0f, avail.y - bounds_panel_h - kSpace8);
+    const float bounds_panel_h = 132.0f;
+    const float canvas_h = std::max(240.0f, avail.y - bounds_panel_h - kSpace8);
 
     ImGui::BeginChild("DisplaysCanvasHost", ImVec2(0.0f, canvas_h), false, ImGuiWindowFlags_NoScrollbar);
     render_workspace_canvas(
-        workspace, state_machine, glow, selected_screen_id,
+        workspace, state_machine, glow, selected_screen_id, config,
         fonts, actions, dt_sec, os_file_drag_active, out_hitboxes
     );
     ImGui::EndChild();
@@ -413,13 +473,21 @@ void render_displays_page(
         for (const auto& s : screens) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
+            if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
             ImGui::TextColored(
                 s.id == selected_screen_id ? pal.accent_primary : pal.text_primary,
                 "%s",
                 s.name.c_str()
             );
+            if (fonts.sans_semibold) ImGui::PopFont();
             ImGui::TableSetColumnIndex(1);
-            ImGui::TextColored(s.connected ? pal.success_emerald : pal.text_muted, "%s", s.is_pc ? "Host PC" : (s.connected ? "Connected" : "Offline"));
+            if (fonts.mono_bold) ImGui::PushFont(fonts.mono_bold);
+            ImGui::TextColored(
+                s.connected ? pal.success_emerald : pal.text_muted,
+                "%s",
+                s.is_pc ? "HOST PC" : (s.connected ? "CONNECTED" : "OFFLINE")
+            );
+            if (fonts.mono_bold) ImGui::PopFont();
             ImGui::TableSetColumnIndex(2);
             if (fonts.mono) ImGui::PushFont(fonts.mono);
             ImGui::Text("(%.0f, %.0f)", s.x, s.y);

@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nethrlink.app.R
@@ -66,11 +67,9 @@ fun MainScreen(
     setupChecklistState: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean = false,
     showRestrictedSettingsHint: Boolean = true,
-    themeMode: ThemeMode = ThemeMode.DARK,
     devMode: Boolean = false,
     initialPage: NethrPage = NethrPage.BRIDGE,
     overlayFallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO,
-    onThemeModeChange: (ThemeMode) -> Unit = {},
     onDevModeChange: (Boolean) -> Unit = {},
     onOverlayPolicyChange: (OverlayHostPolicy.OverlayFallbackPolicy) -> Unit = {},
     onOpenAboutDevice: () -> Unit = {},
@@ -150,7 +149,14 @@ fun MainScreen(
                                     selected = currentPage == page,
                                     onClick = { navigateTo(page) },
                                     icon = { Icon(page.icon, contentDescription = page.navTitle(devMode)) },
-                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    label = {
+                                        Text(
+                                            label,
+                                            fontWeight = if (currentPage == page) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = NethrColors.AccentPrimary,
                                         selectedTextColor = NethrColors.AccentPrimary,
@@ -176,12 +182,10 @@ fun MainScreen(
                             setupChecklistState = setupChecklistState,
                             accessibilityEnabledInSettings = accessibilityEnabledInSettings,
                             showRestrictedSettingsHint = showRestrictedSettingsHint,
-                            themeMode = themeMode,
                             devMode = devMode,
                             overlayFallbackPolicy = overlayFallbackPolicy,
                             isTwoPane = isTwoPane,
                             isTallTablet = isTallTablet,
-                            onThemeModeChange = onThemeModeChange,
                             onDevModeChange = onDevModeChange,
                             onOverlayPolicyChange = onOverlayPolicyChange,
                             onOpenAboutDevice = onOpenAboutDevice,
@@ -234,7 +238,14 @@ fun MainScreen(
                                     selected = currentPage == page,
                                     onClick = { navigateTo(page) },
                                     icon = { Icon(page.icon, contentDescription = page.navTitle(devMode)) },
-                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    label = {
+                                        Text(
+                                            label,
+                                            fontWeight = if (currentPage == page) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = NethrColors.AccentPrimary,
                                         selectedTextColor = NethrColors.AccentPrimary,
@@ -261,12 +272,10 @@ fun MainScreen(
                         setupChecklistState = setupChecklistState,
                         accessibilityEnabledInSettings = accessibilityEnabledInSettings,
                         showRestrictedSettingsHint = showRestrictedSettingsHint,
-                        themeMode = themeMode,
                         devMode = devMode,
                         overlayFallbackPolicy = overlayFallbackPolicy,
                         isTwoPane = false,
                         isTallTablet = false,
-                        onThemeModeChange = onThemeModeChange,
                         onDevModeChange = onDevModeChange,
                         onOverlayPolicyChange = onOverlayPolicyChange,
                         onOpenAboutDevice = onOpenAboutDevice,
@@ -298,12 +307,10 @@ private fun RenderActivePage(
     setupChecklistState: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean,
     showRestrictedSettingsHint: Boolean,
-    themeMode: ThemeMode,
     devMode: Boolean,
     overlayFallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy,
     isTwoPane: Boolean,
     isTallTablet: Boolean,
-    onThemeModeChange: (ThemeMode) -> Unit,
     onDevModeChange: (Boolean) -> Unit,
     onOverlayPolicyChange: (OverlayHostPolicy.OverlayFallbackPolicy) -> Unit,
     onOpenAboutDevice: () -> Unit,
@@ -368,12 +375,10 @@ private fun RenderActivePage(
             onClearLogs = onClearLogs
         )
         NethrPage.SETTINGS -> SettingsPageContent(
-            themeMode = themeMode,
             devMode = devMode,
             overlayFallbackPolicy = overlayFallbackPolicy,
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet,
-            onThemeModeChange = onThemeModeChange,
             onDevModeChange = onDevModeChange,
             onOverlayPolicyChange = onOverlayPolicyChange,
             onOpenNotificationSettings = onOpenNotificationSettings,
@@ -472,14 +477,14 @@ private fun NethrTopBar(
                     else -> NethrColors.TextMuted
                 }
                 val statusLabel = when {
-                    connected -> "Connected"
-                    reconnecting -> "Syncing"
-                    else -> "Standby"
+                    connected -> "CONNECTED"
+                    reconnecting -> "SYNCING"
+                    else -> "STANDBY"
                 }
                 Surface(
                     shape = RoundedCornerShape(NethrSpace.radiusSm),
                     color = NethrColors.Surface2,
-                    border = BorderStroke(1.dp, NethrColors.BorderSubtle)
+                    border = BorderStroke(1.dp, if (connected) NethrColors.SuccessEmerald.copy(alpha = 0.5f) else NethrColors.BorderSubtle)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = NethrSpace.xs),
@@ -488,14 +493,14 @@ private fun NethrTopBar(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(7.dp)
                                 .clip(CircleShape)
                                 .background(statusColor)
                         )
                         Text(
                             text = statusLabel,
-                            style = NethrTypography.mono,
-                            color = NethrColors.TextSecondary
+                            style = NethrTypography.statusBadge,
+                            color = if (connected) NethrColors.SuccessEmerald else NethrColors.TextSecondary
                         )
                     }
                 }

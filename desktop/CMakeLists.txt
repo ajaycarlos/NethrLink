@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(nethrlink_desktop LANGUAGES C CXX)
+project(nethrlink_desktop VERSION ${CMAKE_PROJECT_VERSION} LANGUAGES C CXX)
 
 include(FetchContent)
 
@@ -108,7 +108,7 @@ target_link_libraries(nethrlink PRIVATE
 )
 
 target_compile_definitions(nethrlink PRIVATE
-    NETHRLINK_VERSION="${PROJECT_VERSION}"
+    NETHRLINK_VERSION="${CMAKE_PROJECT_VERSION}"
 )
 
 if(WIN32)

@@ -43,10 +43,10 @@ cat > "$NOTES_FILE" <<'EOF'
 ## NethrLink v__VERSION__
 
 ### Highlights
-- **Multi-Page Adaptive UI (Desktop & Android):** Dedicated `Bridge`, `Displays`, `Input & Gestures`, `Transfers & Logs`, `Settings`, `About & Help`, and `Privacy Policy` pages with adaptive rail / two-pane layouts on tablets/wide desktop and compact navigation on phones/narrow windows.
-- **Dark / Light / System Theme Toggle:** Obsidian Desk dark theme remains default, with persisted Dark, Light, and System theme switching across Android (`Material 3` + dynamic edge-to-edge bars) and Desktop (`Dear ImGui` + OS theme detection).
-- **Privacy Policy & Local Controls:** Added repository `PRIVACY.md` and in-app Privacy Policy pages detailing wired-only USB/ADB operation, `AccessibilityService`, `SYSTEM_ALERT_WINDOW`, local retention, and preference reset controls.
-- **Overlay Fallback Policy & Diagnostics:** Configurable overlay fallback policy (`Auto` vs `Accessibility Only`) on Android plus in-app diagnostic log viewers on both platforms.
+- **Obsidian & Nether Portal Unified Theme & Brand Overhaul:** Unified dark Obsidian aesthetic across Desktop (`Dear ImGui`) and Android (`Material 3`), custom `Plus Jakarta Sans` (`Bold` / `ExtraBold`) + `JetBrains Mono` typography, and an authentic pixelated Nether Portal brand emblem and live animated **Workspace** portal containers.
+- **Display Position Guide & Auto-Alignment (Desktop):** Interactive **"Where is your connected device?"** `[Left] [Right] [Top] [Bottom]` guide with miniature layout diagrams and a first-connection alignment callout that automatically positions and frames the device relative to your host display.
+- **Logarithmic & Friction-Damped Vertical Scroll:** Preserves crisp 1:1 fingertip micro-ticks while applying logarithmic spike compression and progressive `0.78x` friction damping on continuous trackpad flicks, with instant backlog clearing on fast direction reversals.
+- **Overlay Fallback Policy & Diagnostics:** Configurable overlay fallback policy (`Auto` vs `Accessibility Only`) on Android plus in-app diagnostic log viewers and Privacy Policy on both platforms.
 
 ### Downloads
 - **Linux:** `nethrlink___VERSION___amd64.deb`, `NethrLink-__VERSION__-linux-x86_64.tar.gz`, `NethrLink-x86_64.AppImage`

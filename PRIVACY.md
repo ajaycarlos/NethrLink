@@ -57,7 +57,7 @@ NethrLink is a cross-device cursor, keyboard, clipboard, and file-transfer utili
 All configuration and diagnostic state is stored **locally on your own devices**:
 
 - **Android:**
-  - App preferences (`onboarding_completed`, `theme_mode`) are stored in private `SharedPreferences` (`nethrlink_prefs`).
+  - Local preferences (`onboarding_completed`) are stored in private `SharedPreferences` (`nethrlink_prefs`).
   - Recent in-app diagnostic log entries are kept in memory only (ring buffer) and can be cleared or copied at any time from **Transfers & Diagnostics**.
   - **User Deletion / Reset:** You can reset all local app preferences inside **Settings → Reset Local Preferences**, clear app data/uninstall in Android Settings, and revoke Accessibility or Overlay permissions at any time.
 

@@ -52,18 +52,6 @@ void DesktopApp::append_diag_log(const std::string& line) {
     }
 }
 
-void DesktopApp::refresh_system_theme(bool force_apply) {
-    if (config_.theme_mode == ThemeMode::System) {
-        bool detected = ui::detect_system_dark_mode();
-        if (force_apply || detected != system_is_dark_) {
-            system_is_dark_ = detected;
-            ui::apply_theme_mode(config_.theme_mode, system_is_dark_);
-        }
-    } else if (force_apply) {
-        ui::apply_theme_mode(config_.theme_mode, system_is_dark_);
-    }
-}
-
 void DesktopApp::log_verbose(const char* fmt, ...) const {
     char buf[1024]{};
     va_list args;
@@ -154,10 +142,11 @@ void DesktopApp::save_prefs() {
         ofs << "clipboard_sync=" << (config_.clipboard_sync ? 1 : 0) << "\n";
         ofs << "minimize_to_tray=" << (config_.minimize_to_tray ? 1 : 0) << "\n";
         ofs << "start_minimized=" << (config_.start_minimized ? 1 : 0) << "\n";
-        ofs << "theme_mode=" << theme_mode_to_string(config_.theme_mode) << "\n";
         ofs << "dev_mode=" << (config_.dev_mode ? 1 : 0) << "\n";
         ofs << "verbose_diagnostics=" << (config_.verbose_diagnostics ? 1 : 0) << "\n";
         ofs << "suppress_drag_device_hint=" << (config_.suppress_drag_device_hint ? 1 : 0) << "\n";
+        ofs << "device_position_chosen=" << (config_.device_position_chosen ? 1 : 0) << "\n";
+        ofs << "preferred_placement=" << placement_side_to_string(config_.preferred_placement) << "\n";
     }
 }
 
@@ -174,10 +163,11 @@ void DesktopApp::load_prefs() {
         else if (key == "clipboard_sync") config_.clipboard_sync = (val != "0");
         else if (key == "minimize_to_tray") config_.minimize_to_tray = (val != "0");
         else if (key == "start_minimized") config_.start_minimized = (val == "1");
-        else if (key == "theme_mode") config_.theme_mode = parse_theme_mode(val);
         else if (key == "dev_mode") config_.dev_mode = (val == "1");
         else if (key == "verbose_diagnostics") config_.verbose_diagnostics = (val == "1");
         else if (key == "suppress_drag_device_hint") config_.suppress_drag_device_hint = (val == "1");
+        else if (key == "device_position_chosen") config_.device_position_chosen = (val == "1");
+        else if (key == "preferred_placement") config_.preferred_placement = parse_placement_side(val);
     }
     if (cli_verbose_) {
         config_.verbose_diagnostics = true;
@@ -655,6 +645,7 @@ int DesktopApp::run() {
 
     ImGui_ImplSDL2_InitForOpenGL(window, gl_ctx);
     ImGui_ImplOpenGL3_Init(glsl_version);
+    ui::init_portal_texture();
 
     // Initialize OS input hooks & monitors
     input_hook_ = create_platform_input_hook();
@@ -733,9 +724,6 @@ int DesktopApp::run() {
     }
 
     load_prefs();
-    system_is_dark_ = ui::detect_system_dark_mode();
-    ui::apply_theme_mode(config_.theme_mode, system_is_dark_);
-    last_theme_poll_ = std::chrono::steady_clock::now();
     if (!config_.onboarding_completed && !config_.start_minimized) {
         config_.show_onboarding_modal = true;
     }
@@ -798,12 +786,10 @@ int DesktopApp::run() {
                 }
             }
             if (!found) devices_.push_back(dev);
-            if (!config_.suppress_drag_device_hint) {
-                config_.show_drag_device_callout = true;
-            }
+            const bool had_existing_node = (workspace_.find_screen(dev.id) != nullptr);
 
-            // Place new Android screen on the right edge of the primary PC monitor if not yet positioned
-            if (!workspace_.find_screen(dev.id)) {
+            // Place new Android screen on the preferred side of the primary PC monitor if not yet positioned
+            if (!had_existing_node) {
                 double right_x = 1920.0;
                 double top_y = 0.0;
                 if (!workspace_.screens().empty()) {
@@ -823,14 +809,25 @@ int DesktopApp::run() {
                 sn.connected = true;
                 workspace_.upsert_screen(sn);
                 load_layout(dev.id);
+                if (!workspace_.infer_alignment_side(dev.id).has_value()) {
+                    workspace_.align_device_to_host(dev.id, config_.preferred_placement);
+                }
                 ensure_screen_attached(dev.id);
                 save_layout();
             } else if (auto* sn = workspace_.find_screen(dev.id)) {
                 sn->connected = true;
                 sn->transport = dev.transport;
                 if (!dev.name.empty()) sn->name = dev.name;
+                if (!workspace_.infer_alignment_side(dev.id).has_value()) {
+                    workspace_.align_device_to_host(dev.id, config_.preferred_placement);
+                }
                 ensure_screen_attached(dev.id);
             }
+            const bool aligned = workspace_.infer_alignment_side(dev.id).has_value();
+            if (!config_.suppress_drag_device_hint && (!config_.device_position_chosen || !aligned)) {
+                config_.show_drag_device_callout = true;
+            }
+            config_.canvas_needs_frame = true;
             if (const auto* sn = workspace_.find_screen(dev.id)) {
                 log_verbose(
                     "Device connected in workspace: %s (%s) pos=(%.1f,%.1f) size=%.1fx%.1f edges=0x%x",
@@ -1018,6 +1015,40 @@ int DesktopApp::run() {
     ui_actions.on_connect_device = [this](const std::string& id) { connect_adb_device(id); };
     ui_actions.on_disconnect_device = [this](const std::string& id) { disconnect_device(id); };
     ui_actions.on_rotate_device = [this](const std::string& id) { rotate_device(id); };
+    ui_actions.on_align_device = [this](PlacementSide side) {
+        config_.preferred_placement = side;
+        config_.device_position_chosen = true;
+        config_.show_drag_device_callout = false;
+
+        bool aligned_any = false;
+        if (!selected_screen_id_.empty()) {
+            if (const auto* sel = workspace_.find_screen(selected_screen_id_); sel && !sel->is_pc) {
+                aligned_any = workspace_.align_device_to_host(sel->id, side);
+            }
+        }
+        if (!aligned_any) {
+            for (const auto& d : devices_) {
+                if (d.connected && workspace_.align_device_to_host(d.id, side)) {
+                    selected_screen_id_ = d.id;
+                    aligned_any = true;
+                    break;
+                }
+            }
+        }
+        if (!aligned_any) {
+            for (const auto& s : workspace_.screens()) {
+                if (!s.is_pc && workspace_.align_device_to_host(s.id, side)) {
+                    selected_screen_id_ = s.id;
+                    aligned_any = true;
+                    break;
+                }
+            }
+        }
+        config_.canvas_needs_frame = true;
+        save_layout();
+        save_prefs();
+        log_verbose("Aligned workspace device to %s side (framed=%s)", placement_side_label(side), aligned_any ? "yes" : "no");
+    };
     ui_actions.on_refresh_adb = [this]() { adb_.trigger_scan_now(); };
     ui_actions.on_panic_reclaim = [this]() {
         auto pc_id = workspace_.screens().empty() ? std::string("pc-0") : workspace_.screens().front().id;
@@ -1029,19 +1060,15 @@ int DesktopApp::run() {
         config_.clipboard_sync = true;
         config_.minimize_to_tray = true;
         config_.start_minimized = false;
-        config_.theme_mode = ThemeMode::Dark;
         config_.dev_mode = false;
         config_.verbose_diagnostics = cli_verbose_;
         config_.suppress_drag_device_hint = false;
         config_.show_drag_device_callout = false;
-        refresh_system_theme(true);
+        config_.device_position_chosen = false;
+        config_.preferred_placement = PlacementSide::Right;
+        config_.canvas_needs_frame = true;
         save_prefs();
-        log_verbose("Local preferences reset to Obsidian Desk defaults.");
-    };
-    ui_actions.on_theme_changed = [this](ThemeMode mode) {
-        config_.theme_mode = mode;
-        refresh_system_theme(true);
-        save_prefs();
+        log_verbose("Local preferences reset to Obsidian & Nether Portal defaults.");
     };
     ui_actions.on_edge_toggled = [this](const std::string& sid, Edge edge, bool enabled) {
         if (const auto* sn = workspace_.find_screen(sid)) {
@@ -1207,15 +1234,9 @@ int DesktopApp::run() {
         Uint64 now = SDL_GetTicks64();
         float dt = static_cast<float>(now - last_ticks) / 1000.0f;
         last_ticks = now;
+        const float anim_time_sec = static_cast<float>(now) * 0.001f;
         if (portal_glow_.intensity > 0.0f) {
             portal_glow_.intensity = std::max(0.0f, portal_glow_.intensity - dt * 1.4f);
-        }
-        if (config_.theme_mode == ThemeMode::System) {
-            const auto steady_now = std::chrono::steady_clock::now();
-            if (steady_now - last_theme_poll_ >= std::chrono::seconds(3)) {
-                last_theme_poll_ = steady_now;
-                refresh_system_theme(false);
-            }
         }
 
         const bool remote_active = (state_machine_.owner() == ControlOwner::RemoteAndroid);
@@ -1265,14 +1286,14 @@ int DesktopApp::run() {
                     case DesktopPage::Bridge:
                         ui::render_bridge_page(
                             devices_, workspace_, state_machine_, selected_screen_id_,
-                            config_, adb_.adb_available(), fonts, ui_actions,
+                            config_, adb_.adb_available(), anim_time_sec, fonts, ui_actions,
                             clipboard_has_files_ ? copied_local_files_.size() : 0
                         );
                         break;
                     case DesktopPage::Displays:
                         ui::render_displays_page(
                             workspace_, state_machine_, portal_glow_, selected_screen_id_,
-                            fonts, ui_actions, dt,
+                            devices_, config_, fonts, ui_actions, dt,
                             os_file_drag_active_, &tile_hitboxes_
                         );
                         break;
@@ -1298,7 +1319,7 @@ int DesktopApp::run() {
                         break;
                     }
                     case DesktopPage::Settings:
-                        ui::render_settings_page(config_, system_is_dark_, fonts, ui_actions);
+                        ui::render_settings_page(config_, fonts, ui_actions);
                         break;
                     case DesktopPage::About:
                         ui::render_about_page(adb_.adb_available(), config_, fonts, ui_actions);
@@ -1384,6 +1405,7 @@ int DesktopApp::run() {
     wait_bg_workers();
     single_instance_.release();
 
+    ui::shutdown_portal_texture();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL2_Shutdown();
     ImGui::DestroyContext();
