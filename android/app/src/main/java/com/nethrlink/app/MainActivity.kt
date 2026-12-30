@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
             prefs.getString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
         )
         CursorOverlayController.fallbackPolicy = initialOverlayPolicy
-        NethrDiagLog.append("App", "Started NethrLink v10.0.0 (theme=${initialThemeMode.prefValue}, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
+        NethrDiagLog.append("App", "Started NethrLink v10.5.0 (theme=${initialThemeMode.prefValue}, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
 
         val openAboutDeviceFn = {
             val deviceInfo = Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply {

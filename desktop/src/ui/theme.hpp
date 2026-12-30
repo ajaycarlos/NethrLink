@@ -12,7 +12,7 @@ namespace nethrlink::desktop::ui {
 
 inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
-inline constexpr const char* kAppVersion = "10.0.0";
+inline constexpr const char* kAppVersion = "10.5.0";
 
 // Unified 4px / 8px Fluent 2 + Obsidian Desk spacing & radius tokens
 inline constexpr float kSpace4  = 4.0f;

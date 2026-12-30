@@ -21,7 +21,7 @@ echo "==> Running Android unit tests and building Release APK + Play Store AAB..
 )
 
 rm -f "${DIST_DIR}/"*.apk "${DIST_DIR}/"*.aab
-cp android/app/build/outputs/apk/release/app-release.apk "${DIST_DIR}/NethrLink-v10.0.0.apk"
+cp android/app/build/outputs/apk/release/app-release.apk "${DIST_DIR}/NethrLink-v10.5.0.apk"
 cp android/app/build/outputs/bundle/release/app-release.aab "${DIST_DIR}/app-release.aab"
 
 echo "==> Android build complete:"

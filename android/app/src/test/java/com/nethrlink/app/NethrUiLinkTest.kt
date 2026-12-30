@@ -51,8 +51,8 @@ class NethrUiLinkTest {
         assertEquals(ThemeMode.DARK, ThemeMode.fromPref("dark"))
         assertEquals(ThemeMode.LIGHT, ThemeMode.fromPref("LIGHT"))
         assertEquals(ThemeMode.SYSTEM, ThemeMode.fromPref("system"))
-        assertEquals("10.0.0", NethrLinks.APP_VERSION)
-        assertEquals(21, NethrLinks.VERSION_CODE)
+        assertEquals("10.5.0", NethrLinks.APP_VERSION)
+        assertEquals(22, NethrLinks.VERSION_CODE)
         assertTrue(NethrLinks.PRIVACY_POLICY_URL.endsWith("/PRIVACY.md"))
     }
 

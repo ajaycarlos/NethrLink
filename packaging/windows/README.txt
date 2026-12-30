@@ -1,4 +1,4 @@
-NethrLink Portable for Windows (v10.0.0 — 7 / 10 / 11)
+NethrLink Portable for Windows (v10.5.0 — 7 / 10 / 11)
 ========================================================
 
 Quick Start
