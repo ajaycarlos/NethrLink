@@ -2,6 +2,7 @@
 
 #include <SDL.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -77,7 +78,10 @@ int main(int argc, char* argv[]) {
     }
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
-        if (arg == "--minimized" || arg == "--tray") {
+        if (arg == "--version" || arg == "-V") {
+            std::printf("NethrLink %s\n", NETHRLINK_VERSION);
+            return 0;
+        } else if (arg == "--minimized" || arg == "--tray") {
             start_minimized = true;
         } else if (arg == "--verbose" || arg == "-v") {
             verbose = true;

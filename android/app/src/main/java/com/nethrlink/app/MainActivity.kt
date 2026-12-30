@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
             prefs.getString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
         )
         CursorOverlayController.fallbackPolicy = initialOverlayPolicy
-        NethrDiagLog.append("App", "Started NethrLink v9.5.2 (theme=${initialThemeMode.prefValue}, overlayPolicy=${initialOverlayPolicy.prefValue})")
+        NethrDiagLog.append("App", "Started NethrLink v10.0.0 (theme=${initialThemeMode.prefValue}, overlayPolicy=${initialOverlayPolicy.prefValue})")
 
         val requestOverlayFn = {
             val i = Intent(

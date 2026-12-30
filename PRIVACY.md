@@ -1,7 +1,7 @@
 # NethrLink Privacy Policy
 
 **Effective Date:** December 30, 2026  
-**Applies to:** NethrLink Desktop (Linux & Windows) and NethrLink Android Companion (`com.nethrlink.app`, version `9.5.2` / `versionCode 20`)
+**Applies to:** NethrLink Desktop (Linux & Windows) and NethrLink Android Companion (`com.nethrlink.app`, version `10.0.0` / `versionCode 21`)
 
 ---
 

@@ -707,7 +707,7 @@ void render_about_page(
     ImGui::PushFont(fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont());
     ImGui::TextColored(pal.text_primary, "About NethrLink  v%s", kAppVersion);
     ImGui::PopFont();
-    ImGui::TextColored(pal.text_secondary, "Wired-only USB (ADB) cursor, keyboard, clipboard, and file-transfer bridge (Android versionCode 20).");
+    ImGui::TextColored(pal.text_secondary, "Wired-only USB (ADB) cursor, keyboard, clipboard, and file-transfer bridge (Android versionCode 21).");
     ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);

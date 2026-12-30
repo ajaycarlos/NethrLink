@@ -116,8 +116,8 @@ object NethrLinks {
     const val PRIVACY_POLICY_URL = "https://github.com/ajaycarlos/NethrLink/blob/master/PRIVACY.md"
     const val REPOSITORY_URL = "https://github.com/ajaycarlos/NethrLink"
     const val MAINTAINER_EMAIL = "ajaypulikkal940@gmail.com"
-    const val APP_VERSION = "9.5.2"
-    const val VERSION_CODE = 20
+    const val APP_VERSION = "10.0.0"
+    const val VERSION_CODE = 21
 }
 
 @Composable

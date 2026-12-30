@@ -12,7 +12,7 @@ namespace nethrlink::desktop::ui {
 
 inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
-inline constexpr const char* kAppVersion = "9.5.2";
+inline constexpr const char* kAppVersion = "10.0.0";
 
 struct ThemePalette {
     bool is_dark = true;
