@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,10 +25,12 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 data class ConnectionUiState(
@@ -35,7 +38,7 @@ data class ConnectionUiState(
     val transportLabel: String = "Disconnected",
     val peerName: String = "",
     val latencyMs: Double = 0.0,
-    val statusMessage: String = "Waiting for USB cable (ADB)"
+    val statusMessage: String = "Waiting for USB cable"
 )
 
 interface InputDispatchListener {
@@ -116,10 +119,18 @@ class NethrClientManager internal constructor(
         usbListenPort = 55123
     )
 
+    companion object {
+        private const val HANDSHAKE_TIMEOUT_MS = 2500
+        private const val HEARTBEAT_READ_TIMEOUT_MS = 6000
+        private const val IDLE_DEAD_TIMEOUT_MS = 12_000L
+        private const val MAX_PREAUTH_PROBES = 12
+    }
+
     private class ClientSession(
         val generation: Long,
         val tcpSocket: Socket,
-        @Volatile var tcpJob: Job? = null
+        @Volatile var tcpJob: Job? = null,
+        @Volatile var closeReason: String? = null
     )
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -128,7 +139,9 @@ class NethrClientManager internal constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private var usbServerJob: Job? = null
+    private val stopped = AtomicBoolean(false)
     private val manualDisconnect = AtomicBoolean(false)
+    private val activeAuthProbes = AtomicInteger(0)
 
     @Volatile
     private var usbServerSocket: ServerSocket? = null
@@ -171,11 +184,13 @@ class NethrClientManager internal constructor(
         get() = bridge.deviceId()
 
     fun startListeners() {
+        stopped.set(false)
         manualDisconnect.set(false)
         startUsbAdbServer()
     }
 
     fun stopAll() {
+        stopped.set(true)
         manualDisconnect.set(true)
         disconnect()
         usbServerJob?.cancel()
@@ -356,8 +371,12 @@ class NethrClientManager internal constructor(
             old = currentSession
             currentSession = null
         }
-        closeSessionResources(old)
-        notifyDisconnectedUi()
+        if (old != null) {
+            old.closeReason = "User requested disconnect"
+            bridge.log("Session gen=${old.generation} disconnected: User requested disconnect")
+        }
+        closeSessionResources(old, clearSharedTransfers = true)
+        notifyDisconnectedUi("User requested disconnect")
     }
 
     /** Immediately tears down any active wired session when the USB data cable is unplugged. */
@@ -367,7 +386,11 @@ class NethrClientManager internal constructor(
             old = currentSession
             currentSession = null
         }
-        closeSessionResources(old)
+        if (old != null) {
+            old.closeReason = "USB data cable unplugged"
+            bridge.log("Session gen=${old.generation} disconnected: USB data cable unplugged")
+        }
+        closeSessionResources(old, clearSharedTransfers = true)
         if (old != null || _uiState.value.connected) {
             notifyDisconnectedUi("USB cable unplugged — waiting for ADB")
         }
@@ -395,18 +418,25 @@ class NethrClientManager internal constructor(
                             bridge.log("USB accept error: ${e.message}")
                             continue
                         }
-                        runCatching {
-                            client.tcpNoDelay = true
-                            client.keepAlive = true
-                            client.soTimeout = 6500
-                        }
-                        val session = installNewSession(client, null)
-                        if (session == null) {
+                        if (activeAuthProbes.incrementAndGet() > MAX_PREAUTH_PROBES) {
+                            activeAuthProbes.decrementAndGet()
+                            bridge.log("Rejected connection on 127.0.0.1:${srv.localPort} from ${client.remoteSocketAddress}: too many pending probes")
                             runCatching { client.close() }
                             continue
                         }
-                        session.tcpJob = scope.launch {
-                            handleTcpSession(session)
+                        scope.launch {
+                            var authSlotReleased = false
+                            fun releaseAuthSlot() {
+                                if (!authSlotReleased) {
+                                    authSlotReleased = true
+                                    activeAuthProbes.decrementAndGet()
+                                }
+                            }
+                            try {
+                                authenticateAndServeTcpClient(client) { releaseAuthSlot() }
+                            } finally {
+                                releaseAuthSlot()
+                            }
                         }
                     }
                 } catch (e: Throwable) {
@@ -430,6 +460,7 @@ class NethrClientManager internal constructor(
         tcpSocket: Socket,
         existingTcpJob: Job?
     ): ClientSession? {
+        if (stopped.get()) return null
         val session = ClientSession(
             generation = sessionGen.incrementAndGet(),
             tcpSocket = tcpSocket,
@@ -437,28 +468,35 @@ class NethrClientManager internal constructor(
         )
         val old: ClientSession?
         synchronized(sessionLock) {
+            if (stopped.get()) return null
             old = currentSession
             currentSession = session
         }
-        closeSessionResources(old)
+        if (old != null) {
+            old.closeReason = "Replaced by new USB session gen=${session.generation}"
+            bridge.log("Session gen=${old.generation} replaced by new authenticated session gen=${session.generation}")
+        }
+        closeSessionResources(old, clearSharedTransfers = true)
         return session
     }
 
-    private fun closeSessionResources(session: ClientSession?) {
+    private fun closeSessionResources(session: ClientSession?, clearSharedTransfers: Boolean) {
         if (session == null) return
         runCatching { session.tcpJob?.cancel() }
         runCatching { session.tcpSocket.close() }
-        for ((_, inc) in incomingTransfers) {
-            runCatching { inc.sink.abort() }
+        if (clearSharedTransfers) {
+            for ((_, inc) in incomingTransfers) {
+                runCatching { inc.sink.abort() }
+            }
+            incomingTransfers.clear()
+            for ((_, tx) in outgoingTransfers) {
+                tx.cancelled.set(true)
+            }
+            outgoingTransfers.clear()
         }
-        incomingTransfers.clear()
-        for ((_, tx) in outgoingTransfers) {
-            tx.cancelled.set(true)
-        }
-        outgoingTransfers.clear()
     }
 
-    private fun cleanupSessionIfCurrent(session: ClientSession): Boolean {
+    private fun cleanupSessionIfCurrent(session: ClientSession, disconnectReason: String): Boolean {
         var wasCurrent = false
         synchronized(sessionLock) {
             if (currentSession === session) {
@@ -466,14 +504,14 @@ class NethrClientManager internal constructor(
                 wasCurrent = true
             }
         }
-        closeSessionResources(session)
+        closeSessionResources(session, clearSharedTransfers = wasCurrent)
         if (wasCurrent) {
-            notifyDisconnectedUi()
+            notifyDisconnectedUi(disconnectReason)
         }
         return wasCurrent
     }
 
-    private fun notifyDisconnectedUi(statusMessage: String = "Waiting for USB cable (ADB)") {
+    private fun notifyDisconnectedUi(statusMessage: String = "Waiting for USB cable") {
         runCatching { listener.onReleaseAll() }
         runCatching { listener.onCursorState(0, 0, false) }
         runCatching { listener.onSessionEnded(statusMessage) }
@@ -484,15 +522,119 @@ class NethrClientManager internal constructor(
         )
     }
 
-    private fun handleTcpSession(session: ClientSession) {
-        val sock = session.tcpSocket
+    private suspend fun authenticateAndServeTcpClient(
+        sock: Socket,
+        onAuthCompleted: () -> Unit
+    ) {
+        val remoteDesc = runCatching { sock.remoteSocketAddress?.toString() }.getOrNull() ?: "local-peer"
+        runCatching {
+            sock.tcpNoDelay = true
+            sock.keepAlive = true
+            sock.soTimeout = HANDSHAKE_TIMEOUT_MS
+        }
+
+        val acc = ByteArray(32768)
+        var accLen = 0
+        var offset = 0
+        var peerName = "PC (USB ADB)"
+        var handshakeRejectReason: String? = null
+
         try {
-            if (currentSession !== session || sock.isClosed) return
+            val inp = sock.getInputStream()
+            var authenticated = false
+            while (!stopped.get() && !sock.isClosed && !authenticated) {
+                if (accLen >= acc.size) {
+                    handshakeRejectReason = "Handshake buffer overflow before HELLO"
+                    break
+                }
+                val n = try {
+                    inp.read(acc, accLen, acc.size - accLen)
+                } catch (_: SocketTimeoutException) {
+                    handshakeRejectReason = "Handshake timeout before HELLO (${HANDSHAKE_TIMEOUT_MS}ms)"
+                    break
+                } catch (se: SocketException) {
+                    handshakeRejectReason = se.message ?: "Socket reset during handshake"
+                    break
+                }
+                if (n <= 0) {
+                    handshakeRejectReason = "Peer closed socket before HELLO (EOF)"
+                    break
+                }
+                accLen += n
+                val (pkt, consumed) = NethrProto.tryDecode(acc, 0, accLen)
+                if (consumed < 0) {
+                    handshakeRejectReason = "Protocol framing error before HELLO"
+                    break
+                }
+                if (consumed == 0 || pkt == null) {
+                    if (accLen >= 4096) {
+                        handshakeRejectReason = "Oversized pre-HELLO frame ($accLen bytes)"
+                        break
+                    }
+                    continue
+                }
+                if (pkt.header.msgType != NethrProto.MsgType.HELLO) {
+                    handshakeRejectReason = "Expected HELLO packet, got msgType=0x${pkt.header.msgType.toString(16)}"
+                    break
+                }
+                val hello = NethrProto.deserializeHello(pkt.payload)
+                if (hello == null) {
+                    handshakeRejectReason = "Malformed HELLO payload"
+                    break
+                }
+                if (hello.deviceName.isNotEmpty()) {
+                    peerName = hello.deviceName
+                }
+                offset = consumed
+                authenticated = true
+            }
+
+            if (!authenticated || stopped.get() || sock.isClosed) {
+                bridge.log(
+                    "Rejected unauthenticated connection on 127.0.0.1:$usbListenPort from $remoteDesc: " +
+                        (handshakeRejectReason ?: "stopped")
+                )
+                runCatching { sock.close() }
+                return
+            }
+
+            onAuthCompleted()
+            runCatching { sock.soTimeout = HEARTBEAT_READ_TIMEOUT_MS }
+
+            val session = installNewSession(sock, currentCoroutineContext()[Job])
+            if (session == null) {
+                runCatching { sock.close() }
+                return
+            }
+            handleTcpSession(session, peerName, acc, offset, accLen)
+        } catch (t: Throwable) {
+            bridge.log(
+                "Rejected unauthenticated connection on 127.0.0.1:$usbListenPort from $remoteDesc: ${t.message}"
+            )
+            runCatching { sock.close() }
+        }
+    }
+
+    private fun handleTcpSession(
+        session: ClientSession,
+        initialPeerName: String,
+        acc: ByteArray,
+        initialOffset: Int,
+        initialAccLen: Int
+    ) {
+        val sock = session.tcpSocket
+        var disconnectReason = "Session ended"
+        try {
+            if (currentSession !== session || sock.isClosed) {
+                disconnectReason = session.closeReason ?: "Closed before session start"
+                return
+            }
 
             val out = sock.getOutputStream()
             val inp = sock.getInputStream()
 
-            var peerName = "PC (USB ADB)"
+            var peerName = initialPeerName
+            bridge.log("Session gen=${session.generation} started with peer='$peerName'")
 
             val helloBytes = NethrProto.serializeHello(
                 NethrProto.HelloPayload(
@@ -502,12 +644,14 @@ class NethrClientManager internal constructor(
                 )
             )
             if (!sendTcpPacket(session, out, NethrProto.MsgType.HELLO_ACK, helloBytes)) {
+                disconnectReason = "Failed to send HELLO_ACK"
                 return
             }
 
             if (currentSession === session) {
                 manualDisconnect.set(false)
                 runCatching { listener.onSessionStarted() }
+                runCatching { listener.onSessionPeerUpdated(peerName) }
                 _uiState.value = ConnectionUiState(
                     connected = true,
                     transportLabel = "USB ADB",
@@ -515,30 +659,29 @@ class NethrClientManager internal constructor(
                     statusMessage = "Connected over USB"
                 )
                 if (!sendDisplayMetrics(session, out)) {
+                    disconnectReason = "Failed to send DISPLAY_METRICS"
                     return
                 }
             }
 
-            val acc = ByteArray(32768)
-            var accLen = 0
-            while (currentSession === session && !sock.isClosed) {
-                val n = try {
-                    inp.read(acc, accLen, acc.size - accLen)
-                } catch (_: SocketTimeoutException) {
-                    bridge.log("TCP heartbeat timeout on gen=${session.generation}")
-                    break
-                }
-                if (n <= 0) break
-                accLen += n
+            var accLen = initialAccLen
+            var offset = initialOffset
+            if (offset > 0) {
+                System.arraycopy(acc, offset, acc, 0, accLen - offset)
+                accLen -= offset
+            }
 
-                var offset = 0
-                while (offset < accLen && currentSession === session) {
-                    val (pkt, consumed) = NethrProto.tryDecode(acc, offset, accLen - offset)
+            var lastRxMonoMs = System.nanoTime() / 1_000_000L
+
+            while (currentSession === session && !sock.isClosed) {
+                var off = 0
+                while (off < accLen && currentSession === session) {
+                    val (pkt, consumed) = NethrProto.tryDecode(acc, off, accLen - off)
                     if (consumed < 0) {
                         throw IllegalStateException("Protocol framing error")
                     }
                     if (consumed == 0 || pkt == null) break
-                    offset += consumed
+                    off += consumed
 
                     when (pkt.header.msgType) {
                         NethrProto.MsgType.HELLO -> {
@@ -552,19 +695,62 @@ class NethrClientManager internal constructor(
                                 }
                             }
                         }
-                        NethrProto.MsgType.DISCONNECT -> return
+                        NethrProto.MsgType.DISCONNECT -> {
+                            disconnectReason = "Desktop closed session (Disconnect packet)"
+                            return
+                        }
                         else -> dispatchIncoming(session, pkt.header.msgType, pkt.payload, out)
                     }
                 }
-                if (offset > 0) {
-                    System.arraycopy(acc, offset, acc, 0, accLen - offset)
-                    accLen -= offset
+                if (off > 0) {
+                    System.arraycopy(acc, off, acc, 0, accLen - off)
+                    accLen -= off
                 }
+                if (currentSession !== session || sock.isClosed) {
+                    disconnectReason = session.closeReason ?: "Closed locally"
+                    break
+                }
+
+                val n = try {
+                    inp.read(acc, accLen, acc.size - accLen)
+                } catch (_: SocketTimeoutException) {
+                    val nowMs = System.nanoTime() / 1_000_000L
+                    val idleMs = nowMs - lastRxMonoMs
+                    if (idleMs >= IDLE_DEAD_TIMEOUT_MS) {
+                        disconnectReason = "Idle heartbeat timeout (${IDLE_DEAD_TIMEOUT_MS}ms without RX)"
+                        break
+                    }
+                    val probeOk = sendTcpPacket(
+                        session,
+                        out,
+                        NethrProto.MsgType.HEARTBEAT,
+                        NethrProto.serializeHeartbeat(System.nanoTime() / 1000L)
+                    )
+                    if (!probeOk) {
+                        disconnectReason = "Keepalive heartbeat write failed"
+                        break
+                    }
+                    continue
+                }
+                if (n <= 0) {
+                    disconnectReason = "Desktop closed USB socket (EOF / ADB forward dropped)"
+                    break
+                }
+                lastRxMonoMs = System.nanoTime() / 1_000_000L
+                accLen += n
             }
         } catch (t: Throwable) {
-            bridge.log("Session gen=${session.generation} closed: ${t.message}")
+            disconnectReason = session.closeReason
+                ?: if (manualDisconnect.get()) {
+                    "User requested disconnect"
+                } else if (t is SocketException && (currentSession !== session || sock.isClosed)) {
+                    "Replaced by newer session or closed locally"
+                } else {
+                    t.message ?: t::class.java.simpleName
+                }
         } finally {
-            cleanupSessionIfCurrent(session)
+            bridge.log("Session gen=${session.generation} closed: $disconnectReason")
+            cleanupSessionIfCurrent(session, disconnectReason)
         }
     }
 
@@ -864,6 +1050,9 @@ class NethrClientManager internal constructor(
                 NethrProto.deserializeHeartbeat(payload)?.let { ts ->
                     sendTcpPacket(session, tcpOut, NethrProto.MsgType.HEARTBEAT_ACK, NethrProto.serializeHeartbeat(ts))
                 }
+            }
+            NethrProto.MsgType.HEARTBEAT_ACK -> {
+                // Keepalive ACK acknowledged; lastRxMonoMs was refreshed upon read.
             }
         }
     }

@@ -75,6 +75,21 @@ void draw_nethrlink_brand_mark(ImDrawList* dl, ImVec2 pos, float size, bool draw
         0,
         std::max(1.0f, 1.1f * s)
     );
+
+    // Tilted white cursor with black outline on the right side (smaller, matching generated logo)
+    const ImVec2 cur_pts[7] = {
+        ImVec2(pos.x + 19.25f * s, pos.y + 17.25f * s),
+        ImVec2(pos.x + 19.69f * s, pos.y + 23.19f * s),
+        ImVec2(pos.x + 21.25f * s, pos.y + 21.69f * s),
+        ImVec2(pos.x + 22.50f * s, pos.y + 24.00f * s),
+        ImVec2(pos.x + 23.69f * s, pos.y + 23.38f * s),
+        ImVec2(pos.x + 22.38f * s, pos.y + 21.06f * s),
+        ImVec2(pos.x + 24.50f * s, pos.y + 20.88f * s),
+    };
+    const ImU32 blk = IM_COL32(0, 0, 0, 255);
+    const ImU32 wht = IM_COL32(255, 255, 255, 255);
+    dl->AddPolyline(cur_pts, 7, blk, ImDrawFlags_Closed, std::max(1.8f, 1.8f * s));
+    dl->AddConcavePolyFilled(cur_pts, 7, wht);
 }
 
 void draw_arrangement_mini_icon(
@@ -492,13 +507,13 @@ void render_status_pill(
     const ImVec4* bg_color_override,
     const ImVec4* border_color_override
 ) {
+    (void)dot_color;
     const auto& pal = current_palette();
     if (font) ImGui::PushFont(font);
     const ImVec2 text_sz = ImGui::CalcTextSize(label);
-    const float dot_r = 3.5f;
     const float pad_x = 10.0f;
     const float pad_y = 5.0f;
-    const float w = pad_x * 2.0f + dot_r * 2.0f + 7.0f + text_sz.x;
+    const float w = pad_x * 2.0f + text_sz.x;
     const float h = std::max(24.0f, text_sz.y + pad_y * 2.0f);
 
     const ImVec2 p0 = ImGui::GetCursorScreenPos();
@@ -507,9 +522,8 @@ void render_status_pill(
     ImDrawList* dl = ImGui::GetWindowDrawList();
     dl->AddRectFilled(p0, p1, to_u32(bg_color_override ? *bg_color_override : pal.surface_2), 8.0f);
     dl->AddRect(p0, p1, to_u32(border_color_override ? *border_color_override : pal.border_subtle), 8.0f, 0, 1.0f);
-    dl->AddCircleFilled(ImVec2(p0.x + pad_x + dot_r, p0.y + h * 0.5f), dot_r, to_u32(dot_color));
     dl->AddText(
-        ImVec2(p0.x + pad_x + dot_r * 2.0f + 7.0f, p0.y + (h - text_sz.y) * 0.5f),
+        ImVec2(p0.x + pad_x, p0.y + (h - text_sz.y) * 0.5f),
         to_u32(text_color_override ? *text_color_override : pal.text_primary),
         label
     );

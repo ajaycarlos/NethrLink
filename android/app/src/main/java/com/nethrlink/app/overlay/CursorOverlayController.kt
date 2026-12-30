@@ -753,17 +753,17 @@ private class CursorOverlayView(
     private var density: Float = if (initialDensity.isFinite()) initialDensity.coerceAtLeast(1f) else 1f
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#FAFAFA")
+        color = Color.WHITE
         style = Paint.Style.FILL
     }
     private val outerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#09090B")
+        color = Color.BLACK
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
     private val innerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#27272D")
+        color = Color.BLACK
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
@@ -785,8 +785,8 @@ private class CursorOverlayView(
 
     private fun rebuildPath() {
         val d = density
-        outerStrokePaint.strokeWidth = 2.6f * d
-        innerStrokePaint.strokeWidth = 0.7f * d
+        outerStrokePaint.strokeWidth = 2.8f * d
+        innerStrokePaint.strokeWidth = 0.4f * d
         arrowPath.reset()
         arrowPath.moveTo(1.5f * d, 1.5f * d)
         arrowPath.lineTo(1.5f * d, 18.0f * d)
@@ -802,6 +802,5 @@ private class CursorOverlayView(
         super.onDraw(canvas)
         canvas.drawPath(arrowPath, outerStrokePaint)
         canvas.drawPath(arrowPath, fillPaint)
-        canvas.drawPath(arrowPath, innerStrokePaint)
     }
 }

@@ -175,15 +175,15 @@ object ScrollGestureHelper {
                     velX = velX * 0.30f + instVx * gainX * 0.70f
                 }
 
-                val isSingleFastFlickY = abs(dampedDy) >= 38f && abs(instVy) >= 260f
-                if (abs(instVy) < 260f || ((dtMs > 220L || consecutiveCount < 2) && !isSingleFastFlickY)) {
+                val isSingleFastFlickY = abs(dampedDy) >= 34f && abs(instVy) >= 240f
+                if (abs(instVy) < 240f || ((dtMs > 220L || consecutiveCount < 2) && !isSingleFastFlickY)) {
                     velY = 0f
                 } else if (dtMs > 220L || consecutiveCount < 2) {
-                    velY = instVy * gainY * 0.60f
+                    velY = instVy * gainY * 0.86f
                 } else {
-                    var velocity = velY * 0.35f + instVy * gainY * 0.65f
-                    if (consecutiveCount >= 3 || abs(velocity) > 1050f) {
-                        velocity = velocity * VERTICAL_SURGE_FRICTION
+                    var velocity = velY * 0.48f + instVy * gainY * 0.76f
+                    if (abs(velocity) > 2350f) {
+                        velocity *= VERTICAL_SURGE_FRICTION
                     }
                     velY = velocity
                 }
@@ -256,8 +256,8 @@ object ScrollGestureHelper {
                 decayY = decayX
                 integralY = integralX
             } else {
-                // Continuous vertical touchpad coast applies progressive 0.78x per-frame damping
-                // scaled smoothly across refresh intervals so vertical flings decelerate naturally.
+                // Continuous vertical touchpad coast applies smooth 0.944x per-frame damping
+                // scaled across refresh intervals so fast vertical flicks coast further without lockup.
                 decayY = VERTICAL_COAST_FRICTION.toDouble().pow((dt * 60f).toDouble()).toFloat()
                 integralY = (1f - decayY) / TOUCHPAD_VERTICAL_COAST_FRICTION_PER_SEC
             }
@@ -620,7 +620,7 @@ object ScrollGestureHelper {
                 val gain = touchpadAccelerationGain()
                 rawVx = emaVx * gain
                 val verticalSpeed = abs(emaVy)
-                val verticalDamp = if (verticalSpeed > 0.35f) VERTICAL_SURGE_FRICTION else 1.0f
+                val verticalDamp = if (verticalSpeed > 0.45f) VERTICAL_SURGE_FRICTION else 1.0f
                 rawVy = (emaVy * gain * verticalDamp).coerceIn(
                     -MAX_VERTICAL_RELEASE_SPEED_PX_PER_MS,
                     MAX_VERTICAL_RELEASE_SPEED_PX_PER_MS
@@ -681,12 +681,12 @@ object ScrollGestureHelper {
     private const val TOUCH_SLOP_BREAKIN_PX = 16f
     private const val MIN_FLING_EXIT_SPEED_PX_PER_MS = 0.45f
     private const val MAX_RELEASE_SPEED_PX_PER_MS = 2.65f
-    private const val MAX_VERTICAL_RELEASE_SPEED_PX_PER_MS = 1.85f
-    private const val VERTICAL_SURGE_FRICTION = 0.78f
-    private const val VERTICAL_COAST_FRICTION = 0.78f
-    private const val TOUCHPAD_VERTICAL_COAST_FRICTION_PER_SEC = 14.9076f
-    private const val MAX_VERTICAL_TOUCHPAD_VELOCITY_PX_PER_SEC = 2150f
-    private const val MAX_VERTICAL_DIRECT_STEP_PX = 76f
+    private const val MAX_VERTICAL_RELEASE_SPEED_PX_PER_MS = 2.25f
+    private const val VERTICAL_SURGE_FRICTION = 0.96f
+    private const val VERTICAL_COAST_FRICTION = 0.944f
+    private const val TOUCHPAD_VERTICAL_COAST_FRICTION_PER_SEC = 3.4573f
+    private const val MAX_VERTICAL_TOUCHPAD_VELOCITY_PX_PER_SEC = 3250f
+    private const val MAX_VERTICAL_DIRECT_STEP_PX = 96f
     private const val RELEASE_STROKE_DURATION_MS = 22L
     private const val ZERO_FLING_RELEASE_HOLD_MS = 52L
 
@@ -699,7 +699,7 @@ object ScrollGestureHelper {
         val mag = abs(rawDy)
         if (mag <= 24f) return rawDy
         val sign = if (rawDy > 0f) 1f else -1f
-        return sign * (24f + 22f * ln(1f + (mag - 24f) / 22f))
+        return sign * (24f + 30f * ln(1f + (mag - 24f) / 30f))
     }
 
     /**
@@ -707,8 +707,8 @@ object ScrollGestureHelper {
      * and smoothly capped below runaway thresholds during rapid sweeps.
      */
     fun verticalLogVelocityGain(speedPxPerSec: Float): Float {
-        if (!speedPxPerSec.isFinite() || speedPxPerSec <= 340f) return 1.0f
-        return (1.0f + 0.16f * ln(1f + (speedPxPerSec - 340f) / 480f)).coerceAtMost(1.38f)
+        if (!speedPxPerSec.isFinite() || speedPxPerSec <= 320f) return 1.0f
+        return (1.0f + 0.18f * ln(1f + (speedPxPerSec - 320f) / 450f)).coerceAtMost(1.42f)
     }
 
     fun pxToMouseNotches(dxPx: Float, dyPx: Float, isDiscreteWheel: Boolean): Pair<Float, Float> {

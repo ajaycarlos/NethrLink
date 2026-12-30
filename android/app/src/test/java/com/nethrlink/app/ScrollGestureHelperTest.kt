@@ -221,7 +221,7 @@ class ScrollGestureHelperTest {
 
         // Finger lifts 58ms after last sample
         val (vx, vy) = tracker.computeReleaseVelocity(nowMs = t + 46L, isDiscreteWheel = false)
-        assertTrue("Expected controlled negative vy exit velocity, was $vy", vy in -1.90f..-0.95f)
+        assertTrue("Expected natural negative vy exit velocity, was $vy", vy in -2.30f..-1.20f)
 
         val release = ScrollGestureHelper.computeKineticReleaseSegment(
             curX = 400f,
@@ -233,7 +233,7 @@ class ScrollGestureHelperTest {
         )
         assertNotNull(release)
         assertTrue("Expected moving release segment (endY < startY)", release!!.segment.endY < release.segment.startY)
-        assertTrue("Expected controlled kinetic exit speed in 0.95..2.0 px/ms, was ${release.exitSpeedPxPerMs}", release.exitSpeedPxPerMs in 0.95f..2.0f)
+        assertTrue("Expected natural kinetic exit speed in 1.10..2.35 px/ms, was ${release.exitSpeedPxPerMs}", release.exitSpeedPxPerMs in 1.10f..2.35f)
     }
 
     @Test
@@ -397,11 +397,11 @@ class ScrollGestureHelperTest {
             t += 12L
         }
         assertTrue("Fast sustained swipe should activate momentum", engine.isActive())
-        assertTrue("Expected damped per-frame step in -76..-42px (non-runaway), got ${activeStep!!.dyPx}", activeStep!!.dyPx in -76.0f..-42.0f)
+        assertTrue("Expected smooth per-frame step in -96..-45px (non-runaway), got ${activeStep!!.dyPx}", activeStep!!.dyPx in -96.0f..-45.0f)
         val (_, vy) = engine.currentVelocityPxPerSec()
-        assertTrue("Expected damped high velocity in -2200..-1000 px/s, got $vy", vy in -2200f..-1000f)
+        assertTrue("Expected smooth high velocity in -3250..-1400 px/s, got $vy", vy in -3250f..-1400f)
         val liftStep = engine.step(0.016f, nowMs = t + 50L)
-        assertTrue("Coast should engage smoothly after finger lift without runaway, got $liftStep", liftStep.dyPx in -48f..-20f && liftStep.active)
+        assertTrue("Coast should engage smoothly after finger lift without lockup or runaway, got $liftStep", liftStep.dyPx in -62f..-24f && liftStep.active)
 
         // Horizontal swipe near left/right edge clears >= 56dp system edge-back gesture zone at high DPI too
         val leftEdge = ScrollGestureHelper.computeSwipeSegment(
@@ -755,18 +755,18 @@ class ScrollGestureHelperTest {
     }
 
     @Test
-    fun verticalScrollPreservesOneToOneMicroTicksAndAppliesPointSevenEightFrictionDamping() {
+    fun verticalScrollPreservesOneToOneMicroTicksAndSmoothlyCoastsDownFlicks() {
         // Low-speed / short ticks preserve 1:1 fingertip pacing
         assertEquals(-12f, ScrollGestureHelper.dampedVerticalPixelDelta(-12f), 0.001f)
         assertEquals(24f, ScrollGestureHelper.dampedVerticalPixelDelta(24f), 0.001f)
         assertEquals(1.0f, ScrollGestureHelper.verticalLogVelocityGain(220f), 0.001f)
 
-        // Rapid bursts compress logarithmically and never exceed 1.38x gain
+        // Rapid bursts compress logarithmically and never exceed 1.42x gain
         val compressed = ScrollGestureHelper.dampedVerticalPixelDelta(-240f)
-        assertTrue("Expected large spike compressed below 85px, got $compressed", compressed in -85f..-55f)
-        assertTrue(ScrollGestureHelper.verticalLogVelocityGain(6000f) <= 1.38f)
+        assertTrue("Expected large spike compressed smoothly into -100..-60px, got $compressed", compressed in -100f..-60f)
+        assertTrue(ScrollGestureHelper.verticalLogVelocityGain(6000f) <= 1.42f)
 
-        // Continuous vertical coast applies progressive 0.78x decay per 60Hz tick
+        // Continuous vertical coast keeps smooth 0.944x decay per 60Hz tick (stronger flick coast without lockup)
         val engine = ScrollGestureHelper.MomentumPhysicsEngine()
         var t = 1000L
         repeat(8) {
@@ -775,15 +775,24 @@ class ScrollGestureHelperTest {
             t += 16L
         }
         val (_, peakVy) = engine.currentVelocityPxPerSec()
-        assertTrue("Continuous swipe velocity ($peakVy) must be capped <= 2150 px/s", kotlin.math.abs(peakVy) <= 2150f)
+        assertTrue("Continuous swipe velocity ($peakVy) must sustain momentum without exceeding 3250 px/s", kotlin.math.abs(peakVy) in 2000f..3250f)
 
         val frame1 = engine.step(0.016667f, nowMs = t + 16L)
         val frame2 = engine.step(0.016667f, nowMs = t + 33L)
-        assertEquals(frame1.velocityY * 0.78f, frame2.velocityY, 1.5f)
+        assertEquals(frame1.velocityY * 0.944f, frame2.velocityY, 1.5f)
+        // Sustained coast distance stays strong (~650-950px) without runaway overscroll
+        var totalCoastDy = kotlin.math.abs(frame1.dyPx) + kotlin.math.abs(frame2.dyPx)
+        var coastT = t + 50L
+        repeat(45) {
+            val step = engine.step(0.016667f, nowMs = coastT)
+            totalCoastDy += kotlin.math.abs(step.dyPx)
+            coastT += 16L
+        }
+        assertTrue("Coast distance ($totalCoastDy px) should coast briskly without runaway overscroll", totalCoastDy in 500f..1100f)
 
         // Fast flick reversal clears prior negative direct/coast momentum without opposite leak
-        engine.pushImpulse(deltaX = 0, deltaY = 30, nowMs = t + 45L, isDiscreteWheel = false)
-        val revStep = engine.step(0.016667f, nowMs = t + 45L)
+        engine.pushImpulse(deltaX = 0, deltaY = 30, nowMs = coastT + 10L, isDiscreteWheel = false)
+        val revStep = engine.step(0.016667f, nowMs = coastT + 10L)
         assertTrue("Fast flick reversal must emit zero residual downward scroll, got ${revStep.dyPx}", revStep.dyPx >= 0f)
     }
 }

@@ -10,13 +10,13 @@ object OverlayHostPolicy {
     enum class OverlayFallbackPolicy(val prefValue: String, val label: String, val summary: String) {
         AUTO(
             prefValue = "auto",
-            label = "Auto (Accessibility -> App Overlay)",
-            summary = "Uses Accessibility overlay above system shades; falls back to Display over other apps if blocked."
+            label = "Automatic (Recommended)",
+            summary = "Draws the cursor over apps, menus, and system panels automatically."
         ),
         ACCESSIBILITY_ONLY(
             prefValue = "accessibility_only",
-            label = "Accessibility Overlay Only",
-            summary = "Renders strictly via NethrLink Input Service without SYSTEM_ALERT_WINDOW fallback."
+            label = "Input Service Only",
+            summary = "Draws the cursor using only the Input Service."
         );
 
         companion object {

@@ -24,7 +24,7 @@ struct UsbTransportCallbacks {
     std::function<void(const std::string& device_id, const std::string& reason)> on_connect_failed;
     std::function<void(const std::string& device_id, const proto::DisplayMetricsPayload& metrics)> on_metrics_updated;
     std::function<void(const std::string& device_id, double rtt_ms)> on_latency_updated;
-    std::function<void(const std::string& device_id)> on_device_disconnected;
+    std::function<void(const std::string& device_id, const std::string& reason)> on_device_disconnected;
     std::function<void(const std::string& device_id, const std::string& text)> on_remote_clipboard;
     std::function<void(const FileTransferStatus& status)> on_file_transfer_updated;
 };
@@ -54,8 +54,10 @@ private:
     struct PeerSession {
         std::string device_id;
         std::string device_name;
-        intptr_t tcp_sock = -1;
+        std::atomic<intptr_t> tcp_sock{-1};
         bool handshake_completed = false;
+        std::atomic<bool> disconnect_requested{false};
+        std::string close_reason;
         proto::FrameDecoder decoder;
         std::atomic<uint32_t> tx_seq{1};
         uint64_t last_heartbeat_us = 0;
@@ -91,8 +93,8 @@ private:
     void handle_tcp_client(std::shared_ptr<PeerSession> session);
     bool send_tcp_packet(const std::shared_ptr<PeerSession>& session, proto::MsgType type, std::span<const uint8_t> payload);
     void process_packet(const std::shared_ptr<PeerSession>& session, const proto::Packet& pkt);
-    void close_session(const std::string& device_id);
-    void close_session_if_match(const std::shared_ptr<PeerSession>& session);
+    void close_session(const std::string& device_id, const std::string& reason = "Disconnected");
+    void close_session_if_match(const std::shared_ptr<PeerSession>& session, const std::string& reason = "Disconnected");
     void begin_worker();
     void end_worker();
 

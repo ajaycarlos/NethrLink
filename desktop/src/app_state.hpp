@@ -42,11 +42,11 @@ inline PlacementSide parse_placement_side(const std::string& value) noexcept {
 enum class DesktopPage : uint8_t {
     Bridge = 0,
     Displays = 1,
-    Input = 2,
-    Transfers = 3,
+    Transfers = 2,
+    Input = 3,
     Settings = 4,
-    About = 5,
-    Privacy = 6,
+    Privacy = 5,
+    About = 6,
 };
 
 enum class AdbDeviceStatus {

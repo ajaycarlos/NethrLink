@@ -178,32 +178,63 @@ bool WorkspaceEngine::align_device_to_host(
     const double tw = target->logical_width();
     const double th = target->logical_height();
 
-    Edge host_edge = Edge::Right;
-    switch (side) {
-        case PlacementSide::Left:
-            target->x = host->x - tw;
-            target->y = host->y + (hh - th) * 0.5;
-            host_edge = Edge::Left;
-            break;
-        case PlacementSide::Right:
-            target->x = host->right();
-            target->y = host->y + (hh - th) * 0.5;
-            host_edge = Edge::Right;
-            break;
-        case PlacementSide::Top:
-            target->x = host->x + (hw - tw) * 0.5;
-            target->y = host->y - th;
-            host_edge = Edge::Top;
-            break;
-        case PlacementSide::Bottom:
-            target->x = host->x + (hw - tw) * 0.5;
-            target->y = host->bottom();
-            host_edge = Edge::Bottom;
-            break;
+    // If another connected device already sits on the requested side of `host`, chain cleanly
+    // outward along that axis so multi-device auto-align never overlaps tiles.
+    ScreenNode* anchor = host;
+    for (;;) {
+        const double aw = anchor->logical_width();
+        const double ah = anchor->logical_height();
+        double cand_x = 0.0;
+        double cand_y = 0.0;
+        switch (side) {
+            case PlacementSide::Left:
+                cand_x = anchor->x - tw;
+                cand_y = anchor->y + (ah - th) * 0.5;
+                break;
+            case PlacementSide::Right:
+                cand_x = anchor->right();
+                cand_y = anchor->y + (ah - th) * 0.5;
+                break;
+            case PlacementSide::Top:
+                cand_x = anchor->x + (aw - tw) * 0.5;
+                cand_y = anchor->y - th;
+                break;
+            case PlacementSide::Bottom:
+                cand_x = anchor->x + (aw - tw) * 0.5;
+                cand_y = anchor->bottom();
+                break;
+        }
+        ScreenNode* blocker = nullptr;
+        for (auto& other : screens_) {
+            if (other.id == target->id || other.id == anchor->id || other.is_pc || !other.connected) continue;
+            const double ox = overlap_1d(cand_x, cand_x + tw, other.x, other.right());
+            const double oy = overlap_1d(cand_y, cand_y + th, other.y, other.bottom());
+            if (ox > 8.0 && oy > 8.0) {
+                blocker = &other;
+                break;
+            }
+        }
+        if (blocker) {
+            anchor = blocker;
+            continue;
+        }
+        target->x = cand_x;
+        target->y = cand_y;
+        break;
     }
 
-    host->active_edges = host->active_edges | host_edge;
-    target->active_edges = target->active_edges | opposite_edge(host_edge);
+    Edge anchor_edge = Edge::Right;
+    switch (side) {
+        case PlacementSide::Left:   anchor_edge = Edge::Left; break;
+        case PlacementSide::Right:  anchor_edge = Edge::Right; break;
+        case PlacementSide::Top:    anchor_edge = Edge::Top; break;
+        case PlacementSide::Bottom: anchor_edge = Edge::Bottom; break;
+    }
+
+    anchor->active_edges = anchor->active_edges | anchor_edge;
+    target->active_edges = target->active_edges | opposite_edge(anchor_edge);
+    (void)hw;
+    (void)hh;
     return true;
 }
 

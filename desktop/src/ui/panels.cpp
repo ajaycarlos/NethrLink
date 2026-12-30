@@ -75,18 +75,114 @@ struct NavItemDef {
 constexpr NavItemDef kNavItems[] = {
     {DesktopPage::Bridge,    IconKind::Bridge,    "Workspace",        "Workspace",        "Workspace"},
     {DesktopPage::Displays,  IconKind::Displays,  "Displays",         "Displays",         "Displays"},
-    {DesktopPage::Input,     IconKind::Input,     "Input & Gestures", "Input & Gestures", "Input"},
     {DesktopPage::Transfers, IconKind::Transfers, "Transfers",        "Transfers & Logs", "Transfers"},
+    {DesktopPage::Input,     IconKind::Input,     "Input & Gestures", "Input & Gestures", "Input"},
     {DesktopPage::Settings,  IconKind::Settings,  "Settings",         "Settings",         "Settings"},
-    {DesktopPage::About,     IconKind::About,     "About & Help",     "About & Help",     "About"},
     {DesktopPage::Privacy,   IconKind::Privacy,   "Privacy Policy",   "Privacy Policy",   "Privacy"},
+    {DesktopPage::About,     IconKind::About,     "About",            "About",            "About"},
 };
+
+struct LiveBridgeStatus {
+    const char* label;
+    ImVec4 dot_col;
+    ImVec4 text_col;
+    ImVec4 bg_col;
+    ImVec4 border_col;
+};
+
+LiveBridgeStatus resolve_live_bridge_status(
+    bool adb_available,
+    const std::vector<ManagedDevice>& devices,
+    const ThemePalette& pal
+) {
+    bool any_connected = false;
+    bool any_connecting = false;
+    bool any_error = !adb_available;
+    for (const auto& d : devices) {
+        if (d.connected) any_connected = true;
+        else if (d.connecting) any_connecting = true;
+        else if (d.adb_status == AdbDeviceStatus::Unauthorized ||
+                 d.adb_status == AdbDeviceStatus::NoPermissions ||
+                 d.adb_status == AdbDeviceStatus::Offline) {
+            any_error = true;
+        } else if (!d.status_message.empty() &&
+                   (d.status_message.find("fail") != std::string::npos ||
+                    d.status_message.find("error") != std::string::npos ||
+                    d.status_message.find("Error") != std::string::npos)) {
+            any_error = true;
+        }
+    }
+    if (any_connected) {
+        return {
+            "CONNECTED",
+            pal.success_emerald,
+            pal.success_emerald,
+            ImVec4(0.03f, 0.22f, 0.16f, 0.90f),
+            ImVec4(0.204f, 0.827f, 0.600f, 0.85f)
+        };
+    }
+    if (any_connecting) {
+        return {
+            "CONNECTING",
+            pal.warning_amber,
+            pal.warning_amber,
+            ImVec4(0.22f, 0.15f, 0.04f, 0.90f),
+            pal.warning_amber
+        };
+    }
+    if (any_error) {
+        return {
+            "ERROR",
+            pal.error_crimson,
+            pal.error_crimson,
+            ImVec4(0.24f, 0.06f, 0.08f, 0.90f),
+            pal.error_crimson
+        };
+    }
+    return {
+        "DISCONNECTED",
+        pal.text_muted,
+        pal.text_secondary,
+        ImVec4(0.10f, 0.08f, 0.16f, 0.85f),
+        pal.border_subtle
+    };
+}
+
+std::vector<const ManagedDevice*> collect_connected_devices(const std::vector<ManagedDevice>& devices) {
+    std::vector<const ManagedDevice*> out;
+    for (const auto& d : devices) {
+        if (d.connected) out.push_back(&d);
+    }
+    return out;
+}
+
+const ManagedDevice* resolve_target_device(
+    const std::vector<ManagedDevice>& devices,
+    const std::string& selected_screen_id
+) {
+    for (const auto& d : devices) {
+        if (d.connected && d.id == selected_screen_id) return &d;
+    }
+    for (const auto& d : devices) {
+        if (d.connected) return &d;
+    }
+    for (const auto& d : devices) {
+        if (d.id == selected_screen_id) return &d;
+    }
+    return devices.empty() ? nullptr : &devices.front();
+}
 
 PlacementSide resolve_active_side(
     const WorkspaceEngine& workspace,
     const std::vector<ManagedDevice>& devices,
+    const std::string& selected_screen_id,
     const AppConfig& config
 ) {
+    if (const auto* target = resolve_target_device(devices, selected_screen_id)) {
+        if (auto side = workspace.infer_alignment_side(target->id)) {
+            return *side;
+        }
+    }
     for (const auto& d : devices) {
         if (d.connected) {
             if (auto side = workspace.infer_alignment_side(d.id)) {
@@ -124,13 +220,14 @@ void render_top_header_bar(
     const UiFonts& fonts,
     const UiActions& actions
 ) {
+    (void)devices;
     const auto& pal = current_palette();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace8));
-    ImGui::BeginChild("TopHeaderBar", ImVec2(0.0f, 54.0f), true, ImGuiWindowFlags_NoScrollbar);
+    ImGui::BeginChild("TopHeaderBar", ImVec2(0.0f, 58.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
 
     const ImVec2 header_p = ImGui::GetCursorScreenPos();
-    const float mark_sz = 34.0f;
+    const float mark_sz = 36.0f;
     draw_nethrlink_brand_mark(ImGui::GetWindowDrawList(), header_p, mark_sz, true);
     ImGui::Dummy(ImVec2(mark_sz, mark_sz));
     ImGui::SameLine(0.0f, kSpace12);
@@ -138,17 +235,10 @@ void render_top_header_bar(
     const float win_w = ImGui::GetWindowWidth();
     const bool compact = win_w < 920.0f;
 
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
     ImGui::PushFont(fonts.sans_title ? fonts.sans_title : ImGui::GetFont());
     ImGui::TextColored(pal.text_primary, "NethrLink");
     ImGui::PopFont();
-
-    const int linked_count = static_cast<int>(std::count_if(devices.begin(), devices.end(), [](const ManagedDevice& d) {
-        return d.connected;
-    }));
-    const bool has_ready = std::any_of(devices.begin(), devices.end(), [](const ManagedDevice& d) {
-        return d.adb_status == AdbDeviceStatus::Ready;
-    });
 
     if (state_machine.owner() == ControlOwner::RemoteAndroid) {
         ImGui::SameLine(0.0f, kSpace12);
@@ -160,7 +250,7 @@ void render_top_header_bar(
         ImGui::SameLine(0.0f, kSpace8);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 3.0f);
         push_danger_button_colors();
-        if (icon_button("##HeaderPanicBtn", IconKind::ReturnPc, compact ? "Reclaim PC" : "Return to PC (Ctrl+Alt+Shift+Esc)", ImVec2(0.0f, 30.0f), false, fonts.sans_bold_sm)) {
+        if (icon_button("##HeaderPanicBtn", IconKind::ReturnPc, compact ? "Reclaim PC" : "Return to PC (Ctrl+Alt+Shift+Esc)", ImVec2(0.0f, 32.0f), false, fonts.sans_bold_sm)) {
             if (actions.on_panic_reclaim) actions.on_panic_reclaim();
         }
         pop_button_colors();
@@ -170,15 +260,9 @@ void render_top_header_bar(
         if (fonts.sans_small) ImGui::PushFont(fonts.sans_small);
         ImGui::TextColored(pal.text_muted, "v%s  ·  Wired USB Portal", kAppVersion);
         if (fonts.sans_small) ImGui::PopFont();
-        ImGui::SameLine(0.0f, kSpace12);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 4.0f);
-        const char* badge_txt = linked_count > 0 ? "CONNECTED" : (has_ready ? "READY" : "STANDBY");
-        const ImVec4 badge_dot = linked_count > 0 ? pal.success_emerald : (has_ready ? pal.accent_primary : pal.text_muted);
-        const ImVec4 badge_txt_col = linked_count > 0 ? pal.success_emerald : (has_ready ? pal.accent_primary : pal.text_secondary);
-        render_status_pill(badge_txt, badge_dot, fonts.sans_bold_sm ? fonts.sans_bold_sm : fonts.mono_bold, &badge_txt_col);
     }
 
-    const float toolbar_w = compact ? 286.0f : 382.0f;
+    const float toolbar_w = compact ? 228.0f : 332.0f;
     const float avail_w = ImGui::GetContentRegionAvail().x;
     if (avail_w > toolbar_w) {
         ImGui::SameLine(ImGui::GetCursorPosX() + avail_w - toolbar_w);
@@ -186,27 +270,20 @@ void render_top_header_bar(
         ImGui::SameLine();
     }
 
-    ImGui::SetCursorPosY(11.0f);
+    ImGui::SetCursorPosY(12.0f);
 
-    push_accent_button_colors();
-    if (icon_button("##HeaderUsbGuideBtn", IconKind::Usb, compact ? "USB" : "USB Guide", ImVec2(compact ? 68.0f : 106.0f, 32.0f), false, fonts.sans_bold_sm)) {
+    if (icon_button("##HeaderUsbGuideBtn", IconKind::Usb, compact ? "USB" : "USB Guide", ImVec2(compact ? 72.0f : 114.0f, 34.0f), false, fonts.sans_semibold)) {
         config.show_usb_assistant = true;
     }
-    pop_button_colors();
 
     ImGui::SameLine(0.0f, kSpace8);
-    if (icon_button("##HeaderQrBtn", IconKind::QrCode, compact ? "QR" : "Android App", ImVec2(compact ? 62.0f : 114.0f, 32.0f), false, fonts.sans_semibold)) {
+    if (icon_button("##HeaderQrBtn", IconKind::QrCode, compact ? "QR" : "Android App", ImVec2(compact ? 66.0f : 122.0f, 34.0f), false, fonts.sans_semibold)) {
         config.show_releases_qr_modal = true;
     }
 
     ImGui::SameLine(0.0f, kSpace8);
-    if (icon_button("##HeaderSetupBtn", IconKind::Help, "Setup", ImVec2(compact ? 70.0f : 74.0f, 32.0f), false, fonts.sans_semibold)) {
+    if (icon_button("##HeaderSetupBtn", IconKind::Help, "Setup", ImVec2(compact ? 74.0f : 80.0f, 34.0f), false, fonts.sans_semibold)) {
         config.show_onboarding_modal = true;
-    }
-
-    ImGui::SameLine(0.0f, kSpace8);
-    if (icon_button("##HeaderQuitBtn", IconKind::Quit, "Quit", ImVec2(64.0f, 32.0f), false, fonts.sans_semibold)) {
-        if (actions.on_quit_app) actions.on_quit_app();
     }
 
     ImGui::EndChild();
@@ -215,6 +292,7 @@ void render_top_header_bar(
 void render_navigation_shell(
     AppConfig& config,
     const std::vector<ManagedDevice>& devices,
+    bool adb_available,
     bool compact_layout,
     const UiFonts& fonts,
     const UiActions& actions
@@ -223,13 +301,11 @@ void render_navigation_shell(
     const int connected_count = static_cast<int>(std::count_if(devices.begin(), devices.end(), [](const ManagedDevice& d) {
         return d.connected;
     }));
-    const bool has_ready = std::any_of(devices.begin(), devices.end(), [](const ManagedDevice& d) {
-        return d.adb_status == AdbDeviceStatus::Ready;
-    });
+    const LiveBridgeStatus live = resolve_live_bridge_status(adb_available, devices, pal);
 
     if (compact_layout) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace8, kSpace8));
-        ImGui::BeginChild("CompactNavTabs", ImVec2(0.0f, 48.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::BeginChild("CompactNavTabs", ImVec2(0.0f, 50.0f), true, ImGuiWindowFlags_HorizontalScrollbar);
         ImGui::PopStyleVar();
         for (const auto& item : kNavItems) {
             const bool selected = (config.active_page == item.page);
@@ -238,7 +314,7 @@ void render_navigation_shell(
             char id_buf[64]{};
             std::snprintf(id_buf, sizeof(id_buf), "##CompactNav_%d", static_cast<int>(item.page));
             ImFont* btn_font = selected ? fonts.sans_bold_sm : fonts.sans_semibold;
-            if (icon_button(id_buf, item.icon, item.short_label, ImVec2(0.0f, 32.0f), false, btn_font)) {
+            if (icon_button(id_buf, item.icon, item.short_label, ImVec2(0.0f, 34.0f), false, btn_font)) {
                 config.active_page = item.page;
             }
             pop_button_colors();
@@ -248,8 +324,13 @@ void render_navigation_shell(
         return;
     }
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace16));
-    ImGui::BeginChild("NavigationRail", ImVec2(216.0f, 0.0f), true);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace12));
+    ImGui::BeginChild(
+        "NavigationRail",
+        ImVec2(244.0f, 0.0f),
+        true,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
 
     ImGui::PushFont(fonts.sans_bold_sm ? fonts.sans_bold_sm : ImGui::GetFont());
@@ -283,26 +364,42 @@ void render_navigation_shell(
     }
 
     const float footer_space = ImGui::GetContentRegionAvail().y;
-    if (footer_space > 128.0f) {
-        ImGui::Dummy(ImVec2(0.0f, footer_space - 120.0f));
+    if (footer_space > 132.0f) {
+        ImGui::Dummy(ImVec2(0.0f, footer_space - 126.0f));
     } else {
-        ImGui::Dummy(ImVec2(0.0f, kSpace8));
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
     }
 
     ImGui::Separator();
     ImGui::Dummy(ImVec2(0.0f, kSpace8));
-    const char* rail_badge = connected_count > 0 ? "CONNECTED" : (has_ready ? "READY" : "STANDBY");
-    const ImVec4 rail_dot = connected_count > 0 ? pal.success_emerald : (has_ready ? pal.accent_primary : pal.text_muted);
-    const ImVec4 rail_txt = connected_count > 0 ? pal.success_emerald : (has_ready ? pal.accent_primary : pal.text_secondary);
-    render_status_pill(rail_badge, rail_dot, fonts.sans_bold_sm ? fonts.sans_bold_sm : fonts.mono_bold, &rail_txt);
-    ImGui::Dummy(ImVec2(0.0f, kSpace4));
-    ImGui::TextColored(
-        pal.text_muted,
-        "%d USB device%s%s",
-        connected_count,
-        connected_count == 1 ? "" : "s",
-        config.dev_mode ? " · DevMode" : ""
+    render_status_pill(
+        live.label,
+        live.dot_col,
+        fonts.sans_bold_sm ? fonts.sans_bold_sm : fonts.mono_bold,
+        &live.text_col,
+        &live.bg_col,
+        &live.border_col
     );
+    ImGui::Dummy(ImVec2(0.0f, kSpace4));
+    if (fonts.sans_small) ImGui::PushFont(fonts.sans_small);
+    if (connected_count > 0) {
+        ImGui::TextColored(
+            pal.text_muted,
+            "%d connected (%zu USB)%s",
+            connected_count,
+            devices.size(),
+            config.dev_mode ? " · Dev" : ""
+        );
+    } else {
+        ImGui::TextColored(
+            pal.text_muted,
+            "%zu device%s on USB%s",
+            devices.size(),
+            devices.size() == 1 ? "" : "s",
+            config.dev_mode ? " · Dev" : ""
+        );
+    }
+    if (fonts.sans_small) ImGui::PopFont();
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
     if (icon_button("##RailRescanBtn", IconKind::Refresh, "Rescan USB", ImVec2(-1.0f, 30.0f), false, fonts.sans_semibold)) {
         if (actions.on_refresh_adb) actions.on_refresh_adb();
@@ -313,26 +410,45 @@ void render_navigation_shell(
 void render_position_guide_bar(
     const WorkspaceEngine& workspace,
     const std::vector<ManagedDevice>& devices,
+    std::string& selected_screen_id,
     AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions
 ) {
     const auto& pal = current_palette();
-    const PlacementSide active_side = resolve_active_side(workspace, devices, config);
+    const auto connected_devs = collect_connected_devices(devices);
+    const ManagedDevice* target_dev = resolve_target_device(devices, selected_screen_id);
+    const PlacementSide active_side = resolve_active_side(workspace, devices, selected_screen_id, config);
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_1);
     ImGui::PushStyleColor(ImGuiCol_Border, pal.border_subtle);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace12));
-    ImGui::BeginChild("PositionGuideBar", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace8));
+    ImGui::BeginChild(
+        "PositionGuideBar",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
 
     const float total_w = ImGui::GetContentRegionAvail().x;
-    const bool show_diagram = total_w >= 620.0f;
+    const float align_block_w = 416.0f; // 4 x 98px buttons + 3 x 8px gaps
+    const float side_avail_w = total_w - align_block_w - kSpace16;
+    const bool side_selector = (connected_devs.size() >= 2 && side_avail_w >= 210.0f);
 
     ImGui::BeginGroup();
     if (fonts.sans_bold) ImGui::PushFont(fonts.sans_bold);
-    ImGui::TextColored(pal.text_primary, "Where is your connected device?");
+    if (target_dev) {
+        ImGui::TextColored(
+            pal.text_primary,
+            connected_devs.empty() ? "Where should %s sit?" : "Where is %s?",
+            target_dev->name.c_str()
+        );
+    } else {
+        ImGui::TextColored(pal.text_primary, "Where should your Android device sit?");
+    }
     if (fonts.sans_bold) ImGui::PopFont();
+
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
 
     constexpr PlacementSide kSides[4] = {
@@ -341,7 +457,6 @@ void render_position_guide_bar(
         PlacementSide::Top,
         PlacementSide::Bottom,
     };
-    PlacementSide diagram_side = active_side;
 
     for (int i = 0; i < 4; ++i) {
         if (i > 0) ImGui::SameLine(0.0f, kSpace8);
@@ -363,93 +478,153 @@ void render_position_guide_bar(
                 btn_id,
                 align_icon_for(side),
                 placement_side_label(side),
-                ImVec2(88.0f, 32.0f),
+                ImVec2(98.0f, 34.0f),
                 false,
                 selected ? fonts.sans_bold_sm : fonts.sans_semibold
             )) {
+            if (target_dev) selected_screen_id = target_dev->id;
             if (actions.on_align_device) {
                 actions.on_align_device(side);
             }
-        }
-        if (ImGui::IsItemHovered()) {
-            diagram_side = side;
         }
         ImGui::PopStyleColor(5);
     }
     ImGui::EndGroup();
 
-    if (show_diagram) {
-        ImGui::SameLine();
-        const float rem = ImGui::GetContentRegionAvail().x;
-        const float diag_block_w = 276.0f;
-        if (rem > diag_block_w) {
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - diag_block_w);
+    if (connected_devs.size() >= 2) {
+        float selector_w = total_w;
+        if (side_selector) {
+            ImGui::SameLine(0.0f, kSpace16);
+            selector_w = side_avail_w;
+        } else {
+            ImGui::Dummy(ImVec2(0.0f, kSpace8));
         }
-        ImGui::BeginGroup();
-        const ImVec2 diag_p0 = ImGui::GetCursorScreenPos();
-        const float box_w = 72.0f;
-        const float box_h = 48.0f;
-        ImDrawList* dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(diag_p0, ImVec2(diag_p0.x + box_w, diag_p0.y + box_h), to_col32(pal.surface_2), kRadiusSm);
-        dl->AddRect(diag_p0, ImVec2(diag_p0.x + box_w, diag_p0.y + box_h), to_col32(pal.border_active), kRadiusSm, 0, 1.0f);
-        draw_arrangement_mini_icon(
-            dl,
-            ImVec2(diag_p0.x + box_w * 0.5f, diag_p0.y + box_h * 0.5f),
-            box_w - 12.0f,
-            box_h - 10.0f,
-            diagram_side,
-            to_col32(pal.text_secondary),
-            to_col32(pal.accent_primary),
-            to_col32(pal.portal_glow)
+
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
+        ImGui::PushStyleColor(ImGuiCol_Border, pal.border_subtle);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::BeginChild(
+            "PosMultiDeviceSelector",
+            ImVec2(selector_w, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
         );
-        ImGui::Dummy(ImVec2(box_w, box_h));
-        ImGui::SameLine(0.0f, kSpace12);
-        ImGui::BeginGroup();
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-        if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
-        ImGui::TextColored(pal.text_secondary, "Auto-align: %s", placement_side_label(diagram_side));
-        if (fonts.sans_semibold) ImGui::PopFont();
+        ImGui::PopStyleVar();
+
         if (fonts.sans_small) ImGui::PushFont(fonts.sans_small);
-        ImGui::TextColored(pal.text_muted, "Click to automatically position\n& map cursor");
+        ImGui::TextColored(pal.text_secondary, "Target Device (%zu connected)", connected_devs.size());
         if (fonts.sans_small) ImGui::PopFont();
-        ImGui::EndGroup();
-        ImGui::EndGroup();
+
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+
+        const float inner_w = std::max(120.0f, ImGui::GetContentRegionAvail().x);
+        const float min_chip_w = 96.0f;
+        const size_t n_devs = connected_devs.size();
+        const float equal_chip_w = (n_devs >= 2 && n_devs <= 3 && inner_w >= n_devs * min_chip_w + (n_devs - 1) * kSpace8)
+            ? std::floor((inner_w - static_cast<float>(n_devs - 1) * kSpace8) / static_cast<float>(n_devs))
+            : 0.0f;
+
+        float row_used = 0.0f;
+        for (size_t idx = 0; idx < n_devs; ++idx) {
+            const auto* cd = connected_devs[idx];
+            const bool is_target = (target_dev && target_dev->id == cd->id);
+
+            ImFont* chip_font = is_target
+                ? (fonts.sans_bold_sm ? fonts.sans_bold_sm : fonts.sans_small)
+                : fonts.sans_small;
+            if (chip_font) ImGui::PushFont(chip_font);
+            const ImVec2 txt_sz = ImGui::CalcTextSize(cd->name.c_str());
+            const float chip_w = (equal_chip_w > 0.0f)
+                ? equal_chip_w
+                : std::clamp(txt_sz.x + 22.0f, min_chip_w, inner_w);
+            if (idx > 0 && row_used + kSpace8 + chip_w <= inner_w + 0.5f) {
+                ImGui::SameLine(0.0f, kSpace8);
+                row_used += kSpace8 + chip_w;
+            } else {
+                row_used = chip_w;
+            }
+
+            if (is_target) {
+                push_accent_button_colors();
+                ImGui::PushStyleColor(ImGuiCol_Border, pal.accent_primary);
+            } else {
+                ImGui::PushStyleColor(ImGuiCol_Button, pal.surface_1);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.surface_3);
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, pal.accent_active);
+                ImGui::PushStyleColor(ImGuiCol_Text, pal.text_secondary);
+                ImGui::PushStyleColor(ImGuiCol_Border, pal.border_subtle);
+            }
+
+            std::string btn_label = cd->name;
+            if (txt_sz.x > chip_w - 16.0f && btn_label.size() > 6) {
+                while (btn_label.size() > 4 && ImGui::CalcTextSize((btn_label + "...").c_str()).x > chip_w - 14.0f) {
+                    btn_label.pop_back();
+                }
+                btn_label += "...";
+            }
+            char chip_id[128]{};
+            std::snprintf(chip_id, sizeof(chip_id), "%s##PosTarget_%zu", btn_label.c_str(), idx);
+            if (ImGui::Button(chip_id, ImVec2(chip_w, 26.0f))) {
+                selected_screen_id = cd->id;
+            }
+            ImGui::PopStyleColor(5);
+            if (chip_font) ImGui::PopFont();
+            if (btn_label != cd->name && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetTooltip("%s", cd->name.c_str());
+            }
+        }
+
+        ImGui::EndChild();
+        ImGui::PopStyleColor(2);
     }
 
     ImGui::EndChild();
     ImGui::PopStyleColor(2);
-    ImGui::Dummy(ImVec2(0.0f, kSpace8));
+    ImGui::Dummy(ImVec2(0.0f, kSpace4));
 }
 
 void render_post_connect_drag_callout(
     AppConfig& config,
     const std::vector<ManagedDevice>& devices,
+    std::string& selected_screen_id,
     const UiFonts& fonts,
     const UiActions& actions
 ) {
     if (!config.show_drag_device_callout || config.suppress_drag_device_hint) {
         return;
     }
-    std::string connected_name;
-    for (const auto& d : devices) {
-        if (d.connected) {
-            connected_name = d.name;
-            break;
-        }
-    }
-    if (connected_name.empty()) {
+    const auto connected_devs = collect_connected_devices(devices);
+    if (connected_devs.empty()) {
         return;
+    }
+    const ManagedDevice* target_dev = resolve_target_device(devices, selected_screen_id);
+    if (!target_dev) {
+        target_dev = connected_devs.front();
     }
 
     const auto& pal = current_palette();
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.118f, 0.075f, 0.196f, 0.96f));
     ImGui::PushStyleColor(ImGuiCol_Border, pal.portal_glow);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace12));
-    ImGui::BeginChild("PostConnectDragBanner", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(
+        "PostConnectDragBanner",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
 
-    char title_buf[128]{};
-    std::snprintf(title_buf, sizeof(title_buf), "%s connected — align your display", connected_name.c_str());
+    char title_buf[160]{};
+    if (connected_devs.size() >= 2) {
+        std::snprintf(
+            title_buf, sizeof(title_buf),
+            "%zu devices connected - align %s",
+            connected_devs.size(),
+            target_dev->name.c_str()
+        );
+    } else {
+        std::snprintf(title_buf, sizeof(title_buf), "%s connected - place your display", target_dev->name.c_str());
+    }
     render_icon_heading(
         IconKind::Displays,
         title_buf,
@@ -457,9 +632,17 @@ void render_post_connect_drag_callout(
         pal.accent_primary,
         pal.text_primary
     );
-    ImGui::TextWrapped(
-        "Where is your connected device? Select a side to automatically align display arrangement."
-    );
+    if (connected_devs.size() >= 2) {
+        ImGui::TextWrapped(
+            "Where is %s relative to your PC? Pick a device below or choose a side to map cursor crossing.",
+            target_dev->name.c_str()
+        );
+    } else {
+        ImGui::TextWrapped(
+            "Where is %s relative to your PC? Pick a side to position it and map your cursor.",
+            target_dev->name.c_str()
+        );
+    }
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
 
     constexpr PlacementSide kSides[4] = {
@@ -470,19 +653,20 @@ void render_post_connect_drag_callout(
         push_accent_button_colors();
         char id[48]{};
         std::snprintf(id, sizeof(id), "##CalloutAlign_%s", placement_side_to_string(kSides[i]));
-        if (icon_button(id, align_icon_for(kSides[i]), placement_side_label(kSides[i]), ImVec2(88.0f, 30.0f), false, fonts.sans_bold_sm)) {
+        if (icon_button(id, align_icon_for(kSides[i]), placement_side_label(kSides[i]), ImVec2(94.0f, 32.0f), false, fonts.sans_bold_sm)) {
+            if (target_dev) selected_screen_id = target_dev->id;
             if (actions.on_align_device) actions.on_align_device(kSides[i]);
         }
         pop_button_colors();
     }
 
     ImGui::SameLine(0.0f, kSpace12);
-    if (icon_button("##CalloutGotItBtn", IconKind::CheckCircle, "Got it", ImVec2(0.0f, 30.0f), false, fonts.sans_semibold)) {
+    if (icon_button("##CalloutGotItBtn", IconKind::CheckCircle, "Got it", ImVec2(0.0f, 32.0f), false, fonts.sans_semibold)) {
         config.show_drag_device_callout = false;
     }
     ImGui::SameLine(0.0f, kSpace8);
     push_ghost_button_colors(pal);
-    if (icon_button("##CalloutNeverShowBtn", IconKind::Cancel, "Don't show again", ImVec2(0.0f, 30.0f), false, fonts.sans_small)) {
+    if (icon_button("##CalloutNeverShowBtn", IconKind::Cancel, "Don't show again", ImVec2(0.0f, 32.0f), false, fonts.sans_small)) {
         config.show_drag_device_callout = false;
         config.suppress_drag_device_hint = true;
         if (actions.on_save_prefs) actions.on_save_prefs();
@@ -491,7 +675,7 @@ void render_post_connect_drag_callout(
 
     ImGui::EndChild();
     ImGui::PopStyleColor(2);
-    ImGui::Dummy(ImVec2(0.0f, kSpace8));
+    ImGui::Dummy(ImVec2(0.0f, kSpace4));
 }
 
 void render_bridge_page(
@@ -509,7 +693,7 @@ void render_bridge_page(
     const auto& pal = current_palette();
 
     // 1. Position Guide Bar at top of Desktop Workspace
-    render_position_guide_bar(workspace, devices, config, fonts, actions);
+    render_position_guide_bar(workspace, devices, selected_screen_id, config, fonts, actions);
 
     // 2. "Workspace" Nether Portal Hero Container
     if (fonts.sans_bold) ImGui::PushFont(fonts.sans_bold);
@@ -517,21 +701,14 @@ void render_bridge_page(
     if (fonts.sans_bold) ImGui::PopFont();
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
 
-    const ManagedDevice* primary_dev = nullptr;
-    for (const auto& d : devices) {
-        if (d.connected) {
-            primary_dev = &d;
-            break;
-        }
-    }
-    if (!primary_dev && !devices.empty()) {
-        primary_dev = &devices.front();
-    }
-    const bool any_connected = (primary_dev && primary_dev->connected);
-    const PlacementSide active_side = resolve_active_side(workspace, devices, config);
+    const auto connected_devs = collect_connected_devices(devices);
+    const ManagedDevice* primary_dev = resolve_target_device(devices, selected_screen_id);
+    const bool any_connected = !connected_devs.empty();
+    const PlacementSide active_side = resolve_active_side(workspace, devices, selected_screen_id, config);
+    const LiveBridgeStatus live = resolve_live_bridge_status(adb_available, devices, pal);
 
     {
-        const float hero_h = 152.0f;
+        const float hero_h = 132.0f;
         const ImVec2 hero_p0 = ImGui::GetCursorScreenPos();
         const float hero_w = std::max(320.0f, ImGui::GetContentRegionAvail().x);
         const ImVec2 hero_p1(hero_p0.x + hero_w, hero_p0.y + hero_h);
@@ -540,37 +717,14 @@ void render_bridge_page(
 
         // Miniature glowing display arrangement inside the right half of the portal container
         if (hero_w >= 540.0f) {
-            const float preview_w = 248.0f;
+            const float preview_w = 256.0f;
             const float preview_h = hero_h - 24.0f;
             const ImVec2 pv0(hero_p1.x - preview_w - 22.0f, hero_p0.y + 12.0f);
             const ImVec2 pv_center(pv0.x + preview_w * 0.5f, pv0.y + preview_h * 0.5f);
 
-            const float host_w = 108.0f;
-            const float host_h = 66.0f;
-            const float dev_w = (active_side == PlacementSide::Top || active_side == PlacementSide::Bottom) ? 74.0f : 66.0f;
-            const float dev_h = (active_side == PlacementSide::Top || active_side == PlacementSide::Bottom) ? 44.0f : 56.0f;
-            const float gap = 8.0f;
-
-            ImVec2 h_pos = pv_center;
-            ImVec2 d_pos = pv_center;
-            switch (active_side) {
-                case PlacementSide::Left:
-                    h_pos.x = pv_center.x + (dev_w + gap) * 0.42f;
-                    d_pos.x = h_pos.x - host_w * 0.5f - gap - dev_w * 0.5f;
-                    break;
-                case PlacementSide::Right:
-                    h_pos.x = pv_center.x - (dev_w + gap) * 0.42f;
-                    d_pos.x = h_pos.x + host_w * 0.5f + gap + dev_w * 0.5f;
-                    break;
-                case PlacementSide::Top:
-                    h_pos.y = pv_center.y + (dev_h + gap) * 0.42f;
-                    d_pos.y = h_pos.y - host_h * 0.5f - gap - dev_h * 0.5f;
-                    break;
-                case PlacementSide::Bottom:
-                    h_pos.y = pv_center.y - (dev_h + gap) * 0.42f;
-                    d_pos.y = h_pos.y + host_h * 0.5f + gap + dev_h * 0.5f;
-                    break;
-            }
+            const float host_w = 96.0f;
+            const float host_h = 60.0f;
+            const float gap = 7.0f;
 
             auto draw_portal_tile_box = [&](ImVec2 c, float w, float h, bool is_dev) {
                 const ImVec2 a(c.x - w * 0.5f, c.y - h * 0.5f);
@@ -581,37 +735,93 @@ void render_bridge_page(
                     is_dev ? to_col32(pal.accent_primary, 0.92f) : IM_COL32(168, 85, 247, 175),
                     6.0f, 0, is_dev ? 1.8f : 1.4f
                 );
-                // Crisp corner brackets like the mockup
                 const ImU32 brk = IM_COL32(233, 213, 255, 215);
-                const float cl = 8.0f;
-                dl->AddLine(ImVec2(a.x + 4, a.y + 4), ImVec2(a.x + 4 + cl, a.y + 4), brk, 1.5f);
-                dl->AddLine(ImVec2(a.x + 4, a.y + 4), ImVec2(a.x + 4, a.y + 4 + cl), brk, 1.5f);
-                dl->AddLine(ImVec2(b.x - 4, a.y + 4), ImVec2(b.x - 4 - cl, a.y + 4), brk, 1.5f);
-                dl->AddLine(ImVec2(b.x - 4, a.y + 4), ImVec2(b.x - 4, a.y + 4 + cl), brk, 1.5f);
-                dl->AddLine(ImVec2(a.x + 4, b.y - 4), ImVec2(a.x + 4 + cl, b.y - 4), brk, 1.5f);
-                dl->AddLine(ImVec2(a.x + 4, b.y - 4), ImVec2(a.x + 4, b.y - 4 - cl), brk, 1.5f);
-                dl->AddLine(ImVec2(b.x - 4, b.y - 4), ImVec2(b.x - 4 - cl, b.y - 4), brk, 1.5f);
-                dl->AddLine(ImVec2(b.x - 4, b.y - 4), ImVec2(b.x - 4, b.y - 4 - cl), brk, 1.5f);
+                const float cl = 7.0f;
+                dl->AddLine(ImVec2(a.x + 4, a.y + 4), ImVec2(a.x + 4 + cl, a.y + 4), brk, 1.4f);
+                dl->AddLine(ImVec2(a.x + 4, a.y + 4), ImVec2(a.x + 4, a.y + 4 + cl), brk, 1.4f);
+                dl->AddLine(ImVec2(b.x - 4, a.y + 4), ImVec2(b.x - 4 - cl, a.y + 4), brk, 1.4f);
+                dl->AddLine(ImVec2(b.x - 4, a.y + 4), ImVec2(b.x - 4, a.y + 4 + cl), brk, 1.4f);
+                dl->AddLine(ImVec2(a.x + 4, b.y - 4), ImVec2(a.x + 4 + cl, b.y - 4), brk, 1.4f);
+                dl->AddLine(ImVec2(a.x + 4, b.y - 4), ImVec2(a.x + 4, b.y - 4 - cl), brk, 1.4f);
+                dl->AddLine(ImVec2(b.x - 4, b.y - 4), ImVec2(b.x - 4 - cl, b.y - 4), brk, 1.4f);
+                dl->AddLine(ImVec2(b.x - 4, b.y - 4), ImVec2(b.x - 4, b.y - 4 - cl), brk, 1.4f);
             };
-            draw_portal_tile_box(h_pos, host_w, host_h, false);
-            draw_portal_tile_box(d_pos, dev_w, dev_h, true);
+
+            if (connected_devs.size() >= 2) {
+                draw_portal_tile_box(pv_center, host_w, host_h, false);
+                int side_counts[4] = {0, 0, 0, 0};
+                for (const auto* cd : connected_devs) {
+                    PlacementSide s = workspace.infer_alignment_side(cd->id).value_or(active_side);
+                    int si = static_cast<int>(s);
+                    int rank = side_counts[si]++;
+                    float dw = (s == PlacementSide::Top || s == PlacementSide::Bottom) ? 56.0f : 48.0f;
+                    float dh = (s == PlacementSide::Top || s == PlacementSide::Bottom) ? 34.0f : 44.0f;
+                    ImVec2 dc = pv_center;
+                    switch (s) {
+                        case PlacementSide::Left:
+                            dc.x = pv_center.x - host_w * 0.5f - gap - dw * 0.5f - rank * (dw + 4.0f);
+                            break;
+                        case PlacementSide::Right:
+                            dc.x = pv_center.x + host_w * 0.5f + gap + dw * 0.5f + rank * (dw + 4.0f);
+                            break;
+                        case PlacementSide::Top:
+                            dc.y = pv_center.y - host_h * 0.5f - gap - dh * 0.5f - rank * (dh + 4.0f);
+                            break;
+                        case PlacementSide::Bottom:
+                            dc.y = pv_center.y + host_h * 0.5f + gap + dh * 0.5f + rank * (dh + 4.0f);
+                            break;
+                    }
+                    draw_portal_tile_box(dc, dw, dh, true);
+                }
+            } else {
+                const float dev_w = (active_side == PlacementSide::Top || active_side == PlacementSide::Bottom) ? 74.0f : 66.0f;
+                const float dev_h = (active_side == PlacementSide::Top || active_side == PlacementSide::Bottom) ? 44.0f : 56.0f;
+                ImVec2 h_pos = pv_center;
+                ImVec2 d_pos = pv_center;
+                switch (active_side) {
+                    case PlacementSide::Left:
+                        h_pos.x = pv_center.x + (dev_w + gap) * 0.42f;
+                        d_pos.x = h_pos.x - host_w * 0.5f - gap - dev_w * 0.5f;
+                        break;
+                    case PlacementSide::Right:
+                        h_pos.x = pv_center.x - (dev_w + gap) * 0.42f;
+                        d_pos.x = h_pos.x + host_w * 0.5f + gap + dev_w * 0.5f;
+                        break;
+                    case PlacementSide::Top:
+                        h_pos.y = pv_center.y + (dev_h + gap) * 0.42f;
+                        d_pos.y = h_pos.y - host_h * 0.5f - gap - dev_h * 0.5f;
+                        break;
+                    case PlacementSide::Bottom:
+                        h_pos.y = pv_center.y - (dev_h + gap) * 0.42f;
+                        d_pos.y = h_pos.y + host_h * 0.5f + gap + dev_h * 0.5f;
+                        break;
+                }
+                draw_portal_tile_box(h_pos, host_w, host_h, false);
+                draw_portal_tile_box(d_pos, dev_w, dev_h, true);
+            }
         }
 
         // Shadowed bold white portal hero text + interactive bounds button inside portal container
-        ImGui::BeginChild("WorkspacePortalOverlay", ImVec2(hero_w, hero_h), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+        ImGui::BeginChild("WorkspacePortalOverlay", ImVec2(hero_w, hero_h), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
         ImGui::SetCursorPos(ImVec2(kSpace20, kSpace16));
         const ImVec2 txt_start = ImGui::GetCursorScreenPos();
         draw_shadowed_text(
             dl,
             fonts.sans_bold_sm ? fonts.sans_bold_sm : fonts.sans,
-            12.5f,
+            14.0f,
             txt_start,
             IM_COL32(228, 228, 231, 245),
             "WORKSPACE:"
         );
 
-        char hero_title[128]{};
-        if (any_connected && primary_dev) {
+        char hero_title[160]{};
+        if (connected_devs.size() >= 2) {
+            if (connected_devs.size() == 2) {
+                std::snprintf(hero_title, sizeof(hero_title), "%s + %s", connected_devs[0]->name.c_str(), connected_devs[1]->name.c_str());
+            } else {
+                std::snprintf(hero_title, sizeof(hero_title), "%s + %zu more", connected_devs[0]->name.c_str(), connected_devs.size() - 1);
+            }
+        } else if (any_connected && primary_dev) {
             std::snprintf(hero_title, sizeof(hero_title), "%s", primary_dev->name.c_str());
         } else if (primary_dev) {
             std::snprintf(hero_title, sizeof(hero_title), "%s", primary_dev->name.c_str());
@@ -621,51 +831,49 @@ void render_bridge_page(
         draw_shadowed_text(
             dl,
             fonts.sans_hero ? fonts.sans_hero : fonts.sans_title,
-            24.0f,
+            26.0f,
             ImVec2(txt_start.x, txt_start.y + 20.0f),
             IM_COL32(255, 255, 255, 255),
             hero_title
         );
 
-        // Status pill next to or just under hero title
+        // Device / multi-device summary (header kept clean without redundant status badge)
         ImGui::SetCursorScreenPos(ImVec2(txt_start.x, txt_start.y + 52.0f));
         if (any_connected) {
-            const char* pill_lbl = (state_machine.owner() == ControlOwner::RemoteAndroid) ? "ACTIVE" : "CONNECTED";
-            const ImVec4 pill_bg(0.03f, 0.22f, 0.16f, 0.90f);
-            const ImVec4 pill_bd(0.204f, 0.827f, 0.600f, 0.85f);
-            render_status_pill(pill_lbl, pal.success_emerald, fonts.sans_bold_sm, &pal.text_primary, &pill_bg, &pill_bd);
-            ImGui::SameLine(0.0f, kSpace12);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
             if (fonts.mono_bold) ImGui::PushFont(fonts.mono_bold);
-            ImGui::TextColored(
-                pal.text_secondary,
-                "USB · %.1f ms · %s side",
-                primary_dev->latency_ms,
-                placement_side_label(active_side)
-            );
+            if (connected_devs.size() >= 2) {
+                ImGui::TextColored(
+                    pal.text_secondary,
+                    "%zu USB devices linked  ·  %.1f ms",
+                    connected_devs.size(),
+                    primary_dev ? primary_dev->latency_ms : 0.0
+                );
+            } else {
+                ImGui::TextColored(
+                    pal.text_secondary,
+                    "USB · %.1f ms · %s side",
+                    primary_dev ? primary_dev->latency_ms : 0.0,
+                    placement_side_label(active_side)
+                );
+            }
             if (fonts.mono_bold) ImGui::PopFont();
-        } else if (primary_dev && primary_dev->adb_status == AdbDeviceStatus::Ready) {
-            const ImVec4 pill_bg(0.18f, 0.08f, 0.34f, 0.90f);
-            const ImVec4 pill_bd(0.753f, 0.518f, 0.988f, 0.85f);
-            render_status_pill("READY", pal.accent_primary, fonts.sans_bold_sm, &pal.text_primary, &pill_bg, &pill_bd);
-            ImGui::SameLine(0.0f, kSpace12);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-            ImGui::TextColored(pal.text_secondary, "Click Connect below to open portal");
         } else {
-            const ImVec4 pill_bg(0.10f, 0.08f, 0.16f, 0.85f);
-            render_status_pill("STANDBY", pal.text_muted, fonts.sans_bold_sm, &pal.text_secondary, &pill_bg);
-            ImGui::SameLine(0.0f, kSpace12);
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 4.0f);
-            ImGui::TextColored(pal.text_secondary, "Plug in Android over USB with USB Debugging");
+            if (primary_dev && primary_dev->connecting) {
+                ImGui::TextColored(pal.text_secondary, "Connecting to %s over USB...", primary_dev->name.c_str());
+            } else if (primary_dev && primary_dev->adb_status == AdbDeviceStatus::Ready) {
+                ImGui::TextColored(pal.text_secondary, "%s detected - click Connect below", primary_dev->name.c_str());
+            } else {
+                ImGui::TextColored(pal.text_secondary, "Plug in your Android device with a USB cable");
+            }
         }
 
-        ImGui::SetCursorScreenPos(ImVec2(txt_start.x, txt_start.y + 88.0f));
+        ImGui::SetCursorScreenPos(ImVec2(txt_start.x, txt_start.y + 76.0f));
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.06f, 0.18f, 0.88f));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.12f, 0.38f, 0.95f));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, pal.accent_active);
         ImGui::PushStyleColor(ImGuiCol_Text, pal.text_primary);
         ImGui::PushStyleColor(ImGuiCol_Border, pal.accent_primary);
-        if (icon_button("##PortalBoundsBtn", IconKind::Displays, "Bounds & Arrangement...", ImVec2(196.0f, 32.0f), false, fonts.sans_bold_sm)) {
+        if (icon_button("##PortalBoundsBtn", IconKind::Displays, "Arrange Displays...", ImVec2(196.0f, 32.0f), false, fonts.sans_bold_sm)) {
             if (primary_dev) selected_screen_id = primary_dev->id;
             config.active_page = DesktopPage::Displays;
         }
@@ -673,9 +881,9 @@ void render_bridge_page(
 
         if (primary_dev) {
             ImGui::SameLine(0.0f, kSpace8);
-            if (any_connected) {
+            if (primary_dev->connected) {
                 push_danger_button_colors();
-                if (icon_button("##PortalDiscBtn", IconKind::Disconnect, "Disconnect", ImVec2(124.0f, 32.0f), false, fonts.sans_bold_sm)) {
+                if (icon_button("##PortalDiscBtn", IconKind::Disconnect, "Disconnect", ImVec2(132.0f, 32.0f), false, fonts.sans_bold_sm)) {
                     if (actions.on_disconnect_device) actions.on_disconnect_device(primary_dev->id);
                 }
                 pop_button_colors();
@@ -683,7 +891,7 @@ void render_bridge_page(
                 bool can_conn = !(primary_dev->transport == TransportType::UsbAdb && primary_dev->adb_status != AdbDeviceStatus::Ready) && !primary_dev->connecting;
                 if (!can_conn) ImGui::BeginDisabled();
                 push_success_button_colors();
-                if (icon_button("##PortalConnBtn", IconKind::Connect, primary_dev->connecting ? "Connecting..." : "Connect", ImVec2(124.0f, 32.0f), false, fonts.sans_bold_sm)) {
+                if (icon_button("##PortalConnBtn", IconKind::Connect, primary_dev->connecting ? "Connecting..." : "Connect", ImVec2(132.0f, 32.0f), false, fonts.sans_bold_sm)) {
                     if (actions.on_connect_device) actions.on_connect_device(primary_dev->id);
                 }
                 pop_button_colors();
@@ -693,7 +901,7 @@ void render_bridge_page(
         ImGui::EndChild();
     }
 
-    ImGui::Dummy(ImVec2(0.0f, kSpace8));
+    ImGui::Dummy(ImVec2(0.0f, kSpace4));
 
     // 3. Devices & Quick Actions Two-Column Cards
     const bool two_col = ImGui::GetContentRegionAvail().x >= 780.0f;
@@ -726,8 +934,8 @@ void render_bridge_page(
             ImGui::TextColored(
                 pal.warning_amber,
                 config.dev_mode
-                    ? "ADB binary not found — install Android Platform Tools."
-                    : "Android USB bridge tool missing — open USB Guide for setup."
+                    ? "ADB binary not found - install Android Platform Tools."
+                    : "Android USB bridge tool missing - open USB Guide for setup."
             );
         }
         ImGui::Dummy(ImVec2(0.0f, kSpace8));
@@ -763,7 +971,7 @@ void render_bridge_page(
             for (const auto& dev : devices) {
                 ImGui::PushID(dev.id.c_str());
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace12));
+                ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
                 ImGui::BeginChild("DevCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
                 ImGui::PopStyleVar();
 
@@ -773,34 +981,43 @@ void render_bridge_page(
                 ImGui::SameLine(0.0f, kSpace8);
                 if (dev.connected) {
                     render_status_pill("CONNECTED", pal.success_emerald, fonts.sans_bold_sm, &pal.success_emerald);
-                } else if (dev.adb_status == AdbDeviceStatus::Ready) {
-                    render_status_pill("READY", pal.accent_primary, fonts.sans_bold_sm, &pal.accent_primary);
+                } else if (dev.connecting) {
+                    render_status_pill("CONNECTING", pal.warning_amber, fonts.sans_bold_sm, &pal.warning_amber);
+                } else if (dev.adb_status == AdbDeviceStatus::Unauthorized ||
+                           dev.adb_status == AdbDeviceStatus::NoPermissions ||
+                           dev.adb_status == AdbDeviceStatus::Offline) {
+                    render_status_pill("ERROR", pal.error_crimson, fonts.sans_bold_sm, &pal.error_crimson);
+                } else {
+                    render_status_pill("DISCONNECTED", pal.text_muted, fonts.sans_bold_sm, &pal.text_secondary);
                 }
 
                 if (fonts.mono) ImGui::PushFont(fonts.mono);
-                if (config.dev_mode && !dev.address.empty()) {
-                    ImGui::TextColored(pal.text_muted, "USB · %s  |  %dx%d · %d dpi", dev.address.c_str(), dev.width_px, dev.height_px, dev.density_dpi);
-                } else {
-                    ImGui::TextColored(pal.text_muted, "%dx%d  ·  %d dpi", dev.width_px, dev.height_px, dev.density_dpi);
-                }
                 if (dev.connected) {
+                    if (config.dev_mode && !dev.address.empty()) {
+                        ImGui::TextColored(pal.text_muted, "USB · %s  |  %dx%d · %d dpi", dev.address.c_str(), dev.width_px, dev.height_px, dev.density_dpi);
+                    } else {
+                        ImGui::TextColored(pal.text_muted, "%dx%d  ·  %d dpi", dev.width_px, dev.height_px, dev.density_dpi);
+                    }
                     ImGui::TextColored(pal.success_emerald, "Latency %.1f ms  ·  Battery %u%%", dev.latency_ms, dev.battery_pct);
                 } else if (dev.transport == TransportType::UsbAdb && dev.adb_status == AdbDeviceStatus::Unauthorized) {
                     ImGui::TextColored(pal.warning_amber, "Tap 'Allow' on your Android USB debugging prompt");
                 } else {
-                    ImGui::TextColored(pal.text_secondary, "%s", dev.status_message.empty() ? "Ready to connect" : dev.status_message.c_str());
+                    const char* status_txt = (!dev.status_message.empty() && dev.status_message != "USB Ready")
+                        ? dev.status_message.c_str()
+                        : "Detected over USB - click Connect";
+                    ImGui::TextColored(pal.text_secondary, "%s", status_txt);
                 }
                 if (fonts.mono) ImGui::PopFont();
 
-                ImGui::Dummy(ImVec2(0.0f, kSpace8));
+                ImGui::Dummy(ImVec2(0.0f, kSpace4));
                 if (dev.connected) {
                     push_danger_button_colors();
-                    if (icon_button("##DevDisconnectBtn", IconKind::Disconnect, "Disconnect", ImVec2(120.0f, 32.0f), false, fonts.sans_bold_sm)) {
+                    if (icon_button("##DevDisconnectBtn", IconKind::Disconnect, "Disconnect", ImVec2(120.0f, 30.0f), false, fonts.sans_bold_sm)) {
                         if (actions.on_disconnect_device) actions.on_disconnect_device(dev.id);
                     }
                     pop_button_colors();
                     ImGui::SameLine(0.0f, kSpace8);
-                    if (icon_button("##DevRotateBtn", IconKind::Rotate, "Rotate", ImVec2(92.0f, 32.0f), false, fonts.sans_semibold)) {
+                    if (icon_button("##DevRotateBtn", IconKind::Rotate, "Rotate", ImVec2(92.0f, 30.0f), false, fonts.sans_semibold)) {
                         if (actions.on_rotate_device) actions.on_rotate_device(dev.id);
                     }
                     ImGui::SameLine(0.0f, kSpace8);
@@ -808,12 +1025,12 @@ void render_bridge_page(
                         char paste_lbl[48]{};
                         std::snprintf(paste_lbl, sizeof(paste_lbl), "Paste (%zu)", copied_files_count);
                         push_accent_button_colors();
-                        if (icon_button("##DevPasteBtn", IconKind::Clipboard, paste_lbl, ImVec2(-1.0f, 32.0f), false, fonts.sans_bold_sm)) {
+                        if (icon_button("##DevPasteBtn", IconKind::Clipboard, paste_lbl, ImVec2(-1.0f, 30.0f), false, fonts.sans_bold_sm)) {
                             if (actions.on_paste_copied_files) actions.on_paste_copied_files(dev.id);
                         }
                         pop_button_colors();
                     } else {
-                        if (icon_button("##DevArrangeBtn", IconKind::Displays, "Arrange", ImVec2(-1.0f, 32.0f), false, fonts.sans_semibold)) {
+                        if (icon_button("##DevArrangeBtn", IconKind::Displays, "Arrange", ImVec2(-1.0f, 30.0f), false, fonts.sans_semibold)) {
                             selected_screen_id = dev.id;
                             config.active_page = DesktopPage::Displays;
                         }
@@ -822,7 +1039,7 @@ void render_bridge_page(
                     bool can_connect = !(dev.transport == TransportType::UsbAdb && dev.adb_status != AdbDeviceStatus::Ready) && !dev.connecting;
                     if (!can_connect) ImGui::BeginDisabled();
                     push_success_button_colors();
-                    if (icon_button("##DevConnectBtn", IconKind::Connect, dev.connecting ? "Connecting..." : "Connect", ImVec2(-1.0f, 34.0f), false, fonts.sans_bold_sm)) {
+                    if (icon_button("##DevConnectBtn", IconKind::Connect, dev.connecting ? "Connecting..." : "Connect", ImVec2(-1.0f, 30.0f), false, fonts.sans_bold_sm)) {
                         if (actions.on_connect_device) actions.on_connect_device(dev.id);
                     }
                     pop_button_colors();
@@ -840,7 +1057,7 @@ void render_bridge_page(
     auto render_readiness_pane = [&]() {
         render_icon_heading(
             IconKind::Bridge,
-            "Bridge Readiness & Controls",
+            "Connection Status & Controls",
             fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont(),
             pal.accent_primary,
             pal.text_primary
@@ -848,19 +1065,26 @@ void render_bridge_page(
         ImGui::Dummy(ImVec2(0.0f, kSpace8));
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("BridgeSummaryCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::BeginChild(
+            "BridgeSummaryCard",
+            ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
         ImGui::PopStyleVar();
 
         if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
-        ImGui::TextColored(pal.text_secondary, config.dev_mode ? "ADB Transport:" : "USB Bridge:");
+        ImGui::TextColored(pal.text_secondary, "USB Connection:");
         if (fonts.sans_semibold) ImGui::PopFont();
         ImGui::SameLine(0.0f, kSpace8);
         render_status_pill(
-            adb_available ? "READY" : "MISSING",
-            adb_available ? pal.success_emerald : pal.warning_amber,
+            live.label,
+            live.dot_col,
             fonts.sans_bold_sm,
-            adb_available ? &pal.success_emerald : &pal.warning_amber
+            &live.text_col,
+            &live.bg_col,
+            &live.border_col
         );
 
         ImGui::Dummy(ImVec2(0.0f, kSpace4));
@@ -870,19 +1094,24 @@ void render_bridge_page(
         ImGui::SameLine(0.0f, kSpace8);
         const bool is_remote = state_machine.owner() == ControlOwner::RemoteAndroid;
         render_status_pill(
-            is_remote ? "ACTIVE (ANDROID)" : "HOST PC",
+            is_remote ? "ANDROID" : "HOST PC",
             is_remote ? pal.portal_glow : pal.accent_primary,
             fonts.sans_bold_sm,
             is_remote ? &pal.accent_primary : &pal.text_primary
         );
 
         ImGui::Dummy(ImVec2(0.0f, kSpace4));
-        ImGui::TextColored(pal.text_secondary, "Configured Displays: %zu", workspace.screens().size());
-        ImGui::TextColored(pal.text_muted, "Emergency Return to PC: Ctrl+Alt+Shift+Esc");
-        ImGui::Dummy(ImVec2(0.0f, kSpace8));
+        ImGui::TextColored(
+            pal.text_secondary,
+            "Connected Devices: %zu  ·  Screens: %zu",
+            connected_devs.size(),
+            workspace.screens().size()
+        );
+        ImGui::TextColored(pal.text_muted, "Return to PC anytime: Ctrl+Alt+Shift+Esc");
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
 
         push_accent_button_colors();
-        if (icon_button("##OpenDisplaysBtn", IconKind::Displays, "Display Arrangement", ImVec2(196.0f, 32.0f), false, fonts.sans_bold_sm)) {
+        if (icon_button("##OpenDisplaysBtn", IconKind::Displays, "Display Arrangement", ImVec2(198.0f, 30.0f), false, fonts.sans_bold_sm)) {
             config.active_page = DesktopPage::Displays;
         }
         pop_button_colors();
@@ -890,8 +1119,8 @@ void render_bridge_page(
         if (icon_button(
                 "##OpenTransfersBtn",
                 IconKind::Transfers,
-                config.dev_mode ? "Logs & Diagnostics" : "File Transfers",
-                ImVec2(174.0f, 32.0f),
+                config.dev_mode ? "Logs & Transfers" : "Transfers",
+                ImVec2(168.0f, 30.0f),
                 false,
                 fonts.sans_semibold
             )) {
@@ -900,10 +1129,15 @@ void render_bridge_page(
         ImGui::EndChild();
         ImGui::PopStyleColor();
 
-        ImGui::Dummy(ImVec2(0.0f, kSpace8));
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("QuickSessionOptions", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::BeginChild(
+            "QuickSessionOptions",
+            ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
         ImGui::PopStyleVar();
         render_icon_heading(
             IconKind::Settings,
@@ -922,7 +1156,7 @@ void render_bridge_page(
         }
         ImGui::Dummy(ImVec2(0.0f, kSpace4));
         if (config.clipboard_sync) {
-            if (icon_button("##PushClipBtn", IconKind::Clipboard, "Push Clipboard Now", ImVec2(0.0f, 30.0f), false, fonts.sans_semibold)) {
+            if (icon_button("##PushClipBtn", IconKind::Clipboard, "Push Clipboard", ImVec2(0.0f, 30.0f), false, fonts.sans_semibold)) {
                 if (actions.on_sync_clipboard_now) actions.on_sync_clipboard_now();
             }
             ImGui::SameLine(0.0f, kSpace8);
@@ -936,14 +1170,17 @@ void render_bridge_page(
 
     if (two_col) {
         const float col_w = (ImGui::GetContentRegionAvail().x - kSpace12) * 0.5f;
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("BridgeLeft", ImVec2(col_w, 0.0f), true);
+        const ImGuiWindowFlags pane_flags = (devices.size() <= 1)
+            ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+            : ImGuiWindowFlags_None;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::BeginChild("BridgeLeft", ImVec2(col_w, 0.0f), true, pane_flags);
         ImGui::PopStyleVar();
         render_devices_pane();
         ImGui::EndChild();
         ImGui::SameLine(0.0f, kSpace12);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("BridgeRight", ImVec2(0.0f, 0.0f), true);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::BeginChild("BridgeRight", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PopStyleVar();
         render_readiness_pane();
         ImGui::EndChild();
@@ -967,31 +1204,36 @@ void render_input_gestures_page(
 ) {
     const auto& pal = current_palette();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("InputGesturesPage", ImVec2(0.0f, 0.0f), true);
+    ImGui::BeginChild("InputGesturesPage", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
 
     render_icon_heading(
         IconKind::Input,
-        "Input, Scroll & Gesture Reference",
+        "Input & Gestures",
         fonts.sans_title ? fonts.sans_title : fonts.sans_bold,
         pal.accent_primary,
         pal.text_primary
     );
-    ImGui::TextColored(pal.text_secondary, "Mouse, trackpad, navigation-bar gestures, and keyboard shortcuts over wired USB.");
+    ImGui::TextColored(pal.text_secondary, "Mouse, scroll, touch gestures, and keyboard shortcuts over wired USB.");
     ImGui::Dummy(ImVec2(0.0f, kSpace8));
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace12));
-    ImGui::BeginChild("InputQuickPrefs", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(
+        "InputQuickPrefs",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
-    if (ImGui::Checkbox("Automatic Clipboard Sync", &config.clipboard_sync)) {
+    if (ImGui::Checkbox("Sync clipboard automatically", &config.clipboard_sync)) {
         if (actions.on_save_prefs) actions.on_save_prefs();
     }
     ImGui::SameLine(0.0f, kSpace12);
-    if (config.clipboard_sync && icon_button("##InputPushClipBtn", IconKind::Clipboard, "Push Clipboard Now", ImVec2(0.0f, 28.0f), false, fonts.sans_semibold)) {
+    if (config.clipboard_sync && icon_button("##InputPushClipBtn", IconKind::Clipboard, "Push Clipboard Now", ImVec2(0.0f, 30.0f), false, fonts.sans_semibold)) {
         if (actions.on_sync_clipboard_now) actions.on_sync_clipboard_now();
     }
-    ImGui::TextColored(pal.text_muted, "Global Emergency Reclaim Hotkey: Ctrl+Alt+Shift+Esc (returns control to PC immediately)");
+    ImGui::TextColored(pal.text_muted, "Return to PC shortcut: Ctrl+Alt+Shift+Esc");
     ImGui::EndChild();
     ImGui::PopStyleColor();
 
@@ -1003,23 +1245,23 @@ void render_input_gestures_page(
         const char* behavior;
     };
     constexpr GestureRow kRows[] = {
-        {"Pointer",   "Left Click / Double / Hold",   "Android Tap, double-tap, long-press, or live drag"},
+        {"Pointer",   "Left Click / Double / Hold",   "Tap, double-tap, long-press, or drag"},
         {"Pointer",   "Right Click / Side Back",      "Android Back"},
         {"Pointer",   "Middle Click",                 "Android Recents"},
         {"Pointer",   "Side Forward",                 "Android Home"},
-        {"Scroll",    "Mouse Wheel / Trackpad",       "Damped smooth vertical & horizontal scroll (Shift+Wheel for horizontal)"},
-        {"Gestures",  "2-Finger Swipe Up on Nav Bar", "Android Home (avoids accidental long-press)"},
-        {"Gestures",  "Vertical Swipe on Home/Shade", "Notification Shade, Quick Settings (2nd swipe), or All-Apps Drawer"},
-        {"Gestures",  "Ctrl + Scroll",                "Two-finger pinch-to-zoom"},
-        {"Gestures",  "Alt + Scroll",                 "Two-finger parallel pan"},
-        {"Keyboard",  "Ctrl+C / V / X / A / Z",       "Copy, paste (including copied local files), cut, select all, undo"},
-        {"Keyboard",  "Shift+Enter / Enter",          "Insert newline vs. submit/send"},
-        {"Safety",    "Ctrl+Alt+Shift+Esc",           "Emergency reclaim back to host PC"},
+        {"Scroll",    "Wheel / Shift+Wheel",          "Smooth vertical & horizontal scroll"},
+        {"Gestures",  "2-Finger Swipe Up on Nav Bar", "Android Home"},
+        {"Gestures",  "Vertical Swipe on Home",       "Notifications, Quick Settings, or App Drawer"},
+        {"Gestures",  "Ctrl + Scroll",                "Pinch to zoom"},
+        {"Gestures",  "Alt + Scroll",                 "Two-finger pan"},
+        {"Keyboard",  "Ctrl+C / V / X / A / Z",       "Copy, paste text or files, cut, select all, undo"},
+        {"Keyboard",  "Shift+Enter / Enter",          "New line vs. submit"},
+        {"Safety",    "Ctrl+Alt+Shift+Esc",           "Return control to PC immediately"},
     };
 
     if (ImGui::BeginTable("GestureMatrixTable", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Category", ImGuiTableColumnFlags_WidthFixed, 96.0f);
-        ImGui::TableSetupColumn("Desktop Input / Chord", ImGuiTableColumnFlags_WidthFixed, 240.0f);
+        ImGui::TableSetupColumn("Category", ImGuiTableColumnFlags_WidthFixed, 104.0f);
+        ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed, 260.0f);
         ImGui::TableSetupColumn("Android Action");
         ImGui::TableHeadersRow();
 
@@ -1139,7 +1381,7 @@ void render_transfers_diagnostics_page(
         ImGui::BeginChild("DiagMetricsCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::PopStyleVar();
         if (fonts.mono_bold) ImGui::PushFont(fonts.mono_bold);
-        ImGui::TextColored(diag.adb_available ? pal.success_emerald : pal.warning_amber, "ADB BINARY: %s", diag.adb_available ? "READY" : "NOT FOUND");
+        ImGui::TextColored(diag.adb_available ? pal.success_emerald : pal.warning_amber, "ADB TOOL: %s", diag.adb_available ? "INSTALLED" : "NOT FOUND");
         if (fonts.mono_bold) ImGui::PopFont();
         if (fonts.mono) ImGui::PushFont(fonts.mono);
         ImGui::TextColored(pal.text_secondary, "Outbound Frames: %llu  |  USB Devices: %zu", static_cast<unsigned long long>(diag.outbound_packets), devices.size());
@@ -1193,7 +1435,10 @@ void render_transfers_diagnostics_page(
 
     if (!dev_mode) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("TransfersOnlyPage", ImVec2(0.0f, 0.0f), true);
+        const ImGuiWindowFlags tx_flags = (transfers.size() <= 3)
+            ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
+            : ImGuiWindowFlags_None;
+        ImGui::BeginChild("TransfersOnlyPage", ImVec2(0.0f, 0.0f), true, tx_flags);
         ImGui::PopStyleVar();
         render_transfers_section();
         ImGui::EndChild();
@@ -1209,7 +1454,7 @@ void render_transfers_diagnostics_page(
         ImGui::EndChild();
         ImGui::SameLine(0.0f, kSpace12);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("DiagnosticsPane", ImVec2(0.0f, 0.0f), true);
+        ImGui::BeginChild("DiagnosticsPane", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::PopStyleVar();
         render_diagnostics_section();
         ImGui::EndChild();
@@ -1233,7 +1478,7 @@ void render_settings_page(
 ) {
     const auto& pal = current_palette();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("SettingsPage", ImVec2(0.0f, 0.0f), true);
+    ImGui::BeginChild("SettingsPage", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
 
     render_icon_heading(
@@ -1243,29 +1488,34 @@ void render_settings_page(
         pal.accent_primary,
         pal.text_primary
     );
-    ImGui::TextColored(pal.text_secondary, "Tray lifecycle, clipboard behavior, unified Obsidian & Nether Portal theme, and developer options.");
+    ImGui::TextColored(pal.text_secondary, "Choose how NethrLink runs in the background, shares your clipboard, and stores preferences.");
     ImGui::Dummy(ImVec2(0.0f, kSpace12));
 
     // Startup, Tray & Clipboard Preferences
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("SettingsBehaviorCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(
+        "SettingsBehaviorCard",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
     render_icon_heading(
         IconKind::Clipboard,
-        "Startup, Tray & Clipboard",
+        "Window, Tray & Clipboard",
         fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont(),
         pal.accent_primary,
         pal.text_primary
     );
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
-    if (ImGui::Checkbox("Minimize to System Tray on Window Close", &config.minimize_to_tray)) {
+    if (ImGui::Checkbox("Keep running in the tray when closed", &config.minimize_to_tray)) {
         if (actions.on_save_prefs) actions.on_save_prefs();
     }
-    if (ImGui::Checkbox("Start Minimized on Next Launch (--minimized)", &config.start_minimized)) {
+    if (ImGui::Checkbox("Start hidden in the tray", &config.start_minimized)) {
         if (actions.on_save_prefs) actions.on_save_prefs();
     }
-    if (ImGui::Checkbox("Sync Clipboard Text with Connected Android Devices", &config.clipboard_sync)) {
+    if (ImGui::Checkbox("Share copied text between PC and Android", &config.clipboard_sync)) {
         if (actions.on_save_prefs) actions.on_save_prefs();
     }
     ImGui::EndChild();
@@ -1276,7 +1526,12 @@ void render_settings_page(
     // Developer Mode Gate (default OFF)
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("SettingsDevModeCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(
+        "SettingsDevModeCard",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
     render_icon_heading(
         IconKind::DevCode,
@@ -1287,19 +1542,19 @@ void render_settings_page(
     );
     ImGui::TextColored(
         pal.text_muted,
-        "Hidden by default. Turn on to inspect ADB port forwarding, daemon diagnostics, and session logs."
+        "Turn this on to view technical USB details and session logs."
     );
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
     if (ImGui::Checkbox("Enable Developer Mode", &config.dev_mode)) {
         if (actions.on_save_prefs) actions.on_save_prefs();
     }
     if (config.dev_mode) {
-        if (ImGui::Checkbox("Verbose Diagnostics Logging (Local Memory Ring + stderr)", &config.verbose_diagnostics)) {
+        if (ImGui::Checkbox("Include detailed troubleshooting logs", &config.verbose_diagnostics)) {
             if (actions.on_save_prefs) actions.on_save_prefs();
         }
         ImGui::Dummy(ImVec2(0.0f, kSpace4));
         push_accent_button_colors();
-        if (icon_button("##DevOpenDiagBtn", IconKind::DevCode, "Open Diagnostics & Logs", ImVec2(0.0f, 32.0f), false, fonts.sans_bold_sm)) {
+        if (icon_button("##DevOpenDiagBtn", IconKind::DevCode, "Open Logs", ImVec2(0.0f, 32.0f), false, fonts.sans_bold_sm)) {
             config.active_page = DesktopPage::Transfers;
         }
         pop_button_colors();
@@ -1312,27 +1567,28 @@ void render_settings_page(
     // Local Data & Maintenance
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("SettingsResetCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(
+        "SettingsResetCard",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
     render_icon_heading(
         IconKind::Shield,
-        "Local Configuration & Maintenance",
+        "Setup & Reset",
         fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont(),
         pal.accent_primary,
         pal.text_primary
     );
-    ImGui::TextColored(pal.text_secondary, "Unified Obsidian & Nether Portal dark theme is always active. All preferences and layouts stay local.");
+    ImGui::TextColored(pal.text_secondary, "All preferences and screen layouts are saved only on this computer.");
     ImGui::Dummy(ImVec2(0.0f, kSpace8));
-    if (icon_button("##SettingsSetupBtn", IconKind::Help, "Open Setup Guide", ImVec2(160.0f, 32.0f), false, fonts.sans_semibold)) {
+    if (icon_button("##SettingsSetupBtn", IconKind::Help, "Open Setup Guide", ImVec2(174.0f, 34.0f), false, fonts.sans_semibold)) {
         config.show_onboarding_modal = true;
     }
     ImGui::SameLine(0.0f, kSpace8);
-    if (icon_button("##SettingsPrivacyBtn", IconKind::Privacy, "Privacy Policy", ImVec2(148.0f, 32.0f), false, fonts.sans_semibold)) {
-        config.active_page = DesktopPage::Privacy;
-    }
-    ImGui::SameLine(0.0f, kSpace8);
     push_danger_button_colors();
-    if (icon_button("##SettingsResetBtn", IconKind::Trash, "Reset Local Preferences", ImVec2(196.0f, 32.0f), false, fonts.sans_bold_sm)) {
+    if (icon_button("##SettingsResetBtn", IconKind::Trash, "Reset Settings", ImVec2(168.0f, 34.0f), false, fonts.sans_bold_sm)) {
         if (actions.on_reset_prefs) actions.on_reset_prefs();
     }
     pop_button_colors();
@@ -1348,53 +1604,52 @@ void render_about_page(
     const UiFonts& fonts,
     const UiActions& actions
 ) {
+    (void)adb_available;
     const auto& pal = current_palette();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("AboutHelpPage", ImVec2(0.0f, 0.0f), true);
+    ImGui::BeginChild("AboutHelpPage", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
 
     const ImVec2 logo_pos = ImGui::GetCursorScreenPos();
-    draw_nethrlink_brand_mark(ImGui::GetWindowDrawList(), logo_pos, 44.0f, true);
-    ImGui::Dummy(ImVec2(44.0f, 44.0f));
+    draw_nethrlink_brand_mark(ImGui::GetWindowDrawList(), logo_pos, 46.0f, true);
+    ImGui::Dummy(ImVec2(46.0f, 46.0f));
     ImGui::SameLine(0.0f, kSpace12);
     ImGui::BeginGroup();
     ImGui::PushFont(fonts.sans_title ? fonts.sans_title : fonts.sans_bold);
-    ImGui::TextColored(pal.text_primary, "About NethrLink  v%s", kAppVersion);
+    ImGui::TextColored(pal.text_primary, "About NethrLink %s", kAppVersion);
     ImGui::PopFont();
-    ImGui::TextColored(pal.text_secondary, "Wired-only USB cursor, keyboard, clipboard, and file-transfer portal.");
+    ImGui::TextColored(pal.text_secondary, "Use your PC mouse, keyboard, clipboard, and files on Android over a wired USB cable.");
     ImGui::EndGroup();
     ImGui::Dummy(ImVec2(0.0f, kSpace12));
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("AboutUsbGuideCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(
+        "AboutUsbGuideCard",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
     render_icon_heading(
         IconKind::Usb,
-        "Wired-Only USB Setup Guide",
+        "Quick USB Setup",
         fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont(),
         pal.accent_primary,
         pal.text_primary
     );
-    ImGui::TextColored(adb_available ? pal.success_emerald : pal.warning_amber, "Host USB Tool Status: %s", adb_available ? "READY" : "NOT FOUND IN PATH");
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
     ImGui::TextWrapped(
-        "- PC Setup: Install Android Platform-Tools (`adb`). On Linux, install `99-nethrlink-android.rules` (included in .deb / tarball) for non-root USB access.\n"
-        "- Android 10 (API 29): Enable Developer Options -> USB Debugging, accept the trust prompt, grant Display over other apps + Accessibility.\n"
-        "- Android 13-16 (One UI / SM-X115): If Accessibility shows 'Controlled by restricted setting', tap OK -> Open App Info -> More (top-right) -> Allow restricted settings -> re-enable NethrLink Input Service."
+        "1. Turn on USB debugging in your Android Developer options and tap Allow when plugged in.\n"
+        "2. In the NethrLink Android app, grant Display over other apps and turn on NethrLink Input Service.\n"
+        "3. On Android 13 or newer, if the Input Service is locked, open App Info -> top-right menu -> Allow restricted settings."
     );
     ImGui::Dummy(ImVec2(0.0f, kSpace8));
-    if (icon_button("##AboutQrBtn", IconKind::QrCode, "Android Companion QR", ImVec2(196.0f, 32.0f), false, fonts.sans_semibold)) {
+    if (icon_button("##AboutQrBtn", IconKind::QrCode, "Android App QR", ImVec2(176.0f, 34.0f), false, fonts.sans_semibold)) {
         config.show_releases_qr_modal = true;
     }
     ImGui::SameLine(0.0f, kSpace8);
-    push_accent_button_colors();
-    if (icon_button("##AboutPrivacyBtn", IconKind::Privacy, "Read Privacy Policy", ImVec2(172.0f, 32.0f), false, fonts.sans_bold_sm)) {
-        config.active_page = DesktopPage::Privacy;
-    }
-    pop_button_colors();
-    ImGui::SameLine(0.0f, kSpace8);
-    if (icon_button("##AboutCopyUrlBtn", IconKind::Copy, "Copy Releases URL", ImVec2(168.0f, 32.0f), false, fonts.sans_semibold)) {
+    if (icon_button("##AboutCopyUrlBtn", IconKind::Copy, "Copy Releases Link", ImVec2(182.0f, 34.0f), false, fonts.sans_semibold)) {
         if (actions.on_copy_releases_url) actions.on_copy_releases_url();
     }
     ImGui::EndChild();
@@ -1404,21 +1659,25 @@ void render_about_page(
 
     ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("AboutLicensesCard", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::BeginChild(
+        "AboutLicensesCard",
+        ImVec2(0.0f, 0.0f),
+        ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+    );
     ImGui::PopStyleVar();
     render_icon_heading(
         IconKind::Info,
-        "Open-Source Components & Maintainer",
+        "Maintainer & Open Source",
         fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont(),
         pal.text_secondary,
         pal.text_primary
     );
     ImGui::Dummy(ImVec2(0.0f, kSpace4));
     ImGui::TextWrapped(
-        "- Dear ImGui (MIT)  ·  SDL2 (zlib)  ·  Nayuki QR-Code-generator (MIT)  ·  Catch2 (BSL-1.0)\n"
-        "- Android Companion: Jetpack Compose & Material 3 (Apache-2.0)  ·  ZXing Core (Apache-2.0)\n"
-        "- Typography: Plus Jakarta Sans & JetBrains Mono (OFL-1.1)\n"
-        "- Maintainer: Ajay Carlos (ajaypulikkal940@gmail.com)  ·  https://github.com/ajaycarlos/NethrLink"
+        "Maintainer: ajaycarlos\n"
+        "Source: https://github.com/ajaycarlos/NethrLink\n"
+        "Open-source libraries: SDL2, Dear ImGui, Nayuki QR Code generator, Jetpack Compose, ZXing, Plus Jakarta Sans & JetBrains Mono."
     );
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -1432,18 +1691,18 @@ void render_privacy_page(
 ) {
     const auto& pal = current_palette();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-    ImGui::BeginChild("PrivacyPolicyPage", ImVec2(0.0f, 0.0f), true);
+    ImGui::BeginChild("PrivacyPolicyPage", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
 
     render_icon_heading(
         IconKind::Privacy,
-        "NethrLink Privacy Policy",
+        "Privacy Policy",
         fonts.sans_title ? fonts.sans_title : fonts.sans_bold,
         pal.success_emerald,
         pal.text_primary
     );
     if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
-    ImGui::TextColored(pal.success_emerald, "Wired-Only USB / ADB  ·  Zero Cloud Relay  ·  Zero Ads or Analytics");
+    ImGui::TextColored(pal.success_emerald, "Wired USB only  ·  No cloud servers  ·  No ads or tracking");
     if (fonts.sans_semibold) ImGui::PopFont();
     if (!copy_feedback.empty()) {
         ImGui::TextColored(pal.success_emerald, "%s", copy_feedback.c_str());
@@ -1452,8 +1711,13 @@ void render_privacy_page(
 
     auto policy_section = [&](const char* id, IconKind icon, const char* title, const char* body) {
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild(id, ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace12));
+        ImGui::BeginChild(
+            id,
+            ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
         ImGui::PopStyleVar();
         render_icon_heading(icon, title, fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont(), pal.accent_primary, pal.text_primary);
         ImGui::Dummy(ImVec2(0.0f, kSpace4));
@@ -1465,27 +1729,23 @@ void render_privacy_page(
 
     policy_section(
         "PrivSec1", IconKind::Usb,
-        "1. Local-Only Wired Operation",
-        "NethrLink connects exclusively over a physical USB cable using local ADB loopback port forwarding (127.0.0.1:55123 and optional input daemon 127.0.0.1:55129). It never uses cloud relays, accounts, advertisements, Wi-Fi discovery, or third-party analytics SDKs."
+        "1. Direct USB Connection Only",
+        "NethrLink talks only over your wired USB cable. It never connects to cloud servers, requires accounts, shows ads, or tracks your activity."
     );
     policy_section(
         "PrivSec2", IconKind::Shield,
-        "2. Purpose of Permissions & Input Hooks",
-        "- Android Accessibility Service (NethrLink Input Service): Translates pointer taps, drags, scrolls, and keyboard input from your USB-connected PC into local Android actions. Screen contents and keystrokes are never stored or transmitted off-device.\n"
-        "- Display Over Other Apps (SYSTEM_ALERT_WINDOW): Draws only the local virtual cursor arrow.\n"
-        "- Desktop Input Hooks (WH_MOUSE_LL / WH_KEYBOARD_LL / X11): Captures input solely while routing to a connected device; Ctrl+Alt+Shift+Esc reclaims PC control immediately."
+        "2. Input & Screen Permissions",
+        "Mouse and keyboard input are sent to Android only while your cursor is on that device. Press Ctrl+Alt+Shift+Esc anytime to return control to your PC. Screen contents and passwords are never saved or uploaded."
     );
     policy_section(
         "PrivSec3", IconKind::Folder,
-        "3. File Transfers, Local Retention & Deletion",
-        "- Clipboard Sync & File Transfers happen strictly over local USB ADB (saved to Downloads/NethrLink on Android).\n"
-        "- Desktop stores config.cfg, layout.cfg, and startup.log locally in ~/.config/nethrlink/ (Linux) or %APPDATA%\\NethrLink\\ (Windows).\n"
-        "- You can reset local preferences anytime in Settings -> Reset Local Preferences or delete the config directory."
+        "3. Files & Saved Settings",
+        "Shared text and files stay strictly between your computer and Android Downloads folder. App settings and screen positions are saved only on your computer and can be reset anytime in Settings."
     );
     policy_section(
         "PrivSec4", IconKind::Info,
-        "4. Maintainer Contact",
-        "Maintainer: Ajay Carlos (ajaypulikkal940@gmail.com)  |  Repository: https://github.com/ajaycarlos/NethrLink (full policy in PRIVACY.md)."
+        "4. Contact",
+        "Maintainer: ajaycarlos  ·  https://github.com/ajaycarlos/NethrLink"
     );
 
     ImGui::EndChild();
@@ -1500,52 +1760,71 @@ void render_usb_assistant_modal(
 ) {
     const auto& pal = current_palette();
     if (open) {
-        ImGui::OpenPopup("USB Connection Guide");
+        ImGui::OpenPopup("USB Guide");
     }
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(520, 416), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(540, 0), ImGuiCond_Appearing);
 
-    if (ImGui::BeginPopupModal("USB Connection Guide", &open, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal("USB Guide", &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        const LiveBridgeStatus live = resolve_live_bridge_status(adb_available, devices, pal);
+        char heading_buf[64]{};
+        std::snprintf(heading_buf, sizeof(heading_buf), "USB Status: %s", live.label);
         render_icon_heading(
             IconKind::Usb,
-            adb_available ? "USB BRIDGE STATUS: READY" : "USB BRIDGE STATUS: TOOL MISSING",
+            heading_buf,
             fonts.mono_bold ? fonts.mono_bold : fonts.mono,
-            adb_available ? pal.success_emerald : pal.warning_amber,
-            adb_available ? pal.success_emerald : pal.warning_amber
+            live.dot_col,
+            live.text_col
         );
+        if (!adb_available) {
+            ImGui::TextColored(pal.error_crimson, "Android USB tool not found on this computer.");
+        }
 
         ImGui::Dummy(ImVec2(0.0f, kSpace8));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("UsbStepsCard", ImVec2(0, 224), true);
+        ImGui::BeginChild(
+            "UsbStepsCard",
+            ImVec2(508.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
         ImGui::PopStyleVar();
         ImGui::TextWrapped(
-            "1. On your Android device, open Settings -> About phone/tablet -> tap 'Build number' 7 times to enable Developer options.\n\n"
-            "2. Open Settings -> System -> Developer options and turn ON 'USB debugging'.\n\n"
-            "3. Plug in your USB cable (choose 'File Transfer / MTP' if asked) and tap 'Allow' on the USB debugging prompt."
+            "1. On Android, open Settings -> About phone or tablet and tap Build number 7 times.\n\n"
+            "2. Open Developer options and turn on USB debugging.\n\n"
+            "3. Plug in your USB cable, choose File Transfer if asked, and tap Allow on the prompt."
         );
         ImGui::EndChild();
         ImGui::PopStyleColor();
 
-        ImGui::Dummy(ImVec2(0.0f, kSpace8));
-        for (const auto& d : devices) {
-            if (d.transport != TransportType::UsbAdb) continue;
-            if (d.adb_status == AdbDeviceStatus::Unauthorized) {
-                ImGui::TextColored(pal.warning_amber, "- %s: Tap 'Allow' on your Android screen", d.name.c_str());
-            } else if (d.adb_status == AdbDeviceStatus::Ready) {
-                ImGui::TextColored(pal.success_emerald, "- %s: READY TO CONNECT", d.name.c_str());
+        if (!devices.empty()) {
+            ImGui::Dummy(ImVec2(0.0f, kSpace8));
+            for (const auto& d : devices) {
+                if (d.transport != TransportType::UsbAdb) continue;
+                if (d.connected) {
+                    ImGui::TextColored(pal.success_emerald, "- %s: CONNECTED", d.name.c_str());
+                } else if (d.connecting) {
+                    ImGui::TextColored(pal.warning_amber, "- %s: CONNECTING", d.name.c_str());
+                } else if (d.adb_status == AdbDeviceStatus::Unauthorized) {
+                    ImGui::TextColored(pal.warning_amber, "- %s: Tap Allow on your Android screen", d.name.c_str());
+                } else if (d.adb_status == AdbDeviceStatus::NoPermissions || d.adb_status == AdbDeviceStatus::Offline) {
+                    ImGui::TextColored(pal.error_crimson, "- %s: ERROR (%s)", d.name.c_str(), d.status_message.c_str());
+                } else {
+                    ImGui::TextColored(pal.text_secondary, "- %s: DISCONNECTED (click Connect on Workspace)", d.name.c_str());
+                }
             }
         }
 
-        ImGui::Dummy(ImVec2(0.0f, kSpace8));
-        if (icon_button("##ModalRescanUsbBtn", IconKind::Refresh, "Rescan USB", ImVec2(152, 34), false, fonts.sans_semibold)) {
+        ImGui::Dummy(ImVec2(0.0f, kSpace12));
+        if (icon_button("##ModalRescanUsbBtn", IconKind::Refresh, "Rescan USB", ImVec2(158, 34), false, fonts.sans_semibold)) {
             if (actions.on_refresh_adb) actions.on_refresh_adb();
         }
         ImGui::SameLine(0.0f, kSpace8);
         push_accent_button_colors();
-        if (icon_button("##ModalUsbDoneBtn", IconKind::CheckCircle, "Done", ImVec2(-1, 34), false, fonts.sans_bold_sm)) {
+        if (icon_button("##ModalUsbDoneBtn", IconKind::CheckCircle, "Done", ImVec2(342, 34), false, fonts.sans_bold_sm)) {
             open = false;
             ImGui::CloseCurrentPopup();
         }
@@ -1567,23 +1846,32 @@ void render_releases_qr_modal(
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(464, 480), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(480, 0), ImGuiCond_Appearing);
 
-    if (ImGui::BeginPopupModal("Install NethrLink on Android", &open, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal("Install NethrLink on Android", &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 448.0f);
         ImGui::TextWrapped(
-            "Scan this QR code with your Android phone or tablet camera to open NethrLink Releases and download the Android app."
+            "Scan this QR code with your phone or tablet camera to download the Android app."
         );
+        ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0.0f, kSpace8));
 
         float qr_size = 216.0f;
-        float avail_w = ImGui::GetContentRegionAvail().x;
+        float avail_w = 448.0f;
         ImVec2 cursor = ImGui::GetCursorScreenPos();
         ImVec2 qr_pos(cursor.x + (avail_w - qr_size) * 0.5f, cursor.y);
         draw_qr_code(ImGui::GetWindowDrawList(), qr_pos, qr_size, kGithubReleasesUrl);
         ImGui::Dummy(ImVec2(avail_w, qr_size + kSpace12));
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-        ImGui::BeginChild("ReleasesUrlBox", ImVec2(0, 40), true);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::BeginChild(
+            "ReleasesUrlBox",
+            ImVec2(avail_w, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
+        ImGui::PopStyleVar();
         if (fonts.mono_bold) ImGui::PushFont(fonts.mono_bold);
         ImGui::TextColored(pal.success_emerald, "%s", kGithubReleasesDisplay);
         if (fonts.mono_bold) ImGui::PopFont();
@@ -1593,15 +1881,15 @@ void render_releases_qr_modal(
         if (!copy_feedback.empty()) {
             ImGui::TextColored(pal.success_emerald, "%s", copy_feedback.c_str());
         } else {
-            ImGui::Dummy(ImVec2(0.0f, kSpace16));
+            ImGui::Dummy(ImVec2(0.0f, kSpace8));
         }
 
-        if (icon_button("##QrCopyLinkBtn", IconKind::Copy, "Copy Releases Link", ImVec2(190, 34), false, fonts.sans_semibold)) {
+        if (icon_button("##QrCopyLinkBtn", IconKind::Copy, "Copy Link", ImVec2(170, 34), false, fonts.sans_semibold)) {
             if (actions.on_copy_releases_url) actions.on_copy_releases_url();
         }
         ImGui::SameLine(0.0f, kSpace8);
         push_accent_button_colors();
-        if (icon_button("##QrDoneBtn", IconKind::CheckCircle, "Done", ImVec2(-1, 34), false, fonts.sans_bold_sm)) {
+        if (icon_button("##QrDoneBtn", IconKind::CheckCircle, "Done", ImVec2(270, 34), false, fonts.sans_bold_sm)) {
             open = false;
             ImGui::CloseCurrentPopup();
         }
@@ -1626,9 +1914,9 @@ void render_onboarding_modal(
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(580, 568), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(ImVec2(600, 584), ImGuiCond_Appearing);
 
-    if (ImGui::BeginPopupModal("Welcome to NethrLink", &open, ImGuiWindowFlags_NoResize)) {
+    if (ImGui::BeginPopupModal("Welcome to NethrLink", &open, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         if (ImGui::IsWindowAppearing()) {
             step = 0;
         }
@@ -1664,25 +1952,30 @@ void render_onboarding_modal(
         }
         ImGui::Dummy(ImVec2(bar_w, kSpace16));
 
-        ImGui::BeginChild("OnboardingBody", ImVec2(0, 396), false);
+        ImGui::BeginChild("OnboardingBody", ImVec2(0, 404), false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
         if (step == 0) {
             const ImVec2 mark_pos = ImGui::GetCursorScreenPos();
-            draw_nethrlink_brand_mark(ImGui::GetWindowDrawList(), mark_pos, 42.0f, true);
-            ImGui::Dummy(ImVec2(42.0f, 42.0f));
+            draw_nethrlink_brand_mark(ImGui::GetWindowDrawList(), mark_pos, 44.0f, true);
+            ImGui::Dummy(ImVec2(44.0f, 44.0f));
             ImGui::SameLine(0.0f, kSpace12);
             ImGui::BeginGroup();
             ImGui::PushFont(fonts.sans_title ? fonts.sans_title : ImGui::GetFont());
-            ImGui::TextColored(pal.text_primary, "Shared Input Over Wired USB");
+            ImGui::TextColored(pal.text_primary, "Control Android from Your PC");
             ImGui::PopFont();
-            ImGui::TextColored(pal.text_secondary, "Control your Android phone or tablet from your PC mouse & keyboard.");
+            ImGui::TextColored(pal.text_secondary, "Use one mouse, keyboard, and clipboard over a wired USB cable.");
             ImGui::EndGroup();
             ImGui::Dummy(ImVec2(0.0f, kSpace12));
 
             auto info_card = [&](const char* id, IconKind icon, const ImVec4& accent, const char* title, const char* desc) {
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace12));
-                ImGui::BeginChild(id, ImVec2(0, 84), true);
+                ImGui::BeginChild(
+                    id,
+                    ImVec2(0, 0),
+                    ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+                );
                 ImGui::PopStyleVar();
                 render_icon_heading(icon, title, fonts.sans_bold ? fonts.sans_bold : ImGui::GetFont(), accent, pal.text_primary);
                 ImGui::TextWrapped("%s", desc);
@@ -1693,23 +1986,23 @@ void render_onboarding_modal(
 
             info_card(
                 "ObCard1", IconKind::Displays, pal.accent_primary,
-                "One-Click Display Alignment",
-                "Choose Left, Right, Top, or Bottom in the Position Guide so cursor crossing aligns automatically."
+                "Quick Screen Alignment",
+                "Pick Left, Right, Top, or Bottom to match where your Android sits beside your monitor."
             );
             info_card(
                 "ObCard2", IconKind::Usb, pal.success_emerald,
-                "Direct Wired USB Connection",
-                "Plug in a USB cable with USB Debugging enabled for low-latency, reliable input without Wi-Fi drops."
+                "Fast Wired USB",
+                "Connect over USB with USB debugging on for low-latency pointer and keyboard control."
             );
             info_card(
                 "ObCard3", IconKind::Transfers, pal.accent_primary,
-                "Shared Clipboard & File Drop",
-                "Sync text across devices automatically, or drop files directly onto a connected device tile."
+                "Shared Clipboard & Files",
+                "Sync copied text automatically or drop files directly onto a connected device."
             );
         } else if (step == 1) {
-            render_icon_heading(IconKind::QrCode, "Install the Android Companion App", fonts.sans_title ? fonts.sans_title : ImGui::GetFont(), pal.accent_primary, pal.text_primary);
+            render_icon_heading(IconKind::QrCode, "Get the Android App", fonts.sans_title ? fonts.sans_title : ImGui::GetFont(), pal.accent_primary, pal.text_primary);
             ImGui::Dummy(ImVec2(0.0f, kSpace4));
-            ImGui::TextWrapped("Scan this QR code with your Android phone or tablet to open NethrLink Releases and install the app.");
+            ImGui::TextWrapped("Scan this QR code with your Android camera to download the companion app.");
             ImGui::Dummy(ImVec2(0.0f, kSpace8));
 
             float qr_size = 184.0f;
@@ -1720,7 +2013,14 @@ void render_onboarding_modal(
             ImGui::Dummy(ImVec2(avail_w, qr_size + kSpace12));
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-            ImGui::BeginChild("ObRelUrl", ImVec2(0, 40), true);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+            ImGui::BeginChild(
+                "ObRelUrl",
+                ImVec2(0, 0),
+                ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+            );
+            ImGui::PopStyleVar();
             if (fonts.mono_bold) ImGui::PushFont(fonts.mono_bold);
             ImGui::TextColored(pal.success_emerald, "%s", kGithubReleasesDisplay);
             if (fonts.mono_bold) ImGui::PopFont();
@@ -1728,7 +2028,7 @@ void render_onboarding_modal(
             ImGui::PopStyleColor();
 
             ImGui::Dummy(ImVec2(0.0f, kSpace4));
-            if (icon_button("##ObCopyUrlBtn", IconKind::Copy, "Copy Releases Link", ImVec2(184, 32), false, fonts.sans_semibold)) {
+            if (icon_button("##ObCopyUrlBtn", IconKind::Copy, "Copy Link", ImVec2(148, 34), false, fonts.sans_semibold)) {
                 if (actions.on_copy_releases_url) actions.on_copy_releases_url();
             }
             if (!copy_feedback.empty()) {
@@ -1736,40 +2036,50 @@ void render_onboarding_modal(
                 ImGui::TextColored(pal.success_emerald, "%s", copy_feedback.c_str());
             }
         } else if (step == 2) {
-            render_icon_heading(IconKind::Usb, "Connect Over USB", fonts.sans_title ? fonts.sans_title : ImGui::GetFont(), pal.success_emerald, pal.text_primary);
+            render_icon_heading(IconKind::Usb, "Plug In Over USB", fonts.sans_title ? fonts.sans_title : ImGui::GetFont(), pal.success_emerald, pal.text_primary);
             ImGui::Dummy(ImVec2(0.0f, kSpace8));
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-            ImGui::BeginChild("ObUsbCard", ImVec2(0, 168), true);
+            ImGui::BeginChild(
+                "ObUsbCard",
+                ImVec2(0, 0),
+                ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+            );
             ImGui::PopStyleVar();
             if (fonts.sans_bold) ImGui::PushFont(fonts.sans_bold);
             ImGui::TextColored(pal.success_emerald, "Wired USB Connection");
             if (fonts.sans_bold) ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, kSpace4));
             ImGui::TextWrapped(
-                "Enable USB Debugging in Android Developer Options, plug in your USB cable, accept the trust prompt, and click Connect on Workspace."
+                "Turn on USB debugging in Android Developer options, plug in your USB cable, tap Allow, and click Connect on Workspace."
             );
             ImGui::Dummy(ImVec2(0.0f, kSpace8));
             ImGui::TextColored(
-                adb_available ? pal.success_emerald : pal.warning_amber,
-                "Host Bridge Tool: %s",
-                adb_available ? "READY" : "Not detected in PATH — install Android Platform Tools"
+                adb_available ? pal.success_emerald : pal.error_crimson,
+                "USB Debug Tool: %s",
+                adb_available ? "INSTALLED" : "MISSING - install Android Platform Tools"
             );
             ImGui::EndChild();
             ImGui::PopStyleColor();
         } else {
-            render_icon_heading(IconKind::DragMove, "Arrange Your Workspace & Controls", fonts.sans_title ? fonts.sans_title : ImGui::GetFont(), pal.accent_primary, pal.text_primary);
+            render_icon_heading(IconKind::DragMove, "Arrange & Move Between Screens", fonts.sans_title ? fonts.sans_title : ImGui::GetFont(), pal.accent_primary, pal.text_primary);
             ImGui::Dummy(ImVec2(0.0f, kSpace8));
 
             ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-            ImGui::BeginChild("ObCanvasCard", ImVec2(0, 260), true);
+            ImGui::BeginChild(
+                "ObCanvasCard",
+                ImVec2(0, 0),
+                ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+            );
             ImGui::PopStyleVar();
             ImGui::TextWrapped(
-                "1. After your device connects, click [Left], [Right], [Top], or [Bottom] in the Position Guide bar to align it automatically.\n\n"
-                "2. Open Displays anytime to fine-tune screen offsets or toggle active crossing edges.\n\n"
-                "3. Move your cursor across an enabled edge to control Android. Move back across the edge—or press Ctrl+Alt+Shift+Esc anytime—to return immediately to your PC."
+                "1. After your device connects, choose Left, Right, Top, or Bottom to align it.\n\n"
+                "2. Open Displays anytime to fine-tune positions or crossing edges.\n\n"
+                "3. Move your cursor off an enabled edge to control Android, or press Ctrl+Alt+Shift+Esc anytime to return to your PC."
             );
             ImGui::EndChild();
             ImGui::PopStyleColor();

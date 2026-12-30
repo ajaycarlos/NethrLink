@@ -39,11 +39,16 @@ namespace nethrlink::desktop {
 
 namespace {
 
-void shutdown_and_close_sock(intptr_t& sock) {
-    if (sock >= 0) {
-        SHUTDOWN_SOCKET(sock);
-        CLOSE_SOCKET(sock);
-        sock = -1;
+void shutdown_and_close_sock(std::atomic<intptr_t>& sock, std::mutex* send_mtx = nullptr) {
+    const intptr_t fd = sock.exchange(-1);
+    if (fd >= 0) {
+        SHUTDOWN_SOCKET(fd);
+        if (send_mtx) {
+            std::lock_guard<std::mutex> lk(*send_mtx);
+            CLOSE_SOCKET(fd);
+        } else {
+            CLOSE_SOCKET(fd);
+        }
     }
 }
 
@@ -354,7 +359,7 @@ bool UsbTransportServer::connect_adb_forwarded(const std::string& serial, const 
     auto session = std::make_shared<PeerSession>();
     session->device_id = "adb:" + serial;
     session->device_name = name;
-    session->tcp_sock = sock;
+    session->tcp_sock.store(sock);
 
     std::shared_ptr<PeerSession> old_session;
     {
@@ -362,11 +367,12 @@ bool UsbTransportServer::connect_adb_forwarded(const std::string& serial, const 
         auto it = sessions_.find(session->device_id);
         if (it != sessions_.end()) {
             old_session = it->second;
-            sessions_.erase(it);
         }
+        sessions_[session->device_id] = session;
     }
-    if (old_session && old_session->tcp_sock >= 0) {
-        shutdown_and_close_sock(old_session->tcp_sock);
+    if (old_session) {
+        old_session->disconnect_requested.store(true);
+        shutdown_and_close_sock(old_session->tcp_sock, &old_session->send_mtx);
     }
 
     begin_worker();
@@ -380,9 +386,14 @@ bool UsbTransportServer::connect_adb_forwarded(const std::string& serial, const 
         }).detach();
     } catch (...) {
         end_worker();
-        if (session && session->tcp_sock >= 0) {
-            shutdown_and_close_sock(session->tcp_sock);
+        {
+            std::lock_guard<std::mutex> lk(sessions_mtx_);
+            auto it = sessions_.find(session->device_id);
+            if (it != sessions_.end() && it->second == session) {
+                sessions_.erase(it);
+            }
         }
+        shutdown_and_close_sock(session->tcp_sock, &session->send_mtx);
         return false;
     }
     return true;
@@ -396,8 +407,9 @@ void UsbTransportServer::disconnect_device(const std::string& device_id) {
         if (it == sessions_.end()) return;
         sess = it->second;
     }
+    sess->disconnect_requested.store(true);
     send_tcp_packet(sess, proto::MsgType::Disconnect, {});
-    close_session(device_id);
+    close_session(device_id, "Disconnected by user");
 }
 
 void UsbTransportServer::disconnect_all() {
@@ -405,13 +417,13 @@ void UsbTransportServer::disconnect_all() {
     {
         std::lock_guard<std::mutex> lk(sessions_mtx_);
         for (auto& [_, s] : sessions_) all.push_back(s);
+        sessions_.clear();
     }
     for (auto& s : all) {
+        s->disconnect_requested.store(true);
         send_tcp_packet(s, proto::MsgType::Disconnect, {});
-        shutdown_and_close_sock(s->tcp_sock);
+        shutdown_and_close_sock(s->tcp_sock, &s->send_mtx);
     }
-    std::lock_guard<std::mutex> lk(sessions_mtx_);
-    sessions_.clear();
 }
 
 bool UsbTransportServer::is_device_connected(const std::string& device_id) const {
@@ -723,12 +735,13 @@ bool UsbTransportServer::send_tcp_packet(
     std::span<const uint8_t> payload
 ) {
     std::lock_guard<std::mutex> lk(session->send_mtx);
-    if (session->tcp_sock < 0) return false;
+    const intptr_t sock = session->tcp_sock.load();
+    if (sock < 0) return false;
     uint32_t seq = session->tx_seq++;
     uint64_t ts = now_us();
     auto wire = proto::encode_packet(type, seq, ts, payload, 0);
     if (wire.empty()) return false;
-    return send_all_tcp(session->tcp_sock, wire);
+    return send_all_tcp(sock, wire);
 }
 
 void UsbTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session) {
@@ -743,7 +756,7 @@ void UsbTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session)
     };
     if (!send_tcp_packet(session, proto::MsgType::Hello, proto::serialize(srv_hello))) {
         std::string dev_id = session->device_id;
-        close_session_if_match(session);
+        close_session_if_match(session, "Failed to send Hello (link closed)");
         if (!dev_id.empty() && callbacks_.on_connect_failed) {
             callbacks_.on_connect_failed(dev_id, "Failed to send Hello (link closed)");
         }
@@ -752,29 +765,52 @@ void UsbTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session)
 
     std::string fail_reason = "Connection closed before handshake";
     std::vector<uint8_t> rx_buf(4096);
-    while (running_.load() && session->tcp_sock >= 0) {
-        if (!wait_readable(session->tcp_sock, session->handshake_completed ? 100 : 250)) {
-            if (!running_.load()) break;
+    while (running_.load()) {
+        const intptr_t cur_sock = session->tcp_sock.load();
+        if (cur_sock < 0) {
+            fail_reason = session->close_reason.empty()
+                ? (session->disconnect_requested.load() ? "Closed locally" : "USB transport socket closed")
+                : session->close_reason;
+            break;
+        }
+        if (!wait_readable(cur_sock, session->handshake_completed ? 100 : 250)) {
+            if (!running_.load()) {
+                fail_reason = "Desktop app stopping";
+                break;
+            }
             if (!session->handshake_completed) {
                 if (now_us() - session->last_heartbeat_us > 4000000ULL && session->last_heartbeat_us > 0) {
-                    fail_reason = "Handshake timed out — open NethrLink on Android";
+                    fail_reason = "Handshake timed out - open NethrLink on Android";
                     break;
                 }
             }
             continue;
         }
         int n = ::recv(
-            static_cast<native_socket_t>(session->tcp_sock),
+            static_cast<native_socket_t>(cur_sock),
             reinterpret_cast<char*>(rx_buf.data()),
             static_cast<int>(rx_buf.size()),
             0
         );
         if (n == 0) {
-            fail_reason = "Android closed connection — ensure NethrLink app is open";
+            fail_reason = session->handshake_completed
+                ? "Android closed USB connection (EOF)"
+                : "Android closed connection before handshake";
             break;
         }
         if (n < 0) {
-            fail_reason = std::string("TCP recv error: ") + std::strerror(errno);
+#ifndef _WIN32
+            if (errno == EINTR) continue;
+            fail_reason = session->disconnect_requested.load()
+                ? "Closed locally"
+                : (std::string("TCP recv error: ") + std::strerror(errno));
+#else
+            int werr = WSAGetLastError();
+            if (werr == WSAEINTR) continue;
+            fail_reason = session->disconnect_requested.load()
+                ? "Closed locally"
+                : ("TCP recv error (WSA " + std::to_string(werr) + ")");
+#endif
             break;
         }
 
@@ -786,14 +822,16 @@ void UsbTransportServer::handle_tcp_client(std::shared_ptr<PeerSession> session)
             process_packet(session, pkt);
         }
         if (err) {
-            fail_reason = "Protocol framing error during handshake";
+            fail_reason = session->handshake_completed
+                ? "Protocol framing error"
+                : "Protocol framing error during handshake";
             break;
         }
     }
 
     const bool did_handshake = session->handshake_completed;
     const std::string dev_id = session->device_id;
-    close_session_if_match(session);
+    close_session_if_match(session, fail_reason);
     if (!did_handshake && !dev_id.empty() && callbacks_.on_connect_failed) {
         callbacks_.on_connect_failed(dev_id, fail_reason);
     }
@@ -816,8 +854,9 @@ void UsbTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
                     }
                     sessions_[session->device_id] = session;
                 }
-                if (replaced && replaced->tcp_sock >= 0) {
-                    shutdown_and_close_sock(replaced->tcp_sock);
+                if (replaced) {
+                    replaced->disconnect_requested.store(true);
+                    shutdown_and_close_sock(replaced->tcp_sock, &replaced->send_mtx);
                 }
                 if (callbacks_.on_device_connected) {
                     ManagedDevice dev;
@@ -1109,7 +1148,7 @@ void UsbTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
             break;
         }
         case proto::MsgType::Disconnect: {
-            close_session_if_match(session);
+            close_session_if_match(session, "Android requested disconnect");
             break;
         }
         default:
@@ -1117,40 +1156,47 @@ void UsbTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
     }
 }
 
-void UsbTransportServer::close_session(const std::string& device_id) {
+void UsbTransportServer::close_session(const std::string& device_id, const std::string& reason) {
     if (device_id.empty()) return;
     std::shared_ptr<PeerSession> removed;
+    bool was_active = false;
     {
         std::lock_guard<std::mutex> lk(sessions_mtx_);
         auto it = sessions_.find(device_id);
         if (it == sessions_.end()) return;
         removed = it->second;
+        was_active = removed->handshake_completed;
+        if (removed->close_reason.empty()) removed->close_reason = reason;
         sessions_.erase(it);
     }
-    if (removed->tcp_sock >= 0) {
-        shutdown_and_close_sock(removed->tcp_sock);
-    }
-    if (callbacks_.on_device_disconnected) {
-        callbacks_.on_device_disconnected(device_id);
+    removed->disconnect_requested.store(true);
+    shutdown_and_close_sock(removed->tcp_sock, &removed->send_mtx);
+    std::fprintf(stderr, "[NethrLink][USB] Session %s (%s) closed: %s\n",
+        device_id.c_str(), removed->device_name.c_str(), reason.c_str());
+    if (was_active && callbacks_.on_device_disconnected) {
+        callbacks_.on_device_disconnected(device_id, reason);
     }
 }
 
-void UsbTransportServer::close_session_if_match(const std::shared_ptr<PeerSession>& session) {
+void UsbTransportServer::close_session_if_match(const std::shared_ptr<PeerSession>& session, const std::string& reason) {
     if (!session) return;
     bool was_active = false;
     if (!session->device_id.empty()) {
         std::lock_guard<std::mutex> lk(sessions_mtx_);
         auto it = sessions_.find(session->device_id);
         if (it != sessions_.end() && it->second == session) {
+            was_active = session->handshake_completed;
+            if (session->close_reason.empty()) session->close_reason = reason;
             sessions_.erase(it);
-            was_active = true;
         }
     }
-    if (session->tcp_sock >= 0) {
-        shutdown_and_close_sock(session->tcp_sock);
-    }
-    if (was_active && callbacks_.on_device_disconnected) {
-        callbacks_.on_device_disconnected(session->device_id);
+    shutdown_and_close_sock(session->tcp_sock, &session->send_mtx);
+    if (was_active) {
+        std::fprintf(stderr, "[NethrLink][USB] Session %s (%s) ended: %s\n",
+            session->device_id.c_str(), session->device_name.c_str(), reason.c_str());
+        if (callbacks_.on_device_disconnected) {
+            callbacks_.on_device_disconnected(session->device_id, reason);
+        }
     }
 }
 
@@ -1168,12 +1214,12 @@ void UsbTransportServer::heartbeat_loop() {
         auto bytes = proto::serialize(hb);
         for (const auto& s : snapshot) {
             const uint64_t last_rx = s->last_rx_us.load();
-            if (last_rx > 0 && (cur_us - last_rx) > 6500000ULL) {
-                close_session_if_match(s);
+            if (last_rx > 0 && (cur_us - last_rx) > 12000000ULL) {
+                close_session_if_match(s, "Idle heartbeat timeout (>12s without RX)");
                 continue;
             }
             if (!send_tcp_packet(s, proto::MsgType::Heartbeat, bytes)) {
-                close_session_if_match(s);
+                close_session_if_match(s, "Heartbeat write failed (link closed)");
             }
         }
         for (int i = 0; i < 20 && running_.load(); ++i) {

@@ -463,3 +463,40 @@ TEST_CASE("WorkspaceEngine align_device_to_host places and maps cursor across al
     REQUIRE(tr_bot.has_value());
     REQUIRE(tr_bot->target_id == "adb:tab");
 }
+
+TEST_CASE("WorkspaceEngine align_device_to_host chains multiple devices on same side without overlapping", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "Laptop", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080, .dpi_scale = 1.0,
+        .active_edges = Edge::None, .connected = true
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:tab", .name = "SM-X115", .is_pc = false,
+        .x = 0.0, .y = 0.0, .width_px = 1340, .height_px = 800, .dpi_scale = 1.33125,
+        .active_edges = Edge::None, .connected = true
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:phone", .name = "M2006C3LII", .is_pc = false,
+        .x = 0.0, .y = 0.0, .width_px = 720, .height_px = 1600, .dpi_scale = 2.0,
+        .active_edges = Edge::None, .connected = true
+    });
+
+    REQUIRE(ws.align_device_to_host("adb:tab", PlacementSide::Right));
+    REQUIRE(ws.align_device_to_host("adb:phone", PlacementSide::Right));
+
+    const auto* tab = ws.find_screen("adb:tab");
+    const auto* phone = ws.find_screen("adb:phone");
+    REQUIRE(tab != nullptr);
+    REQUIRE(phone != nullptr);
+    REQUIRE(tab->x == Catch::Approx(1920.0));
+    REQUIRE(phone->x == Catch::Approx(tab->right()));
+
+    auto pc_to_tab = ws.evaluate_crossing("pc-0", 1924.0, 540.0);
+    REQUIRE(pc_to_tab.has_value());
+    REQUIRE(pc_to_tab->target_id == "adb:tab");
+
+    auto tab_to_phone = ws.evaluate_crossing("adb:tab", tab->logical_width() + 4.0, tab->logical_height() * 0.5);
+    REQUIRE(tab_to_phone.has_value());
+    REQUIRE(tab_to_phone->target_id == "adb:phone");
+}

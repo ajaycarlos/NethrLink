@@ -156,8 +156,8 @@ fun GuidedSetupChecklistCard(
                     )
                     Text(
                         text = when {
-                            state.allReady && state.connected -> "All checks passed · USB bridge active"
-                            state.allReady -> "All checks passed · Connect USB cable & click Connect on Desktop"
+                            state.allReady && state.connected -> "Setup complete · Connected to your PC"
+                            state.allReady -> "Setup complete · Plug in your USB cable and click Connect on Desktop"
                             else -> "Complete ${4 - state.completedCount} remaining step(s) to start"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -175,7 +175,7 @@ fun GuidedSetupChecklistCard(
                     border = BorderStroke(1.dp, NethrColors.BorderSubtle)
                 ) {
                     Text(
-                        text = if (state.allReady) "READY" else "${state.completedCount}/4",
+                        text = "${state.completedCount}/4",
                         style = NethrTypography.statusBadge,
                         color = if (state.allReady) NethrColors.SuccessEmerald else NethrColors.AccentPrimary,
                         modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = NethrSpace.xs)
@@ -300,8 +300,8 @@ fun GuidedSetupChecklistCard(
                     title = "Ready to Bridge",
                     status = state.step4Ready,
                     summary = when {
-                        state.allReady && state.connected -> "Active USB link established. Control is ready."
-                        state.allReady -> "All checks passed! Plug in your USB cable and click Connect in NethrLink Desktop."
+                        state.allReady && state.connected -> "Connected to your PC. Input control is active."
+                        state.allReady -> "All checks complete. Plug in your USB cable and click Connect in NethrLink Desktop."
                         else -> "Finish Steps 1–3 above. Status updates automatically when you return from Settings."
                     },
                     actionLabel = null,

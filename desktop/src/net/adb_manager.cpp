@@ -388,7 +388,7 @@ std::vector<ManagedDevice> AdbManager::query_devices() {
 
         if (state == "device") {
             dev.adb_status = AdbDeviceStatus::Ready;
-            dev.status_message = "USB Ready";
+            dev.status_message = "Detected over USB";
         } else if (state == "unauthorized") {
             dev.adb_status = AdbDeviceStatus::Unauthorized;
             dev.status_message = "Tap 'Allow USB debugging' on Android";
@@ -406,14 +406,57 @@ std::vector<ManagedDevice> AdbManager::query_devices() {
 
 void AdbManager::worker_loop() {
     std::string last_sig;
+    std::vector<std::string> last_ready_ids;
+    auto extract_ready = [](const std::vector<ManagedDevice>& devs) {
+        std::vector<std::string> ids;
+        for (const auto& d : devs) {
+            if (d.adb_status == AdbDeviceStatus::Ready) ids.push_back(d.id);
+        }
+        return ids;
+    };
+    auto contains_id = [](const std::vector<std::string>& ids, const std::string& target) {
+        for (const auto& id : ids) {
+            if (id == target) return true;
+        }
+        return false;
+    };
+
     while (running_.load()) {
         auto list = query_devices();
+        auto cur_ready = extract_ready(list);
+        bool lost_ready = false;
+        for (const auto& prev_id : last_ready_ids) {
+            if (!contains_id(cur_ready, prev_id)) {
+                lost_ready = true;
+                break;
+            }
+        }
+        // Debounce transient ADB daemon stalls or RNDIS re-enumeration before dropping active sessions.
+        if ((lost_ready || !adb_available_.load()) && !last_ready_ids.empty() && running_.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            if (running_.load()) {
+                list = query_devices();
+                cur_ready = extract_ready(list);
+            }
+        }
+
         std::string sig = adb_available_.load() ? "1:" : "0:";
         for (const auto& d : list) {
             sig += d.id + "#" + std::to_string(static_cast<int>(d.adb_status)) + ";";
         }
         if (sig != last_sig || scan_requested_.exchange(false)) {
+            for (const auto& prev_id : last_ready_ids) {
+                if (!contains_id(cur_ready, prev_id)) {
+                    std::fprintf(
+                        stderr,
+                        "[NethrLink][ADB] Ready USB device vanished: %s (adb_available=%d)\n",
+                        prev_id.c_str(),
+                        adb_available_.load() ? 1 : 0
+                    );
+                }
+            }
             last_sig = sig;
+            last_ready_ids = std::move(cur_ready);
             if (callback_) {
                 callback_(std::move(list));
             }

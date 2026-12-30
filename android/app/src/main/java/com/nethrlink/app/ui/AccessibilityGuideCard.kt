@@ -126,7 +126,7 @@ fun AccessibilityRestrictedGuide(
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(NethrSpace.xs)) {
                     Text(
-                        text = "Android 13+ restricts Accessibility for sideloaded APKs until unlocked in App Info:",
+                        text = "Android 13 and newer restrict Accessibility for manually installed apps until unlocked in App Info:",
                         style = MaterialTheme.typography.bodySmall,
                         color = NethrColors.TextSecondary
                     )

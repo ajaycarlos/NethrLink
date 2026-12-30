@@ -97,12 +97,19 @@ class NethrClientManagerTest {
                     return "content://downloads/NethrLink/$fileName"
                 }
 
-                override fun abort() {
-                    abortedCount.incrementAndGet()
-                    lastWrittenBytes.reset()
-                }
-            }
+        override fun abort() {
+            abortedCount.incrementAndGet()
+            lastWrittenBytes.reset()
         }
+    }
+}
+    }
+
+    private fun sendTestHello(sock: Socket, seq: Long = 1L, tsUs: Long = 100L) {
+        val hello = NethrProto.serializeHello(NethrProto.HelloPayload(0x1F, "pc-1", "LinuxHost"))
+        val out = sock.getOutputStream()
+        out.write(NethrProto.encodePacket(NethrProto.MsgType.HELLO, seq, tsUs, hello))
+        out.flush()
     }
 
     @Test
@@ -134,6 +141,7 @@ class NethrClientManagerTest {
             for (i in 1..20) {
                 val s = Socket()
                 s.connect(InetSocketAddress("127.0.0.1", port), 1000)
+                sendTestHello(s)
                 clientSockets.add(s)
                 if (i % 4 == 0) {
                     manager.disconnect()
@@ -144,6 +152,7 @@ class NethrClientManagerTest {
             // Final clean connection should become connected
             val finalSock = Socket()
             finalSock.connect(InetSocketAddress("127.0.0.1", port), 1000)
+            sendTestHello(finalSock)
             clientSockets.add(finalSock)
 
             val connDeadline = System.currentTimeMillis() + 2000L
@@ -188,6 +197,7 @@ class NethrClientManagerTest {
             assertTrue(port > 0)
 
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val fileData = "Hello NethrLink v1.5.0 chunked transfer!".toByteArray()
                 val sha = MessageDigest.getInstance("SHA-256").digest(fileData)
@@ -252,6 +262,7 @@ class NethrClientManagerTest {
             assertTrue(port > 0)
 
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val scrollPayload = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
                     .putShort((-120).toShort())
@@ -306,6 +317,7 @@ class NethrClientManagerTest {
             assertTrue(port > 0)
 
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 fun movePayload(nx: Int, ny: Int, vis: Int = 1): ByteArray =
                     ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
@@ -359,6 +371,7 @@ class NethrClientManagerTest {
             assertTrue(port > 0)
 
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val connDeadline = System.currentTimeMillis() + 2000L
                 while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
@@ -411,6 +424,7 @@ class NethrClientManagerTest {
             }
             assertTrue(port > 0)
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 out.write(NethrProto.encodePacket(NethrProto.MsgType.TEXT_UTF8, 1L, 100L, NethrProto.serializeText("Hello Tablet 👍")))
                 out.write(NethrProto.encodePacket(NethrProto.MsgType.CLIPBOARD_SYNC, 2L, 101L, NethrProto.serializeText("Copied URL")))
@@ -449,6 +463,7 @@ class NethrClientManagerTest {
             assertTrue(port > 0)
 
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val connDeadline = System.currentTimeMillis() + 2000L
                 while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
@@ -496,6 +511,7 @@ class NethrClientManagerTest {
             assertTrue(port > 0)
 
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val keyPayload = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.BIG_ENDIAN)
                     .putShort(0x06.toShort()) // HID 'C'
@@ -541,6 +557,7 @@ class NethrClientManagerTest {
             assertTrue(port > 0)
 
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock)
                 val inp = sock.getInputStream()
                 val connDeadline = System.currentTimeMillis() + 2000L
                 while (System.currentTimeMillis() < connDeadline && !manager.uiState.value.connected) {
@@ -594,6 +611,7 @@ class NethrClientManagerTest {
             }
             assertTrue(port > 0)
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val payload = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
                     .putShort((-240).toShort())
@@ -631,6 +649,7 @@ class NethrClientManagerTest {
             }
             assertTrue(port > 0)
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val payload = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
                     .putShort(360.toShort())
@@ -667,6 +686,7 @@ class NethrClientManagerTest {
             }
             assertTrue(port > 0)
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val mv = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
                     .putShort(32768.toShort()).putShort(32768.toShort())
@@ -700,6 +720,7 @@ class NethrClientManagerTest {
             }
             assertTrue(port > 0)
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 val down = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN)
                     .put(1.toByte()).put(1.toByte()).putShort(20000.toShort()).putShort(20000.toShort()).array()
@@ -734,6 +755,7 @@ class NethrClientManagerTest {
             }
             assertTrue(port > 0)
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock)
                 val inp = sock.getInputStream()
                 val buf = ByteArray(4096)
                 var len = 0
@@ -779,6 +801,7 @@ class NethrClientManagerTest {
             }
             assertTrue(port > 0)
             Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock, seq = 0L)
                 val out = sock.getOutputStream()
                 out.write(NethrProto.encodePacket(NethrProto.MsgType.RELEASE_ALL, 1L, 100L))
                 out.flush()
@@ -826,13 +849,81 @@ class NethrClientManagerTest {
             }
 
             // Reconnecting after cable plug-back works cleanly without restarting listener
-            Socket("127.0.0.1", port).use { _ ->
+            Socket("127.0.0.1", port).use { reconn ->
+                sendTestHello(reconn)
                 val w2 = System.currentTimeMillis() + 2000L
                 while (System.currentTimeMillis() < w2 && !manager.uiState.value.connected) {
                     Thread.sleep(15L)
                 }
                 assertTrue(manager.uiState.value.connected)
                 assertTrue(listener.sessionStarts.get() >= 2)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
+
+    @Test
+    fun unauthenticatedLocalProbesDoNotHijackActiveSessionOrStartForegroundService() {
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = TestBridge(), usbListenPort = 0)
+        try {
+            manager.startListeners()
+            var port = -1
+            val deadline = System.currentTimeMillis() + 3000L
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+
+            // 1) Bare connect + EOF and HTTP probe when idle must NOT start FGS or mark connected
+            Socket("127.0.0.1", port).use { probe1 ->
+                probe1.getOutputStream().write("GET / HTTP/1.1\r\n\r\n".toByteArray())
+                probe1.getOutputStream().flush()
+            }
+            Socket("127.0.0.1", port).close()
+            Thread.sleep(150L)
+            assertFalse(manager.uiState.value.connected)
+            assertEquals(0, listener.sessionStarts.get())
+
+            // 2) Establish real authenticated Desktop USB session
+            Socket("127.0.0.1", port).use { legit ->
+                sendTestHello(legit)
+                val w = System.currentTimeMillis() + 2000L
+                while (System.currentTimeMillis() < w && !manager.uiState.value.connected) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(manager.uiState.value.connected)
+                assertEquals(1, listener.sessionStarts.get())
+
+                // 3) Simulate loopback scanner probes (TCP close, HTTP/TLS garbage, silent slow probe)
+                Socket("127.0.0.1", port).close()
+                Socket("127.0.0.1", port).use { badMagic ->
+                    badMagic.getOutputStream().write(byteArrayOf(0x16, 0x03, 0x01, 0x00, 0x2A))
+                    badMagic.getOutputStream().flush()
+                }
+                val silentScanner = Socket("127.0.0.1", port)
+                Thread.sleep(250L)
+
+                // Active legitimate session must remain untouched with zero spurious restarts/teardowns
+                assertTrue(manager.uiState.value.connected)
+                assertEquals(1, listener.sessionStarts.get())
+                assertEquals(0, listener.sessionEnds.get())
+
+                // Verify legitimate session still dispatches input cleanly while silent scanner sits idle
+                val mv = ByteBuffer.allocate(9).order(ByteOrder.BIG_ENDIAN)
+                    .putShort(12345.toShort()).putShort(23456.toShort())
+                    .putShort(0).putShort(0).put(1.toByte()).array()
+                legit.getOutputStream().write(NethrProto.encodePacket(NethrProto.MsgType.POINTER_MOVE, 2L, 200L, mv))
+                legit.getOutputStream().flush()
+                val cw = System.currentTimeMillis() + 1500L
+                while (System.currentTimeMillis() < cw && listener.cursorEvents.get() == 0) {
+                    Thread.sleep(15L)
+                }
+                assertTrue(listener.cursorEvents.get() >= 1)
+                runCatching { silentScanner.close() }
             }
         } finally {
             runCatching { manager.stopAll() }

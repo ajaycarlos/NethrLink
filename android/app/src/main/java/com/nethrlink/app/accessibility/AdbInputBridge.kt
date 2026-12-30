@@ -228,7 +228,7 @@ object AdbInputBridge {
     }
 
     /**
-     * Applies progressive logarithmic + 0.78x friction damping to rapid vertical scroll notches
+     * Applies progressive logarithmic + gentle 0.90x friction damping to rapid vertical scroll notches
      * while preserving 1:1 fidelity on slow/fine trackpad ticks.
      */
     internal fun dampVerticalScrollNotches(vScrollNotches: Float, isHighVelocitySpike: Boolean = false): Float {
@@ -236,8 +236,8 @@ object AdbInputBridge {
         val mag = kotlin.math.abs(vScrollNotches)
         if (mag <= 0.35f) return vScrollNotches
         val sign = if (vScrollNotches > 0f) 1f else -1f
-        val logDamped = 0.35f + 0.32f * kotlin.math.ln(1f + (mag - 0.35f) / 0.32f)
-        val damped = if (isHighVelocitySpike || mag > 0.75f) logDamped * 0.78f else logDamped
+        val logDamped = 0.35f + 0.36f * kotlin.math.ln(1f + (mag - 0.35f) / 0.36f)
+        val damped = if (isHighVelocitySpike || mag > 0.75f) logDamped * 0.90f else logDamped
         return sign * damped.coerceAtMost(0.95f)
     }
 
@@ -267,6 +267,7 @@ object AdbInputBridge {
         pxY: Float,
         hScrollNotches: Float,
         vScrollNotches: Float,
+        applyVerticalDamping: Boolean = true,
         onFallback: () -> Unit
     ): Boolean {
         if (!isBridgeActiveCached()) return false
@@ -277,11 +278,15 @@ object AdbInputBridge {
         if (vSign != 0) {
             lastVerticalScrollSign = vSign
         }
-        val dampedV = dampVerticalScrollNotches(
-            vScrollNotches,
-            isHighVelocitySpike = kotlin.math.abs(vScrollNotches) > 0.65f
-        )
-        val cmd = buildScrollCommand(pxX, pxY, hScrollNotches, dampedV) ?: return true
+        val effectiveV = if (applyVerticalDamping) {
+            dampVerticalScrollNotches(
+                vScrollNotches,
+                isHighVelocitySpike = kotlin.math.abs(vScrollNotches) > 0.65f
+            )
+        } else {
+            vScrollNotches
+        }
+        val cmd = buildScrollCommand(pxX, pxY, hScrollNotches, effectiveV) ?: return true
 
         val epoch = sessionEpoch.get()
         val vEpoch = verticalScrollEpoch.get()

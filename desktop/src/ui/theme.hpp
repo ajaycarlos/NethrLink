@@ -12,7 +12,7 @@ namespace nethrlink::desktop::ui {
 
 inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
-inline constexpr const char* kAppVersion = "10.5.0";
+inline constexpr const char* kAppVersion = "11.2.7";
 
 // Unified 4px / 8px Fluent 2 + Obsidian & Nether Portal spacing & radius tokens
 inline constexpr float kSpace4  = 4.0f;
@@ -129,30 +129,25 @@ void render_top_header_bar(
 void render_navigation_shell(
     AppConfig& config,
     const std::vector<ManagedDevice>& devices,
+    bool adb_available,
     bool compact_layout,
     const UiFonts& fonts,
     const UiActions& actions
 );
 
-/**
- * Interactive "Where is your connected device?" Position Guide bar with [Left] [Right] [Top] [Bottom]
- * visual alignment toggles and live miniature laptop/tablet arrangement diagram.
- */
-void render_position_guide_bar(
-    const WorkspaceEngine& workspace,
-    const std::vector<ManagedDevice>& devices,
+void render_post_connect_drag_callout(
     AppConfig& config,
+    const std::vector<ManagedDevice>& devices,
+    std::string& selected_screen_id,
     const UiFonts& fonts,
     const UiActions& actions
 );
 
-/**
- * Non-blocking post-connect callout prompting the user on first unaligned connection
- * to select Left/Right/Top/Bottom for instant automatic display alignment.
- */
-void render_post_connect_drag_callout(
-    AppConfig& config,
+void render_position_guide_bar(
+    const WorkspaceEngine& workspace,
     const std::vector<ManagedDevice>& devices,
+    std::string& selected_screen_id,
+    AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions
 );
@@ -178,7 +173,7 @@ void render_workspace_canvas(
     AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions,
-    float dt_sec,
+    float anim_time_sec,
     bool os_file_drag_active = false,
     std::vector<ScreenTileHitbox>* out_hitboxes = nullptr
 );
@@ -192,7 +187,7 @@ void render_displays_page(
     AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions,
-    float dt_sec,
+    float anim_time_sec,
     bool os_file_drag_active = false,
     std::vector<ScreenTileHitbox>* out_hitboxes = nullptr
 );

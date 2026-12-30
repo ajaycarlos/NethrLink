@@ -83,39 +83,39 @@ void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts) {
     const fs::path mono_reg  = fonts_dir / "JetBrainsMono-Regular.ttf";
     const fs::path mono_bold = fonts_dir / "JetBrainsMono-Bold.ttf";
 
-    ImFont* base_fallback = load_ttf_or_null(io, pjs_reg, 14.0f, font_cfg);
-    if (!base_fallback) base_fallback = load_ttf_or_null(io, inter_reg, 14.0f, font_cfg);
+    ImFont* base_fallback = load_ttf_or_null(io, pjs_reg, 15.5f, font_cfg);
+    if (!base_fallback) base_fallback = load_ttf_or_null(io, inter_reg, 15.5f, font_cfg);
     if (!base_fallback) base_fallback = io.Fonts->AddFontDefault();
 
     out_fonts.sans = base_fallback;
     io.FontDefault = out_fonts.sans;
 
-    out_fonts.sans_small = load_ttf_or_null(io, pjs_med, 12.0f, font_cfg);
-    if (!out_fonts.sans_small) out_fonts.sans_small = load_ttf_or_null(io, inter_reg, 12.0f, font_cfg);
+    out_fonts.sans_small = load_ttf_or_null(io, pjs_med, 13.5f, font_cfg);
+    if (!out_fonts.sans_small) out_fonts.sans_small = load_ttf_or_null(io, inter_reg, 13.5f, font_cfg);
     if (!out_fonts.sans_small) out_fonts.sans_small = base_fallback;
 
-    out_fonts.sans_semibold = load_ttf_or_null(io, pjs_semi, 14.0f, font_cfg);
+    out_fonts.sans_semibold = load_ttf_or_null(io, pjs_semi, 15.5f, font_cfg);
     if (!out_fonts.sans_semibold) out_fonts.sans_semibold = base_fallback;
 
-    out_fonts.sans_bold = load_ttf_or_null(io, pjs_bold, 16.0f, font_cfg);
+    out_fonts.sans_bold = load_ttf_or_null(io, pjs_bold, 17.5f, font_cfg);
     if (!out_fonts.sans_bold) out_fonts.sans_bold = out_fonts.sans_semibold;
 
-    out_fonts.sans_bold_sm = load_ttf_or_null(io, pjs_bold, 12.5f, font_cfg);
+    out_fonts.sans_bold_sm = load_ttf_or_null(io, pjs_bold, 14.0f, font_cfg);
     if (!out_fonts.sans_bold_sm) out_fonts.sans_bold_sm = out_fonts.sans_bold;
 
-    out_fonts.sans_title = load_ttf_or_null(io, pjs_ebold, 20.0f, font_cfg);
+    out_fonts.sans_title = load_ttf_or_null(io, pjs_ebold, 22.0f, font_cfg);
     if (!out_fonts.sans_title) out_fonts.sans_title = out_fonts.sans_bold;
 
-    out_fonts.sans_hero = load_ttf_or_null(io, pjs_ebold, 24.0f, font_cfg);
+    out_fonts.sans_hero = load_ttf_or_null(io, pjs_ebold, 26.0f, font_cfg);
     if (!out_fonts.sans_hero) out_fonts.sans_hero = out_fonts.sans_title;
 
-    out_fonts.mono = load_ttf_or_null(io, mono_reg, 13.0f, font_cfg);
+    out_fonts.mono = load_ttf_or_null(io, mono_reg, 14.0f, font_cfg);
     if (!out_fonts.mono) out_fonts.mono = out_fonts.sans;
 
-    out_fonts.mono_bold = load_ttf_or_null(io, mono_bold, 12.5f, font_cfg);
+    out_fonts.mono_bold = load_ttf_or_null(io, mono_bold, 14.0f, font_cfg);
     if (!out_fonts.mono_bold) out_fonts.mono_bold = out_fonts.sans_bold_sm;
 
-    out_fonts.mono_large = load_ttf_or_null(io, mono_bold, 22.0f, font_cfg);
+    out_fonts.mono_large = load_ttf_or_null(io, mono_bold, 24.0f, font_cfg);
     if (!out_fonts.mono_large) out_fonts.mono_large = out_fonts.sans_title;
 
     // Unified dark Obsidian & Nether Portal style tokens

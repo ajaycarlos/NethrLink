@@ -152,16 +152,34 @@ def render_svg_to_png(svg_path: Path, png_path: Path, width: int, height: int) -
     raise RuntimeError("Neither cairosvg nor rsvg-convert is available to render SVGs.")
 
 
+# Tilted white mouse cursor polygon in 512x512 logo space (smaller, bottom-right corner, clear of vortex core).
+# Tip at (308, 276), pointing up-left/inward at a crisp natural tilt; stays inside Android adaptive safe zone [96..416].
+LOGO_CURSOR_PATH_512 = (
+    "M308,276 L315,371 L340,347 L360,384 L379,374 L358,337 L392,334 Z"
+)
+# Tilted cursor polygon in 128x128 tray space (smaller, right side, matching master portal logo).
+TRAY_CURSOR_PATH_128 = (
+    "M76,68 L78,94 L85,87 L90,97 L95,94 L90,84 L99,83 Z"
+)
+MONO_CUTOUT_PATH_512 = (
+    "M120,76 H392 A28,28 0 0,1 420,104 V316 L396,316 L372,272 L292,262 L298,382 "
+    "L338,370 L358,402 L396,386 L420,386 V408 A28,28 0 0,1 392,436 H120 "
+    "A28,28 0 0,1 92,408 V104 A28,28 0 0,1 120,76 Z "
+    "M148,132 V380 H282 V252 H364 V132 Z"
+)
+
+
 def master_portal_svg(
     include_bg: bool = True,
     monochrome_color: str | None = None,
 ) -> str:
-    """Return crisp Obsidian Frame + pixelated Nether Portal vortex SVG."""
+    """Return crisp Obsidian Frame + pixelated Nether Portal vortex SVG with smaller right-side cursor."""
     if monochrome_color is not None:
         return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <path d="M120 76 H392 A28 28 0 0 1 420 104 V408 A28 28 0 0 1 392 436 H120 A28 28 0 0 1 92 408 V104 A28 28 0 0 1 120 76 Z M148 132 V380 H364 V132 Z" fill="{monochrome_color}" fill-rule="evenodd"/>
-  <path d="M196 176 H316 V220 H240 V292 H284 V244 H324 V336 H188 V176 Z" fill="{monochrome_color}" fill-opacity="0.82"/>
+  <path d="{MONO_CUTOUT_PATH_512}" fill="{monochrome_color}" fill-rule="evenodd"/>
+  <path d="M190,176 H322 V246 H284 V308 H190 Z" fill="{monochrome_color}" fill-opacity="0.72"/>
+  <path d="{LOGO_CURSOR_PATH_512}" fill="{monochrome_color}"/>
 </svg>
 """
 
@@ -218,23 +236,42 @@ def master_portal_svg(
   </g>
   <!-- Crisp luminous portal rim inside obsidian frame -->
   <rect x="124" y="124" width="264" height="264" rx="14" fill="none" stroke="{PORTAL_BRIGHT_LAVENDER}" stroke-opacity="0.78" stroke-width="5"/>
+  <!-- Tilted white cursor with bold black outline (smaller, right side) -->
+  <path d="{LOGO_CURSOR_PATH_512}" fill="#FFFFFF" stroke="#000000" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="{LOGO_CURSOR_PATH_512}" fill="#FFFFFF"/>
 </svg>
 """
 
 
 def tray_svg(accent_color: str, dot_color: str, muted: bool = False) -> str:
-    """High-contrast simplified Obsidian Portal SVG suited for 16-32px system tray rendering."""
-    portal_fill = "#4C1D95" if muted else PORTAL_DEEP_VIOLET
-    portal_inner = "#6D28D9" if muted else PORTAL_GLOW_PURPLE
+    """High-contrast pixelated Obsidian Portal SVG for system tray rendering without status dots."""
+    (void_dot := dot_color)
+    del void_dot
+    tray_palette = (
+        ["#1A102B", "#261842", "#352259", "#462E73", "#583B8E", "#6B4BA6", "#7F5DC0", "#9574DB"]
+        if muted
+        else PORTAL_SHADES
+    )
+    tray_grid_6 = [row[::2] for row in ICON_PORTAL_12[::2]]
+    pixel_paths = _grouped_pixel_paths(
+        tray_grid_6, origin_x=30.0, origin_y=30.0, cell_size=11.3333, palette=tray_palette
+    )
+    pixel_svg = "\n    ".join(f'<path d="{d}" fill="{col}"/>' for col, d in pixel_paths)
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect x="6" y="6" width="116" height="116" rx="28" fill="{OBSIDIAN_BG}" stroke="{OBSIDIAN_BORDER}" stroke-width="6"/>
-  <rect x="20" y="20" width="88" height="88" rx="16" fill="{OBSIDIAN_STONE_MID}" stroke="{accent_color}" stroke-width="4"/>
-  <rect x="34" y="34" width="60" height="60" rx="8" fill="{portal_fill}"/>
-  <rect x="44" y="44" width="40" height="40" rx="5" fill="{portal_inner}"/>
-  <rect x="54" y="54" width="20" height="20" rx="3" fill="{PORTAL_BRIGHT_LAVENDER}"/>
-  <circle cx="102" cy="100" r="18" fill="{OBSIDIAN_BG}"/>
-  <circle cx="102" cy="100" r="12" fill="{dot_color}"/>
+  <defs>
+    <clipPath id="trayPortalClip">
+      <rect x="30" y="30" width="68" height="68" rx="6"/>
+    </clipPath>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="{OBSIDIAN_BG}" stroke="{accent_color}" stroke-width="6"/>
+  <rect x="18" y="18" width="92" height="92" rx="14" fill="{OBSIDIAN_STONE_MID}" stroke="{accent_color}" stroke-width="4"/>
+  <g clip-path="url(#trayPortalClip)">
+    {pixel_svg}
+  </g>
+  <rect x="30" y="30" width="68" height="68" rx="6" fill="none" stroke="{PORTAL_BRIGHT_LAVENDER}" stroke-opacity="0.72" stroke-width="2.5"/>
+  <path d="{TRAY_CURSOR_PATH_128}" fill="#FFFFFF" stroke="#000000" stroke-width="5.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="{TRAY_CURSOR_PATH_128}" fill="#FFFFFF"/>
 </svg>
 """
 
@@ -276,11 +313,23 @@ def write_android_vector_drawables() -> None:
         android:strokeAlpha="0.82"
         android:strokeWidth="6"
         android:pathData="M136,124H376A12,12 0 0,1 388,136V376A12,12 0 0,1 376,388H136A12,12 0 0,1 124,376V136A12,12 0 0,1 136,124Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#000000"
+        android:strokeWidth="14"
+        android:strokeLineJoin="round"
+        android:strokeLineCap="round"
+        android:pathData="{LOGO_CURSOR_PATH_512}" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="{LOGO_CURSOR_PATH_512}" />
 </vector>
 """
     (drawable_dir / "ic_nethrlink_logo.xml").write_text(full_logo_xml, encoding="utf-8")
 
-    mono_xml = """<?xml version="1.0" encoding="utf-8"?>
+    # For Android monochrome / status bar notification icon (where OS tints non-transparent pixels),
+    # draw the portal frame clipped around the right-side cursor cutout + crisp tilted cursor inside.
+    mono_xml = f"""<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
@@ -289,11 +338,14 @@ def write_android_vector_drawables() -> None:
     <path
         android:fillColor="#FFFFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M120,76H392A28,28 0 0,1 420,104V408A28,28 0 0,1 392,436H120A28,28 0 0,1 92,408V104A28,28 0 0,1 120,76ZM148,132V380H364V132Z" />
+        android:pathData="{MONO_CUTOUT_PATH_512}" />
     <path
         android:fillColor="#FFFFFFFF"
-        android:fillAlpha="0.82"
-        android:pathData="M196,176H316V220H240V292H284V244H324V336H188V176Z" />
+        android:fillAlpha="0.72"
+        android:pathData="M190,176H322V246H284V308H190Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="{LOGO_CURSOR_PATH_512}" />
 </vector>
 """
     (drawable_dir / "ic_nethrlink_monochrome.xml").write_text(mono_xml, encoding="utf-8")
@@ -542,9 +594,9 @@ def main() -> int:
     )
 
     tray_defs = {
-        "tray_idle": (PORTAL_GLOW_PURPLE, PORTAL_BRIGHT_LAVENDER, False),
-        "tray_active": (PORTAL_GLOW_PURPLE, ACTIVE_EMERALD, False),
-        "tray_disconnected": ("#52525B", ERROR_CRIMSON, True),
+        "tray_idle": (PORTAL_BRIGHT_LAVENDER, PORTAL_BRIGHT_LAVENDER, False),
+        "tray_active": (ACTIVE_EMERALD, ACTIVE_EMERALD, False),
+        "tray_disconnected": ("#71717A", ERROR_CRIMSON, True),
     }
     for name, (accent, dot, muted) in tray_defs.items():
         svg_p = ICONS_DIR / f"{name}.svg"

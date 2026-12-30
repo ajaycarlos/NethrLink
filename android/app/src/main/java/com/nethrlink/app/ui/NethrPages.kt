@@ -1,6 +1,7 @@
 package com.nethrlink.app.ui
 
 import android.graphics.Bitmap
+import android.os.Build
 import android.graphics.BitmapShader
 import android.graphics.Matrix
 import android.graphics.Shader
@@ -128,11 +129,11 @@ enum class NethrPage(
 ) {
     BRIDGE("Workspace", "Workspace", Icons.Rounded.Usb, true),
     DISPLAYS("Displays", "Displays", Icons.Rounded.Devices, true),
-    INPUT("Input & Gestures", "Input", Icons.Rounded.TouchApp, true),
     TRANSFERS("Transfers", "Transfers", Icons.Rounded.Folder, true),
+    INPUT("Input & Gestures", "Input", Icons.Rounded.TouchApp, true),
     SETTINGS("Settings", "Settings", Icons.Rounded.Settings, true),
-    ABOUT("About & Help", "About", Icons.Rounded.Info, false),
-    PRIVACY("Privacy Policy", "Privacy", Icons.Rounded.PrivacyTip, false);
+    PRIVACY("Privacy Policy", "Privacy", Icons.Rounded.PrivacyTip, false),
+    ABOUT("About", "About", Icons.Rounded.Info, false);
 
     fun navTitle(devMode: Boolean): String =
         if (this == TRANSFERS && devMode) "Transfers & Logs" else title
@@ -271,7 +272,6 @@ internal fun NetherPortalBackdrop(
 @Composable
 internal fun StatusPillBadge(
     label: String,
-    dotColor: Color,
     textColor: Color = NethrColors.TextPrimary,
     borderColor: Color = NethrColors.BorderSubtle
 ) {
@@ -282,15 +282,8 @@ internal fun StatusPillBadge(
     ) {
         Row(
             modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(dotColor)
-            )
             Text(
                 text = label,
                 style = NethrTypography.statusBadge,
@@ -662,7 +655,11 @@ internal fun DisplaysPageContent(
                         .padding(NethrSpace.sm)
                 ) {
                     Text(
-                        text = "PC Host <-> This Android (${bounds.widthPx}x${bounds.heightPx})",
+                        text = if (connectionState.connected && connectionState.peerName.isNotBlank()) {
+                            "${connectionState.peerName} <-> ${Build.MODEL} (${bounds.widthPx}x${bounds.heightPx})"
+                        } else {
+                            "PC Host <-> ${Build.MODEL} (${bounds.widthPx}x${bounds.heightPx})"
+                        },
                         style = NethrTypography.mono,
                         color = NethrColors.TextSecondary,
                         modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = NethrSpace.xs)
@@ -765,25 +762,19 @@ internal fun InputGesturesPageContent(
             )
             if (devMode) {
                 MetricLine(
-                    "Accessibility Injection",
-                    if (hasAccessibilityPermission) "NethrLink Input Service" else "Not Enabled"
+                    "Input Service",
+                    if (hasAccessibilityPermission) "Active" else "Not Enabled"
                 )
                 MetricLine(
-                    "NethrInputDaemon (:55129)",
-                    if (adbDaemonReady) "Online (MotionEvent)" else "Standby (Accessibility fallback)"
-                )
-                Text(
-                    "Scroll momentum, SystemVerticalSwipeHelper, and NavBarGestureHelper adapt to Launcher, Shade, and app views.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NethrColors.TextSecondary
-                )
-            } else {
-                Text(
-                    "Smooth scrolling, edge navigation, and keyboard shortcuts adapt automatically to your apps.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NethrColors.TextSecondary
+                    "Fast Input Bridge",
+                    if (adbDaemonReady) "Online" else "Standby (Touch fallback)"
                 )
             }
+            Text(
+                "Smooth scrolling, edge navigation, and keyboard shortcuts adapt automatically to your apps.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NethrColors.TextSecondary
+            )
         }
     }
 
@@ -831,8 +822,7 @@ internal fun InputGesturesPageContent(
             Column(
                 modifier = Modifier
                     .weight(0.85f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxHeight(),
                 verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
             ) {
                 InputReadinessCard()
@@ -910,7 +900,7 @@ internal fun TransfersDiagnosticsPageContent(
                 }
             }
             MetricLine("USB Loopback (:55123)", if (connectionState.connected) "Connected (${connectionState.peerName})" else "Listening on 127.0.0.1:55123")
-            MetricLine("NethrInputDaemon (:55129)", if (daemonActive) "Online" else "Standby")
+            MetricLine("Input Relay (:55129)", if (daemonActive) "Online" else "Standby")
             MetricLine("Overlay / Accessibility", "${if (hasOverlayPermission) "Overlay OK" else "Overlay Off"} · ${if (hasAccessibilityPermission) "A11y OK" else "A11y Off"}")
             Surface(
                 shape = RoundedCornerShape(NethrSpace.radiusSm),
@@ -940,12 +930,11 @@ internal fun TransfersDiagnosticsPageContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .then(if (transfers.size > 4) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = if (isTallTablet) NethrSpace.xl else NethrSpace.lg, vertical = NethrSpace.md),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
             FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles)
-            Spacer(Modifier.height(NethrSpace.sm))
         }
         return
     }
@@ -1023,7 +1012,7 @@ internal fun SettingsPageContent(
             titleContentColor = NethrColors.TextPrimary,
             textContentColor = NethrColors.TextSecondary,
             title = { Text("Reset Local Preferences?", fontWeight = FontWeight.Bold) },
-            text = { Text("Disables Developer Mode, resets overlay fallback policy to Auto, and re-enables Setup onboarding.") },
+            text = { Text("This turns off Developer Mode, sets the pointer overlay back to Auto, and shows the Setup Guide again.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmReset = false
@@ -1051,13 +1040,12 @@ internal fun SettingsPageContent(
                 SectionHeader(Icons.Rounded.Layers, "Obsidian & Nether Portal")
                 StatusPillBadge(
                     label = "ACTIVE",
-                    dotColor = NethrColors.PortalGlow,
                     textColor = NethrColors.AccentPrimary,
                     borderColor = NethrColors.BorderActive
                 )
             }
             Text(
-                "Unified dark Obsidian & Nether Portal visual theme with Plus Jakarta Sans bold typography.",
+                "Dark interface tuned for comfortable side-by-side PC and tablet use.",
                 style = MaterialTheme.typography.bodySmall,
                 color = NethrColors.TextSecondary
             )
@@ -1086,7 +1074,7 @@ internal fun SettingsPageContent(
                     Column {
                         Text("Developer Mode", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            "Reveal ADB ports, daemon internals, raw logs, and overlay policy controls.",
+                            "Show connection ports, background service details, logs, and overlay options.",
                             style = MaterialTheme.typography.bodySmall,
                             color = NethrColors.TextSecondary
                         )
@@ -1114,7 +1102,7 @@ internal fun SettingsPageContent(
                 ) {
                     Icon(Icons.Rounded.Code, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.AccentPrimary)
                     Spacer(Modifier.width(NethrSpace.sm))
-                    Text("Open ADB Diagnostics & Session Logs", color = NethrColors.TextPrimary)
+                    Text("Open Connection & Session Logs", color = NethrColors.TextPrimary)
                 }
             }
         }
@@ -1165,7 +1153,7 @@ internal fun SettingsPageContent(
             ) {
                 Icon(Icons.Rounded.Notifications, contentDescription = null, modifier = Modifier.size(18.dp), tint = NethrColors.TextPrimary)
                 Spacer(Modifier.width(NethrSpace.sm))
-                Text("Android Notification Settings", color = NethrColors.TextPrimary)
+                Text("Notifications", color = NethrColors.TextPrimary)
             }
             OutlinedButton(
                 onClick = onOpenOnboarding,
@@ -1175,7 +1163,7 @@ internal fun SettingsPageContent(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = NethrColors.TextPrimary)
                 Spacer(Modifier.width(NethrSpace.sm))
-                Text("Re-open Setup Guide", color = NethrColors.TextPrimary)
+                Text("Setup Guide", color = NethrColors.TextPrimary)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1226,24 +1214,22 @@ internal fun SettingsPageContent(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
                 ThemeInfoCard()
                 DeveloperModeCard()
-                if (devMode) {
-                    OverlayPolicyCard()
-                }
             }
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
                 ServiceAndPrivacyCard()
+                if (devMode) {
+                    OverlayPolicyCard()
+                }
             }
         }
     } else if (isTallTablet) {
@@ -1251,13 +1237,11 @@ internal fun SettingsPageContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = NethrSpace.xl, vertical = NethrSpace.lg),
-            verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+            verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
         ) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
                 ThemeInfoCard()
                 DeveloperModeCard()
@@ -1267,8 +1251,8 @@ internal fun SettingsPageContent(
                 ServiceAndPrivacyCard()
             }
             NethrCard {
-                MetricLine("Build", "NethrLink v${NethrLinks.APP_VERSION} (versionCode ${NethrLinks.VERSION_CODE})")
-                MetricLine("Storage", "Local SharedPreferences (zero cloud sync)")
+                MetricLine("App Version", "NethrLink ${NethrLinks.APP_VERSION}")
+                MetricLine("Storage", "Saved only on this device (no cloud sync)")
             }
         }
     } else {
@@ -1291,13 +1275,12 @@ internal fun SettingsPageContent(
 }
 
 @Composable
-internal fun AboutHelpPageContent(
+internal fun AboutPageContent(
     devMode: Boolean,
     isTwoPane: Boolean,
     isTallTablet: Boolean,
     onOpenQr: () -> Unit,
-    onOpenOnboarding: () -> Unit,
-    onOpenPrivacy: () -> Unit
+    onOpenOnboarding: () -> Unit
 ) {
     val uriHandler = LocalUriHandler.current
 
@@ -1312,44 +1295,29 @@ internal fun AboutHelpPageContent(
                     painter = painterResource(id = R.drawable.ic_nethrlink_logo),
                     contentDescription = "NethrLink",
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(RoundedCornerShape(NethrSpace.radiusSm))
                 )
                 Column {
-                    Text("NethrLink Android Companion", style = MaterialTheme.typography.titleMedium)
-                    Text("v${NethrLinks.APP_VERSION} · Wired USB Input Bridge", style = MaterialTheme.typography.bodySmall)
+                    Text("NethrLink", style = MaterialTheme.typography.titleMedium)
+                    Text("Version ${NethrLinks.APP_VERSION} · Wired USB Companion", style = MaterialTheme.typography.bodySmall)
                 }
             }
-            MetricLine("Version", "${NethrLinks.APP_VERSION} (versionCode ${NethrLinks.VERSION_CODE})")
+            MetricLine("Version", NethrLinks.APP_VERSION)
             MetricLine(
-                "Transport",
-                if (devMode) "Wired USB / ADB (127.0.0.1:55123)" else "Wired-only USB Cable"
+                "Connection",
+                if (devMode) "USB Cable (port 55123)" else "Wired USB Cable"
             )
-            MetricLine("Maintainer", "Ajay Carlos (${NethrLinks.MAINTAINER_EMAIL})")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
+            MetricLine("Maintainer", "ajaycarlos")
+            OutlinedButton(
+                onClick = onOpenQr,
+                shape = RoundedCornerShape(NethrSpace.radiusSm),
+                border = BorderStroke(1.dp, NethrColors.BorderActive),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Button(
-                    onClick = onOpenPrivacy,
-                    shape = RoundedCornerShape(NethrSpace.radiusSm),
-                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentBtn),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.PrivacyTip, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
-                    Spacer(Modifier.width(NethrSpace.xs))
-                    Text("Privacy Policy", color = Color.White)
-                }
-                OutlinedButton(
-                    onClick = onOpenQr,
-                    shape = RoundedCornerShape(NethrSpace.radiusSm),
-                    border = BorderStroke(1.dp, NethrColors.BorderSubtle),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.TextPrimary)
-                    Spacer(Modifier.width(NethrSpace.xs))
-                    Text("Desktop QR", color = NethrColors.TextPrimary)
-                }
+                Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.AccentPrimary)
+                Spacer(Modifier.width(NethrSpace.xs))
+                Text("Get Desktop App QR", color = NethrColors.TextPrimary)
             }
         }
     }
@@ -1357,17 +1325,17 @@ internal fun AboutHelpPageContent(
     @Composable
     fun PlatformGuideCard() {
         NethrCard {
-            SectionHeader(Icons.Rounded.Usb, "Wired-Only USB Setup Guide")
-            Text("Android 10 (API 29):", style = MaterialTheme.typography.labelLarge, color = NethrColors.TextPrimary)
+            SectionHeader(Icons.Rounded.Usb, "Quick USB Setup Guide")
+            Text("First-Time USB Setup", style = MaterialTheme.typography.labelLarge, color = NethrColors.TextPrimary)
             Text(
-                "Enable Developer Options and USB Debugging, then grant Display over other apps + Accessibility. The active session notification clears automatically on Disconnect or USB unplug.",
+                "Turn on USB debugging, allow the pointer overlay, and enable NethrLink Input Service. The active notification clears as soon as you disconnect.",
                 style = MaterialTheme.typography.bodySmall,
                 color = NethrColors.TextSecondary
             )
             HorizontalDivider(color = NethrColors.BorderSubtle)
-            Text("Android 13–16 (One UI / SM-X115):", style = MaterialTheme.typography.labelLarge, color = NethrColors.TextPrimary)
+            Text("Android 13 and Newer", style = MaterialTheme.typography.labelLarge, color = NethrColors.TextPrimary)
             Text(
-                "For sideloaded APKs showing 'Controlled by restricted setting', tap OK -> Open App Info -> More (top-right) -> Allow restricted settings -> authenticate -> enable NethrLink Input Service.",
+                "If Android blocks Accessibility for a manually installed app, open App Info, tap the top-right menu, and choose Allow restricted settings.",
                 style = MaterialTheme.typography.bodySmall,
                 color = NethrColors.TextSecondary
             )
@@ -1379,7 +1347,7 @@ internal fun AboutHelpPageContent(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.TextPrimary)
                 Spacer(Modifier.width(NethrSpace.sm))
-                Text("Launch Interactive Setup Guide", color = NethrColors.TextPrimary)
+                Text("Open Guided Setup", color = NethrColors.TextPrimary)
             }
         }
     }
@@ -1387,12 +1355,9 @@ internal fun AboutHelpPageContent(
     @Composable
     fun LicensesCard() {
         NethrCard {
-            SectionHeader(Icons.Rounded.Info, "Open-Source Notices", tint = NethrColors.TextSecondary)
+            SectionHeader(Icons.Rounded.Info, "Open-Source Libraries", tint = NethrColors.TextSecondary)
             Text(
-                "• Jetpack Compose & Material 3 (Apache-2.0)\n" +
-                    "• Kotlin & Kotlinx Coroutines (Apache-2.0)\n" +
-                    "• ZXing Core QR Generator (Apache-2.0)\n" +
-                    "• Desktop: SDL2 (zlib), Dear ImGui (MIT), Nayuki QR (MIT)",
+                "Built with Jetpack Compose, Kotlin, ZXing QR, SDL2, and Dear ImGui under open-source licenses.",
                 style = MaterialTheme.typography.bodySmall,
                 color = NethrColors.TextSecondary
             )
@@ -1404,7 +1369,7 @@ internal fun AboutHelpPageContent(
             ) {
                 Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.TextPrimary)
                 Spacer(Modifier.width(NethrSpace.sm))
-                Text("Open GitHub Repository", color = NethrColors.TextPrimary)
+                Text("View Source on GitHub", color = NethrColors.TextPrimary)
             }
         }
     }
@@ -1419,9 +1384,8 @@ internal fun AboutHelpPageContent(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
                 VersionCard()
                 LicensesCard()
@@ -1429,9 +1393,8 @@ internal fun AboutHelpPageContent(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
                 PlatformGuideCard()
             }
@@ -1441,13 +1404,11 @@ internal fun AboutHelpPageContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = NethrSpace.xl, vertical = NethrSpace.lg),
-            verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+            verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
         ) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
                 VersionCard()
                 PlatformGuideCard()
@@ -1472,6 +1433,7 @@ internal fun AboutHelpPageContent(
 
 @Composable
 internal fun PrivacyPolicyPageContent(
+    isTwoPane: Boolean,
     isTallTablet: Boolean,
     onResetPreferences: () -> Unit
 ) {
@@ -1482,13 +1444,26 @@ internal fun PrivacyPolicyPageContent(
     val summaryText = remember {
         """
         NethrLink Privacy Policy (Effective December 30, 2026)
-        1. Wired-Only USB/ADB: Runs strictly over local USB ADB loopback (127.0.0.1:55123 / 55129). Zero cloud relay, zero ads, zero analytics SDKs.
-        2. Accessibility Service: Translates PC cursor taps, drags, scrolls, and keyboard input into local Android actions. Never records or transmits screen contents or passwords.
-        3. Display Over Other Apps: Draws only the local virtual pointer graphic.
-        4. Clipboard & File Transfers: Syncs only when enabled or user-initiated; incoming files save to Downloads/NethrLink.
-        5. Local Retention & Reset: Preferences live in private SharedPreferences; logs remain in memory only and can be cleared anytime.
-        6. Maintainer Contact: Ajay Carlos (ajaypulikkal940@gmail.com) - ${NethrLinks.PRIVACY_POLICY_URL}
+        1. Wired USB Only: Runs directly between your computer and Android device over USB. No cloud servers, ads, or analytics.
+        2. Accessibility Permission: Turns cursor moves, clicks, scrolls, and typing from your computer into Android actions. Never reads or sends screen contents or passwords.
+        3. Screen Overlay Permission: Used only to draw the mouse cursor icon over apps.
+        4. Clipboard & Files: Clipboard sync runs only during an active connection when enabled. Received files save to Downloads/NethrLink.
+        5. Local Storage: Settings and recent logs stay on this device and can be reset anytime.
+        6. Maintainer: ajaycarlos (${NethrLinks.MAINTAINER_EMAIL}) - ${NethrLinks.PRIVACY_POLICY_URL}
         """.trimIndent()
+    }
+
+    @Composable
+    fun PolicyHeaderCard() {
+        NethrCard(borderColor = NethrColors.SuccessEmerald.copy(alpha = 0.45f)) {
+            SectionHeader(Icons.Rounded.PrivacyTip, "Privacy Policy", tint = NethrColors.SuccessEmerald)
+            Text(
+                "Wired USB Only · No Cloud Servers · No Tracking or Ads",
+                style = MaterialTheme.typography.labelLarge,
+                color = NethrColors.SuccessEmerald
+            )
+            Text("Effective December 30, 2026 · NethrLink ${NethrLinks.APP_VERSION}", style = MaterialTheme.typography.bodySmall)
+        }
     }
 
     @Composable
@@ -1527,7 +1502,7 @@ internal fun PrivacyPolicyPageContent(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.TextPrimary)
                     Spacer(Modifier.width(NethrSpace.xs))
-                    Text("PRIVACY.md", color = NethrColors.TextPrimary)
+                    Text("View Online", color = NethrColors.TextPrimary)
                 }
             }
             OutlinedButton(
@@ -1544,50 +1519,122 @@ internal fun PrivacyPolicyPageContent(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = if (isTallTablet) NethrSpace.xl else NethrSpace.lg, vertical = NethrSpace.md),
-        verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
-    ) {
+    if (isTwoPane) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = NethrSpace.xl, vertical = NethrSpace.md),
+            horizontalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
+            ) {
+                PolicyHeaderCard()
+                PolicyCard(
+                    Icons.Rounded.Usb,
+                    "1. Wired USB Connection Only",
+                    "NethrLink talks only over your local USB cable. It never connects to cloud servers, requires an account, or uses analytics SDKs."
+                )
+                PolicyCard(
+                    Icons.Rounded.Shield,
+                    "2. Input & Pointer Permissions",
+                    "Accessibility turns PC pointer moves, clicks, scrolls, and typing into local taps and swipes without reading passwords. Screen overlay draws only the cursor."
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
+            ) {
+                PolicyCard(
+                    Icons.Rounded.Folder,
+                    "3. Clipboard & File Storage",
+                    "Clipboard syncs only while connected when turned on from Desktop. Incoming files save locally to Downloads/NethrLink and settings stay on this device."
+                )
+                PolicyCard(
+                    Icons.Rounded.Info,
+                    "4. Maintainer",
+                    "Maintainer: ajaycarlos (${NethrLinks.MAINTAINER_EMAIL})\nRepository: ${NethrLinks.REPOSITORY_URL}"
+                )
+                PolicyActionsCard()
+            }
+        }
+    } else if (isTallTablet) {
         Column(
             modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
+                .fillMaxSize()
+                .padding(horizontal = NethrSpace.xl, vertical = NethrSpace.md),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
         ) {
-            NethrCard(borderColor = NethrColors.SuccessEmerald.copy(alpha = 0.45f)) {
-                SectionHeader(Icons.Rounded.PrivacyTip, "NethrLink Privacy Policy", tint = NethrColors.SuccessEmerald)
-                Text(
-                    "Wired-Only USB / ADB · Zero Cloud Relay · Zero Ads or Tracking",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = NethrColors.SuccessEmerald
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
+            ) {
+                PolicyHeaderCard()
+                PolicyCard(
+                    Icons.Rounded.Usb,
+                    "1. Wired USB Connection Only",
+                    "NethrLink talks only over your local USB cable. It never connects to cloud servers, requires an account, or uses analytics SDKs."
                 )
-                Text("Effective Date: December 30, 2026 · v${NethrLinks.APP_VERSION} (versionCode ${NethrLinks.VERSION_CODE})", style = MaterialTheme.typography.bodySmall)
+                PolicyCard(
+                    Icons.Rounded.Shield,
+                    "2. Input & Pointer Permissions",
+                    "Accessibility turns PC pointer moves, clicks, scrolls, and typing into local taps and swipes without reading passwords. Screen overlay draws only the cursor."
+                )
+                PolicyCard(
+                    Icons.Rounded.Folder,
+                    "3. Clipboard & File Storage",
+                    "Clipboard syncs only while connected when turned on from Desktop. Incoming files save locally to Downloads/NethrLink and settings stay on this device."
+                )
+                PolicyCard(
+                    Icons.Rounded.Info,
+                    "4. Maintainer",
+                    "Maintainer: ajaycarlos (${NethrLinks.MAINTAINER_EMAIL})\nRepository: ${NethrLinks.REPOSITORY_URL}"
+                )
             }
-            PolicyCard(
-                Icons.Rounded.Usb,
-                "1. Wired-Only USB / ADB Operation",
-                "NethrLink communicates exclusively over a local USB cable using ADB loopback port forwarding (127.0.0.1:55123 and optional input daemon 127.0.0.1:55129). It does not contact cloud relays, require accounts, show ads, or embed third-party analytics SDKs."
-            )
-            PolicyCard(
-                Icons.Rounded.Shield,
-                "2. Accessibility & Overlay Permissions",
-                "• NethrLink Input Service (Accessibility): Converts pointer clicks, drags, scrolls, nav-bar gestures, and keyboard events from your USB-connected PC into local Android input. It never reads, logs, or transmits screen contents or passwords.\n" +
-                    "• Display Over Other Apps (SYSTEM_ALERT_WINDOW): Draws only the local virtual cursor arrow when the Accessibility overlay layer is unavailable or blocked."
-            )
-            PolicyCard(
-                Icons.Rounded.Folder,
-                "3. File Transfers & Local Storage",
-                "Clipboard text syncs only during an active wired session when enabled on Desktop. Files sent or received over USB save locally to Downloads/NethrLink. App preferences (onboarding_completed, dev_mode, overlay_fallback_policy) live locally in SharedPreferences and diagnostic logs remain in memory only."
-            )
-            PolicyCard(
-                Icons.Rounded.Info,
-                "4. Maintainer Contact",
-                "Maintainer: Ajay Carlos (${NethrLinks.MAINTAINER_EMAIL})\nRepository: ${NethrLinks.REPOSITORY_URL}"
-            )
+            PolicyActionsCard()
         }
-        PolicyActionsCard()
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = NethrSpace.lg, vertical = NethrSpace.md),
+            verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
+            ) {
+                PolicyHeaderCard()
+                PolicyCard(
+                    Icons.Rounded.Usb,
+                    "1. Wired USB Connection Only",
+                    "NethrLink talks only over your local USB cable. It never connects to cloud servers, requires an account, or uses analytics SDKs."
+                )
+                PolicyCard(
+                    Icons.Rounded.Shield,
+                    "2. Input & Pointer Permissions",
+                    "Accessibility turns PC pointer moves, clicks, scrolls, and typing into local taps and swipes without reading passwords. Screen overlay draws only the cursor."
+                )
+                PolicyCard(
+                    Icons.Rounded.Folder,
+                    "3. Clipboard & File Storage",
+                    "Clipboard syncs only while connected when turned on from Desktop. Incoming files save locally to Downloads/NethrLink and settings stay on this device."
+                )
+                PolicyCard(
+                    Icons.Rounded.Info,
+                    "4. Maintainer",
+                    "Maintainer: ajaycarlos (${NethrLinks.MAINTAINER_EMAIL})\nRepository: ${NethrLinks.REPOSITORY_URL}"
+                )
+            }
+            PolicyActionsCard()
+        }
     }
 }
 
@@ -1620,10 +1667,10 @@ private fun DaemonReadinessCard(
     modifier: Modifier = Modifier
 ) {
     NethrCard(modifier = modifier) {
-        SectionHeader(Icons.Rounded.Code, "ADB & Daemon Internals")
+        SectionHeader(Icons.Rounded.Code, "Service Internals")
         MetricLine("USB Session", if (connected) "Active" else "Standby")
         MetricLine("Loopback Port", ":55123 (127.0.0.1)")
-        MetricLine("NethrInputDaemon (:55129)", if (adbBridgeActive) "Online" else "Standby")
+        MetricLine("Input Relay (:55129)", if (adbBridgeActive) "Online" else "Standby")
         MetricLine("Overlay / Accessibility", "${if (hasOverlay) "OK" else "Pending"} / ${if (hasAccessibility) "OK" else "Pending"}")
         OutlinedButton(
             onClick = onOpenDiagnostics,
@@ -1646,29 +1693,37 @@ internal fun ConnectionHeroCard(
     onSendFiles: () -> Unit,
     onOpenGestures: () -> Unit
 ) {
+    val localDeviceName = Build.MODEL?.takeIf { it.isNotBlank() } ?: "Android Device"
+    val isConnectingStatus = !connectionState.connected && (
+        connectionState.transportLabel.contains("Reconnect", ignoreCase = true) ||
+            connectionState.statusMessage.contains("Connecting", ignoreCase = true)
+        )
     val isErrorStatus = !connectionState.connected && (
         connectionState.statusMessage.contains("failed", ignoreCase = true) ||
+            connectionState.statusMessage.contains("error", ignoreCase = true) ||
             connectionState.statusMessage.contains("lost", ignoreCase = true)
         )
 
     val borderColor = when {
         connectionState.connected -> NethrColors.PortalGlow
         isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.85f)
+        isConnectingStatus -> NethrColors.WarningAmber.copy(alpha = 0.8f)
         else -> NethrColors.BorderActive
     }
 
     val subtitleText = when {
-        connectionState.connected && devMode -> connectionState.transportLabel
-        connectionState.connected -> "Active wired USB session"
-        devMode -> "Waiting on USB ADB (:55123)"
-        else -> "Plug in a USB cable to connect with your PC"
+        connectionState.connected && devMode -> "$localDeviceName · ${connectionState.transportLabel}"
+        connectionState.connected -> "$localDeviceName · Active wired USB session"
+        isConnectingStatus -> "$localDeviceName · Linking over USB"
+        devMode -> "$localDeviceName · Waiting on USB (:55123)"
+        else -> "$localDeviceName · Plug in a USB cable to connect with your PC"
     }
 
     val detailText = when {
         connectionState.connected -> connectionState.statusMessage
-        isErrorStatus -> connectionState.statusMessage
+        isErrorStatus || isConnectingStatus -> connectionState.statusMessage
         devMode -> connectionState.statusMessage
-        else -> "Keep this app open and click Connect on NethrLink Desktop."
+        else -> "Keep this app open and click Connect in NethrLink Desktop."
     }
 
     Surface(
@@ -1685,46 +1740,20 @@ internal fun ConnectionHeroCard(
                 modifier = Modifier.padding(NethrSpace.lg),
                 verticalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "WORKSPACE:",
-                        style = NethrTypography.portalOverline
-                    )
-                    StatusPillBadge(
-                        label = when {
-                            connectionState.connected -> "CONNECTED"
-                            isErrorStatus -> "RETRY"
-                            else -> "READY"
-                        },
-                        dotColor = when {
-                            connectionState.connected -> NethrColors.SuccessEmerald
-                            isErrorStatus -> NethrColors.ErrorCrimson
-                            else -> NethrColors.AccentPrimary
-                        },
-                        textColor = when {
-                            connectionState.connected -> NethrColors.SuccessEmerald
-                            isErrorStatus -> NethrColors.ErrorCrimson
-                            else -> Color.White
-                        },
-                        borderColor = when {
-                            connectionState.connected -> NethrColors.SuccessEmerald.copy(alpha = 0.6f)
-                            isErrorStatus -> NethrColors.ErrorCrimson.copy(alpha = 0.6f)
-                            else -> NethrColors.BorderActive
-                        }
-                    )
-                }
+                Text(
+                    text = "WORKSPACE · ${localDeviceName.uppercase()}",
+                    style = NethrTypography.portalOverline
+                )
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = when {
                             connectionState.connected && connectionState.peerName.isNotBlank() ->
-                                "Connected to ${connectionState.peerName} via USB"
-                            connectionState.connected -> "Connected over USB"
-                            else -> "Ready for USB Connection"
+                                "Connected to ${connectionState.peerName}"
+                            connectionState.connected -> "$localDeviceName Connected"
+                            isConnectingStatus -> "Connecting to Desktop..."
+                            isErrorStatus -> "USB Connection Error"
+                            else -> "Disconnected"
                         },
                         style = NethrTypography.portalHeadline,
                         maxLines = 2,

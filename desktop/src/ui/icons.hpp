@@ -92,7 +92,7 @@ bool icon_button(
 bool icon_only_button(const char* id, IconKind icon, float side_px, const char* tooltip = nullptr);
 
 /**
- * Render a high-contrast bold pill badge with status dot + crisp label.
+ * Render a high-contrast bold status pill badge without status dots.
  */
 void render_status_pill(
     const char* label,

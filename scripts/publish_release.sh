@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-10.5.0}"
+VERSION="${1:-11.2.7}"
 TAG="v${VERSION}"
 DIST_DIR="${ROOT_DIR}/dist"
 
@@ -43,10 +43,10 @@ cat > "$NOTES_FILE" <<'EOF'
 ## NethrLink v__VERSION__
 
 ### Highlights
-- **Obsidian & Nether Portal Unified Theme & Brand Overhaul:** Unified dark Obsidian aesthetic across Desktop (`Dear ImGui`) and Android (`Material 3`), custom `Plus Jakarta Sans` (`Bold` / `ExtraBold`) + `JetBrains Mono` typography, and an authentic pixelated Nether Portal brand emblem and live animated **Workspace** portal containers.
-- **Display Position Guide & Auto-Alignment (Desktop):** Interactive **"Where is your connected device?"** `[Left] [Right] [Top] [Bottom]` guide with miniature layout diagrams and a first-connection alignment callout that automatically positions and frames the device relative to your host display.
-- **Logarithmic & Friction-Damped Vertical Scroll:** Preserves crisp 1:1 fingertip micro-ticks while applying logarithmic spike compression and progressive `0.78x` friction damping on continuous trackpad flicks, with instant backlog clearing on fast direction reversals.
-- **Overlay Fallback Policy & Diagnostics:** Configurable overlay fallback policy (`Auto` vs `Accessibility Only`) on Android plus in-app diagnostic log viewers and Privacy Policy on both platforms.
+- **Logo Consistency Across All Surfaces:** Unified NethrLink Obsidian & Nether Portal icon, Desktop header mark, notification icon, and Linux/Windows system tray icons with a crisp smaller tilted cursor on the right side and zero stale variants.
+- **Idle & Multi-Device Connection Hardening:** Pre-`HELLO` TCP socket authentication on Android prevents localhost port scanners from dropping active USB sessions or triggering background FGS wakes; thread-safe socket lifecycle + `12s` keepalive margin + active-session partial WakeLock + ADB poll debouncing keep idle multi-device links rock-solid with explicit disconnect reasons.
+- **Multi-Device Auto-Align & Clean UI Polish:** Instant alignment on `Left`/`Right`/`Top`/`Bottom` without a separate `Auto-align` button, adaptive multi-device selector chips in the Position Bar, centered compact bottom status strip above Android navigation bar, status dots removed everywhere, clean `Workspace` card headers, and neutral top-right `USB Guide` button.
+- **Stronger Vertical Flick Coast:** Tuned vertical trackpad momentum (`0.944x` glide decay and eliminated double-damping on ADB daemon frames) for brisk, natural fast-flick coasting while preserving 1:1 micro-ticks and instant reversals.
 
 ### Downloads
 - **Linux:** `nethrlink___VERSION___amd64.deb`, `NethrLink-__VERSION__-linux-x86_64.tar.gz`, `NethrLink-x86_64.AppImage`

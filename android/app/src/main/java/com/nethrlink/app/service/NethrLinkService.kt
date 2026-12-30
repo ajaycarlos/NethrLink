@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Display
@@ -85,6 +86,8 @@ class NethrLinkService : Service(), InputDispatchListener {
 
     private var displayManager: DisplayManager? = null
     private var clipboardManager: ClipboardManager? = null
+    private var sessionWakeLock: PowerManager.WakeLock? = null
+    private val wakeLockLock = Any()
     private var isBound = false
     private var lastUsbConnected: Boolean? = null
     private var usbReceiverRegistered = false
@@ -265,6 +268,7 @@ class NethrLinkService : Service(), InputDispatchListener {
         runCatching { clipboardManager?.removePrimaryClipChangedListener(primaryClipListener) }
         runCatching { displayManager?.unregisterDisplayListener(displayListener) }
         mainHandler.removeCallbacksAndMessages(null)
+        releaseSessionWakeLock()
         demoteAndDismissNotification()
         if (::clientManager.isInitialized) {
             clientManager.stopAll()
@@ -309,6 +313,7 @@ class NethrLinkService : Service(), InputDispatchListener {
     private fun teardownAfterSessionEnd() {
         sessionActive.set(false)
         val epoch = sessionNotifEpoch.incrementAndGet()
+        releaseSessionWakeLock()
         AdbInputBridge.resetSession()
         CursorOverlayController.onSessionEnded()
         val dismiss = Runnable {
@@ -340,6 +345,34 @@ class NethrLinkService : Service(), InputDispatchListener {
         }
     }
 
+    private fun acquireSessionWakeLock() {
+        synchronized(wakeLockLock) {
+            runCatching {
+                if (sessionWakeLock == null) {
+                    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                    sessionWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NethrLink:UsbSession").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (sessionWakeLock?.isHeld == false) {
+                    sessionWakeLock?.acquire(12L * 60L * 60L * 1000L)
+                }
+            }.onFailure {
+                Log.w("NethrLinkService", "Unable to acquire session wake lock", it)
+            }
+        }
+    }
+
+    private fun releaseSessionWakeLock() {
+        synchronized(wakeLockLock) {
+            runCatching {
+                if (sessionWakeLock?.isHeld == true) {
+                    sessionWakeLock?.release()
+                }
+            }
+        }
+    }
+
     private fun demoteAndDismissNotification() {
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         runCatching {
@@ -365,6 +398,7 @@ class NethrLinkService : Service(), InputDispatchListener {
         inputEpoch.incrementAndGet()
         sessionActive.set(true)
         sessionNotifEpoch.incrementAndGet()
+        acquireSessionWakeLock()
         lastRemoteClipboardText = null
         lastRemoteClipboardAtMs = 0L
         lastSyncedLocalClipboard = null
@@ -380,6 +414,7 @@ class NethrLinkService : Service(), InputDispatchListener {
 
     override fun onSessionEnded(reason: String) {
         if (isServiceDestroyed) return
+        Log.i("NethrLinkService", "USB session ended: $reason")
         teardownAfterSessionEnd()
     }
 

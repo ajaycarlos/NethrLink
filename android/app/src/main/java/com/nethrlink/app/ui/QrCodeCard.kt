@@ -35,12 +35,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -61,8 +61,8 @@ internal fun generateQrImageBitmap(content: String, sizePx: Int = 512): ImageBit
         val w = matrix.width
         val h = matrix.height
         val pixels = IntArray(w * h)
-        val fg = AndroidColor.rgb(9, 9, 11)
-        val bg = AndroidColor.rgb(250, 250, 250)
+        val fg = AndroidColor.WHITE
+        val bg = AndroidColor.TRANSPARENT
         for (y in 0 until h) {
             val rowOffset = y * w
             for (x in 0 until w) {
@@ -80,7 +80,7 @@ fun ReleasesQrCard(
     modifier: Modifier = Modifier,
     qrSize: Dp = 176.dp,
     title: String = "Get NethrLink for PC",
-    subtitle: String = "Scan this QR code with your phone or open the link on your Windows or Linux computer to download the Desktop app."
+    subtitle: String = "Scan this QR code or open the link on your Windows or Linux PC to download NethrLink."
 ) {
     val qrBitmap = remember { generateQrImageBitmap(NethrLinks.GITHUB_RELEASES_URL, 512) }
     val clipboard = LocalClipboardManager.current
@@ -122,20 +122,27 @@ fun ReleasesQrCard(
             )
 
             if (qrBitmap != null) {
-                Box(
+                NetherPortalBackdrop(
+                    activeGlow = true,
                     modifier = Modifier
                         .size(qrSize)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFFAFAFA))
-                        .border(1.dp, NethrColors.BorderActive, RoundedCornerShape(10.dp))
-                        .padding(8.dp),
-                    contentAlignment = Alignment.Center
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.5.dp, NethrColors.PortalGlow, RoundedCornerShape(12.dp))
                 ) {
-                    Image(
-                        bitmap = qrBitmap,
-                        contentDescription = "QR code for NethrLink GitHub Releases",
-                        modifier = Modifier.size(qrSize - 16.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .background(Color(0x880C041C))
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "QR code for NethrLink GitHub Releases",
+                            filterQuality = FilterQuality.None,
+                            modifier = Modifier.size(qrSize - 16.dp)
+                        )
+                    }
                 }
             }
 

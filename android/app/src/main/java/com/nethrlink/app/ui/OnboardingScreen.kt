@@ -374,11 +374,11 @@ private fun ConnectStep(allReady: Boolean) {
                 )
                 Column {
                     Text(
-                        if (allReady) "Ready for Wired Connection" else "Wired USB Cable",
+                        if (allReady) "Ready to Connect" else "Wired USB Cable",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        "On Desktop, drag the connected device block to the side where your physical device sits for natural cursor crossing.",
+                        "On your PC, place this device (${android.os.Build.MODEL}) next to your monitor so the cursor moves smoothly across edges.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }

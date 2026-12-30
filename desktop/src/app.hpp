@@ -35,7 +35,7 @@ private:
 
     void handle_input_actions(const std::vector<InputAction>& actions);
     void connect_adb_device(const std::string& device_id);
-    void disconnect_device(const std::string& device_id);
+    void disconnect_device(const std::string& device_id, const std::string& reason = "Disconnected");
     void rotate_device(const std::string& device_id);
 
     void update_tray_indicator();

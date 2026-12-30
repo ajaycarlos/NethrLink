@@ -131,35 +131,35 @@ object NethrLinks {
     const val PRIVACY_POLICY_URL = "https://github.com/ajaycarlos/NethrLink/blob/master/PRIVACY.md"
     const val REPOSITORY_URL = "https://github.com/ajaycarlos/NethrLink"
     const val MAINTAINER_EMAIL = "ajaypulikkal940@gmail.com"
-    const val APP_VERSION = "10.5.0"
-    const val VERSION_CODE = 22
+    const val APP_VERSION = "11.2.7"
+    const val VERSION_CODE = 23
 }
 
 object NethrTypography {
     val mono = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp
     )
     val monoBold = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 13.5.sp,
+        lineHeight = 18.sp
     )
     val statusBadge = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
+        fontSize = 12.sp,
+        lineHeight = 15.sp,
         letterSpacing = 0.6.sp
     )
     val portalHeadline = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 21.sp,
-        lineHeight = 27.sp,
+        fontSize = 23.sp,
+        lineHeight = 29.sp,
         letterSpacing = (-0.2).sp,
         color = Color.White,
         shadow = Shadow(
@@ -171,8 +171,8 @@ object NethrTypography {
     val portalOverline = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
+        fontSize = 12.5.sp,
+        lineHeight = 16.sp,
         letterSpacing = 0.8.sp,
         color = Color(0xFFE4E4E7),
         shadow = Shadow(
@@ -187,57 +187,57 @@ private fun nethrTypography(palette: NethrPalette) = Typography(
     headlineSmall = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
         letterSpacing = (-0.3).sp,
         color = palette.textPrimary
     ),
     titleLarge = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
         color = palette.textPrimary
     ),
     titleMedium = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
         color = palette.textPrimary
     ),
     bodyLarge = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
+        fontSize = 16.5.sp,
+        lineHeight = 22.sp,
         color = palette.textSecondary
     ),
     bodyMedium = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
+        fontSize = 15.5.sp,
+        lineHeight = 21.sp,
         color = palette.textSecondary
     ),
     bodySmall = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
         color = palette.textMuted
     ),
     labelLarge = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp
+        fontSize = 15.sp,
+        lineHeight = 20.sp
     ),
     labelMedium = TextStyle(
         fontFamily = PlusJakartaFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontSize = 13.5.sp,
+        lineHeight = 17.sp
     )
 )
 

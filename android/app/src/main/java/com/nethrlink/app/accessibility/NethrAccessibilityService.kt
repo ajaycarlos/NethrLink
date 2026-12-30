@@ -900,7 +900,7 @@ class NethrAccessibilityService : AccessibilityService() {
             verticalFactorPx = factorY,
             horizontalFactorPx = factorX,
             isDiscreteWheel = scrollIsDiscreteWheel,
-            maxAndroidPxPerStep = 44
+            maxAndroidPxPerStep = 64
         )
         if (step != null) {
             val epoch = scrollGestureEpoch
@@ -908,7 +908,8 @@ class NethrAccessibilityService : AccessibilityService() {
                 lastScrollAnchorX,
                 lastScrollAnchorY,
                 step.hScroll,
-                step.vScroll
+                step.vScroll,
+                applyVerticalDamping = false
             ) {
                 mainHandler.post {
                     if (epoch != scrollGestureEpoch || !isRunning()) return@post

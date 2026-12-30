@@ -486,7 +486,7 @@ void DesktopApp::connect_adb_device(const std::string& device_id) {
                     }
                     std::string err = !fwd
                         ? "ADB forward failed (check USB cable & debugging)"
-                        : "TCP connect failed — open NethrLink on Android";
+                        : "TCP connect failed - open NethrLink on Android";
                     enqueue_ui_task([this, device_id, local_port, err]() {
                         if (auto it = adb_forwarded_ports_.find(device_id);
                             it != adb_forwarded_ports_.end() && it->second == local_port) {
@@ -507,7 +507,10 @@ void DesktopApp::connect_adb_device(const std::string& device_id) {
     }
 }
 
-void DesktopApp::disconnect_device(const std::string& device_id) {
+void DesktopApp::disconnect_device(const std::string& device_id, const std::string& reason) {
+    const std::string clean_reason = reason.empty() ? std::string("Disconnected") : reason;
+    std::fprintf(stderr, "[NethrLink] Disconnect %s: %s\n", device_id.c_str(), clean_reason.c_str());
+    log_verbose("Device %s disconnected: %s", device_id.c_str(), clean_reason.c_str());
     net_.disconnect_device(device_id);
     if (auto it = adb_forwarded_ports_.find(device_id); it != adb_forwarded_ports_.end()) {
         std::string serial = serial_for_adb_device(device_id);
@@ -524,7 +527,7 @@ void DesktopApp::disconnect_device(const std::string& device_id) {
         if (d.id == device_id) {
             d.connected = false;
             d.connecting = false;
-            d.status_message = "Disconnected";
+            d.status_message = clean_reason;
         }
     }
     if (std::none_of(devices_.begin(), devices_.end(), [](const ManagedDevice& d) { return d.connected; })) {
@@ -755,13 +758,17 @@ int DesktopApp::run() {
     };
     tray_cbs.on_disconnect_all = [this]() {
         enqueue_ui_task([this]() {
-            net_.disconnect_all();
-            for (auto& d : devices_) {
-                d.connected = false;
-                if (auto* sn = workspace_.find_screen(d.id)) sn->connected = false;
+            std::vector<std::string> active_ids;
+            for (const auto& d : devices_) {
+                if (d.connected || d.connecting) active_ids.push_back(d.id);
             }
+            for (const auto& id : active_ids) {
+                disconnect_device(id, "Disconnected from tray");
+            }
+            net_.disconnect_all();
             auto pc_id = workspace_.screens().empty() ? std::string("pc-0") : workspace_.screens().front().id;
             handle_input_actions(state_machine_.trigger_panic_reclaim(pc_id));
+            update_tray_indicator();
         });
     };
     tray_cbs.on_quit = [this]() { quit_requested_.store(true); };
@@ -822,6 +829,9 @@ int DesktopApp::run() {
                     workspace_.align_device_to_host(dev.id, config_.preferred_placement);
                 }
                 ensure_screen_attached(dev.id);
+            }
+            if (selected_screen_id_.empty() || selected_screen_id_ == "pc-0") {
+                selected_screen_id_ = dev.id;
             }
             const bool aligned = workspace_.infer_alignment_side(dev.id).has_value();
             if (!config_.suppress_drag_device_hint && (!config_.device_position_chosen || !aligned)) {
@@ -906,10 +916,10 @@ int DesktopApp::run() {
             }
         });
     };
-    net_cbs.on_device_disconnected = [this](const std::string& id) {
-        enqueue_ui_task([this, id]() {
+    net_cbs.on_device_disconnected = [this](const std::string& id, const std::string& reason) {
+        enqueue_ui_task([this, id, reason]() {
             if (!net_.is_device_connected(id)) {
-                disconnect_device(id);
+                disconnect_device(id, reason);
             }
         });
     };
@@ -1005,7 +1015,7 @@ int DesktopApp::run() {
             }
             devices_ = std::move(merged);
             for (const auto& vanished_id : vanished_active) {
-                disconnect_device(vanished_id);
+                disconnect_device(vanished_id, "USB cable or ADB debugging disconnected");
             }
             update_tray_indicator();
         });
@@ -1013,7 +1023,7 @@ int DesktopApp::run() {
 
     ui::UiActions ui_actions;
     ui_actions.on_connect_device = [this](const std::string& id) { connect_adb_device(id); };
-    ui_actions.on_disconnect_device = [this](const std::string& id) { disconnect_device(id); };
+    ui_actions.on_disconnect_device = [this](const std::string& id) { disconnect_device(id, "Disconnected by user"); };
     ui_actions.on_rotate_device = [this](const std::string& id) { rotate_device(id); };
     ui_actions.on_align_device = [this](PlacementSide side) {
         config_.preferred_placement = side;
@@ -1021,9 +1031,13 @@ int DesktopApp::run() {
         config_.show_drag_device_callout = false;
 
         bool aligned_any = false;
+        std::string aligned_target_id;
         if (!selected_screen_id_.empty()) {
-            if (const auto* sel = workspace_.find_screen(selected_screen_id_); sel && !sel->is_pc) {
-                aligned_any = workspace_.align_device_to_host(sel->id, side);
+            if (const auto* sel = workspace_.find_screen(selected_screen_id_); sel && !sel->is_pc && sel->connected) {
+                if (workspace_.align_device_to_host(sel->id, side)) {
+                    aligned_any = true;
+                    aligned_target_id = sel->id;
+                }
             }
         }
         if (!aligned_any) {
@@ -1031,7 +1045,16 @@ int DesktopApp::run() {
                 if (d.connected && workspace_.align_device_to_host(d.id, side)) {
                     selected_screen_id_ = d.id;
                     aligned_any = true;
+                    aligned_target_id = d.id;
                     break;
+                }
+            }
+        }
+        if (!aligned_any && !selected_screen_id_.empty()) {
+            if (const auto* sel = workspace_.find_screen(selected_screen_id_); sel && !sel->is_pc) {
+                if (workspace_.align_device_to_host(sel->id, side)) {
+                    aligned_any = true;
+                    aligned_target_id = sel->id;
                 }
             }
         }
@@ -1040,6 +1063,7 @@ int DesktopApp::run() {
                 if (!s.is_pc && workspace_.align_device_to_host(s.id, side)) {
                     selected_screen_id_ = s.id;
                     aligned_any = true;
+                    aligned_target_id = s.id;
                     break;
                 }
             }
@@ -1047,7 +1071,12 @@ int DesktopApp::run() {
         config_.canvas_needs_frame = true;
         save_layout();
         save_prefs();
-        log_verbose("Aligned workspace device to %s side (framed=%s)", placement_side_label(side), aligned_any ? "yes" : "no");
+        log_verbose(
+            "Aligned workspace device %s to %s side (framed=%s)",
+            aligned_target_id.empty() ? "<none>" : aligned_target_id.c_str(),
+            placement_side_label(side),
+            aligned_any ? "yes" : "no"
+        );
     };
     ui_actions.on_refresh_adb = [this]() { adb_.trigger_scan_now(); };
     ui_actions.on_panic_reclaim = [this]() {
@@ -1269,7 +1298,7 @@ int DesktopApp::run() {
                 );
 
                 const bool compact_layout = vp->WorkSize.x < 880.0f;
-                ui::render_navigation_shell(config_, devices_, compact_layout, fonts, ui_actions);
+                ui::render_navigation_shell(config_, devices_, adb_.adb_available(), compact_layout, fonts, ui_actions);
                 if (!compact_layout) {
                     ImGui::SameLine(0.0f, ui::kSpace8);
                 }
@@ -1280,7 +1309,7 @@ int DesktopApp::run() {
 
                 ImGui::BeginChild("ActivePageHost", ImVec2(0.0f, 0.0f), false);
                 if (config_.active_page == DesktopPage::Bridge || config_.active_page == DesktopPage::Displays) {
-                    ui::render_post_connect_drag_callout(config_, devices_, fonts, ui_actions);
+                    ui::render_post_connect_drag_callout(config_, devices_, selected_screen_id_, fonts, ui_actions);
                 }
                 switch (config_.active_page) {
                     case DesktopPage::Bridge:
@@ -1293,7 +1322,7 @@ int DesktopApp::run() {
                     case DesktopPage::Displays:
                         ui::render_displays_page(
                             workspace_, state_machine_, portal_glow_, selected_screen_id_,
-                            devices_, config_, fonts, ui_actions, dt,
+                            devices_, config_, fonts, ui_actions, anim_time_sec,
                             os_file_drag_active_, &tile_hitboxes_
                         );
                         break;
