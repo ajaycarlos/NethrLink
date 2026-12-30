@@ -1,4 +1,5 @@
 #include "app.hpp"
+#include "ui/logo_rgba.hpp"
 
 #include <SDL.h>
 #include <SDL_opengl.h>
@@ -154,7 +155,9 @@ void DesktopApp::save_prefs() {
         ofs << "minimize_to_tray=" << (config_.minimize_to_tray ? 1 : 0) << "\n";
         ofs << "start_minimized=" << (config_.start_minimized ? 1 : 0) << "\n";
         ofs << "theme_mode=" << theme_mode_to_string(config_.theme_mode) << "\n";
+        ofs << "dev_mode=" << (config_.dev_mode ? 1 : 0) << "\n";
         ofs << "verbose_diagnostics=" << (config_.verbose_diagnostics ? 1 : 0) << "\n";
+        ofs << "suppress_drag_device_hint=" << (config_.suppress_drag_device_hint ? 1 : 0) << "\n";
     }
 }
 
@@ -172,7 +175,9 @@ void DesktopApp::load_prefs() {
         else if (key == "minimize_to_tray") config_.minimize_to_tray = (val != "0");
         else if (key == "start_minimized") config_.start_minimized = (val == "1");
         else if (key == "theme_mode") config_.theme_mode = parse_theme_mode(val);
+        else if (key == "dev_mode") config_.dev_mode = (val == "1");
         else if (key == "verbose_diagnostics") config_.verbose_diagnostics = (val == "1");
+        else if (key == "suppress_drag_device_hint") config_.suppress_drag_device_hint = (val == "1");
     }
     if (cli_verbose_) {
         config_.verbose_diagnostics = true;
@@ -532,6 +537,9 @@ void DesktopApp::disconnect_device(const std::string& device_id) {
             d.status_message = "Disconnected";
         }
     }
+    if (std::none_of(devices_.begin(), devices_.end(), [](const ManagedDevice& d) { return d.connected; })) {
+        config_.show_drag_device_callout = false;
+    }
     auto pc_id = workspace_.screens().empty() ? std::string("pc-0") : workspace_.screens().front().id;
     handle_input_actions(state_machine_.on_device_disconnected(device_id, pc_id));
     update_tray_indicator();
@@ -621,6 +629,21 @@ int DesktopApp::run() {
 
     SDL_GL_MakeCurrent(window, gl_ctx);
     SDL_GL_SetSwapInterval(1);
+
+    if (SDL_Surface* icon_surf = SDL_CreateRGBSurfaceFrom(
+            const_cast<uint8_t*>(ui::kAppIconRgba64),
+            ui::kAppIconSize,
+            ui::kAppIconSize,
+            32,
+            ui::kAppIconSize * 4,
+            0x000000FFu,
+            0x0000FF00u,
+            0x00FF0000u,
+            0xFF000000u
+        )) {
+        SDL_SetWindowIcon(window, icon_surf);
+        SDL_FreeSurface(icon_surf);
+    }
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -775,6 +798,9 @@ int DesktopApp::run() {
                 }
             }
             if (!found) devices_.push_back(dev);
+            if (!config_.suppress_drag_device_hint) {
+                config_.show_drag_device_callout = true;
+            }
 
             // Place new Android screen on the right edge of the primary PC monitor if not yet positioned
             if (!workspace_.find_screen(dev.id)) {
@@ -1004,7 +1030,10 @@ int DesktopApp::run() {
         config_.minimize_to_tray = true;
         config_.start_minimized = false;
         config_.theme_mode = ThemeMode::Dark;
+        config_.dev_mode = false;
         config_.verbose_diagnostics = cli_verbose_;
+        config_.suppress_drag_device_hint = false;
+        config_.show_drag_device_callout = false;
         refresh_system_theme(true);
         save_prefs();
         log_verbose("Local preferences reset to Obsidian Desk defaults.");
@@ -1215,13 +1244,13 @@ int DesktopApp::run() {
                 );
 
                 ui::render_top_header_bar(
-                    workspace_, state_machine_, config_, fonts, ui_actions
+                    workspace_, state_machine_, devices_, config_, fonts, ui_actions
                 );
 
-                const bool compact_layout = vp->WorkSize.x < 860.0f;
+                const bool compact_layout = vp->WorkSize.x < 880.0f;
                 ui::render_navigation_shell(config_, devices_, compact_layout, fonts, ui_actions);
                 if (!compact_layout) {
-                    ImGui::SameLine();
+                    ImGui::SameLine(0.0f, ui::kSpace8);
                 }
 
                 if (config_.active_page != DesktopPage::Displays) {
@@ -1229,6 +1258,9 @@ int DesktopApp::run() {
                 }
 
                 ImGui::BeginChild("ActivePageHost", ImVec2(0.0f, 0.0f), false);
+                if (config_.active_page == DesktopPage::Bridge || config_.active_page == DesktopPage::Displays) {
+                    ui::render_post_connect_drag_callout(config_, devices_, fonts, ui_actions);
+                }
                 switch (config_.active_page) {
                     case DesktopPage::Bridge:
                         ui::render_bridge_page(
@@ -1261,7 +1293,7 @@ int DesktopApp::run() {
                         ui::render_transfers_diagnostics_page(
                             devices_, transfers_, diag, log_copy_feedback_,
                             clipboard_has_files_ ? copied_local_files_.size() : 0,
-                            fonts, ui_actions
+                            config_.dev_mode, fonts, ui_actions
                         );
                         break;
                     }

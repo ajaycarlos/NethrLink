@@ -14,6 +14,19 @@ inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kAppVersion = "10.0.0";
 
+// Unified 4px / 8px Fluent 2 + Obsidian Desk spacing & radius tokens
+inline constexpr float kSpace4  = 4.0f;
+inline constexpr float kSpace8  = 8.0f;
+inline constexpr float kSpace12 = 12.0f;
+inline constexpr float kSpace16 = 16.0f;
+inline constexpr float kSpace20 = 20.0f;
+inline constexpr float kSpace24 = 24.0f;
+inline constexpr float kSpace32 = 32.0f;
+
+inline constexpr float kRadiusSm = 4.0f;
+inline constexpr float kRadiusMd = 8.0f;
+inline constexpr float kRadiusLg = 12.0f;
+
 struct ThemePalette {
     bool is_dark = true;
     ImVec4 canvas_bg;
@@ -23,6 +36,7 @@ struct ThemePalette {
     ImVec4 border_subtle;
     ImVec4 border_active;
     ImVec4 accent_primary;
+    ImVec4 accent_btn;
     ImVec4 accent_hover;
     ImVec4 accent_active;
     ImVec4 success_emerald;
@@ -32,6 +46,7 @@ struct ThemePalette {
     ImVec4 warning_amber;
     ImVec4 error_crimson;
     ImVec4 danger_btn;
+    ImVec4 danger_btn_hover;
     ImVec4 danger_btn_active;
     ImVec4 text_primary;
     ImVec4 text_secondary;
@@ -89,6 +104,7 @@ void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts);
 void render_top_header_bar(
     const WorkspaceEngine& workspace,
     const InputStateMachine& state_machine,
+    const std::vector<ManagedDevice>& devices,
     AppConfig& config,
     const UiFonts& fonts,
     const UiActions& actions
@@ -98,6 +114,17 @@ void render_navigation_shell(
     AppConfig& config,
     const std::vector<ManagedDevice>& devices,
     bool compact_layout,
+    const UiFonts& fonts,
+    const UiActions& actions
+);
+
+/**
+ * Non-blocking post-connect callout instructing the user to press, hold, and drag
+ * the connected device block to the matching side of their monitor.
+ */
+void render_post_connect_drag_callout(
+    AppConfig& config,
+    const std::vector<ManagedDevice>& devices,
     const UiFonts& fonts,
     const UiActions& actions
 );
@@ -150,6 +177,7 @@ void render_transfers_diagnostics_page(
     const DiagnosticsSnapshot& diag,
     const std::string& log_copy_feedback,
     size_t copied_files_count,
+    bool dev_mode,
     const UiFonts& fonts,
     const UiActions& actions
 );

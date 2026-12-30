@@ -1,6 +1,7 @@
 package com.nethrlink.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,11 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,8 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nethrlink.app.R
 import com.nethrlink.app.net.ConnectionUiState
 import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.overlay.OverlayHostPolicy
@@ -62,14 +63,18 @@ fun MainScreen(
     connectionState: ConnectionUiState,
     transfers: List<FileTransferProgress> = emptyList(),
     diagLogs: List<String> = emptyList(),
-    hasOverlayPermission: Boolean,
-    hasAccessibilityPermission: Boolean,
+    setupChecklistState: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean = false,
     showRestrictedSettingsHint: Boolean = true,
     themeMode: ThemeMode = ThemeMode.DARK,
+    devMode: Boolean = false,
+    initialPage: NethrPage = NethrPage.BRIDGE,
     overlayFallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO,
     onThemeModeChange: (ThemeMode) -> Unit = {},
+    onDevModeChange: (Boolean) -> Unit = {},
     onOverlayPolicyChange: (OverlayHostPolicy.OverlayFallbackPolicy) -> Unit = {},
+    onOpenAboutDevice: () -> Unit = {},
+    onOpenDeveloperOptions: () -> Unit = {},
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit = {},
@@ -81,8 +86,10 @@ fun MainScreen(
     onOpenOnboarding: () -> Unit = {}
 ) {
     var showDesktopQrDialog by remember { mutableStateOf(false) }
-    var currentPage by rememberSaveable { mutableStateOf(NethrPage.BRIDGE) }
-    var previousPrimaryPage by rememberSaveable { mutableStateOf(NethrPage.BRIDGE) }
+    var currentPage by rememberSaveable(initialPage) { mutableStateOf(initialPage) }
+    var previousPrimaryPage by rememberSaveable(initialPage) {
+        mutableStateOf(if (initialPage.inCompactBottomBar) initialPage else NethrPage.BRIDGE)
+    }
 
     fun navigateTo(target: NethrPage) {
         if (currentPage.inCompactBottomBar) {
@@ -110,13 +117,14 @@ fun MainScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 NethrTopBar(
                     currentPage = currentPage,
+                    devMode = devMode,
                     showBackArrow = false,
+                    showCompactHelpShortcut = false,
                     connected = connectionState.connected,
                     reconnecting = connectionState.transportLabel.contains("Reconnect", ignoreCase = true),
                     onBack = {},
                     onShowDesktopQr = { showDesktopQrDialog = true },
-                    onOpenAbout = { navigateTo(NethrPage.ABOUT) },
-                    onOpenPrivacy = { navigateTo(NethrPage.PRIVACY) }
+                    onOpenAbout = { navigateTo(NethrPage.ABOUT) }
                 )
                 Row(
                     modifier = Modifier
@@ -133,15 +141,16 @@ fun MainScreen(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .verticalScroll(rememberScrollState())
-                                .padding(vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                .padding(vertical = NethrSpace.sm),
+                            verticalArrangement = Arrangement.spacedBy(NethrSpace.xs)
                         ) {
                             NethrPage.entries.forEach { page ->
+                                val label = page.navShortLabel(devMode)
                                 NavigationRailItem(
                                     selected = currentPage == page,
                                     onClick = { navigateTo(page) },
-                                    icon = { Icon(page.icon, contentDescription = page.title) },
-                                    label = { Text(page.shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    icon = { Icon(page.icon, contentDescription = page.navTitle(devMode)) },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = NethrColors.AccentPrimary,
                                         selectedTextColor = NethrColors.AccentPrimary,
@@ -164,16 +173,19 @@ fun MainScreen(
                             connectionState = connectionState,
                             transfers = transfers,
                             diagLogs = diagLogs,
-                            hasOverlayPermission = hasOverlayPermission,
-                            hasAccessibilityPermission = hasAccessibilityPermission,
+                            setupChecklistState = setupChecklistState,
                             accessibilityEnabledInSettings = accessibilityEnabledInSettings,
                             showRestrictedSettingsHint = showRestrictedSettingsHint,
                             themeMode = themeMode,
+                            devMode = devMode,
                             overlayFallbackPolicy = overlayFallbackPolicy,
                             isTwoPane = isTwoPane,
                             isTallTablet = isTallTablet,
                             onThemeModeChange = onThemeModeChange,
+                            onDevModeChange = onDevModeChange,
                             onOverlayPolicyChange = onOverlayPolicyChange,
+                            onOpenAboutDevice = onOpenAboutDevice,
+                            onOpenDeveloperOptions = onOpenDeveloperOptions,
                             onRequestOverlay = onRequestOverlay,
                             onRequestAccessibility = onRequestAccessibility,
                             onOpenAppInfo = onOpenAppInfo,
@@ -196,13 +208,14 @@ fun MainScreen(
                 topBar = {
                     NethrTopBar(
                         currentPage = currentPage,
+                        devMode = devMode,
                         showBackArrow = !currentPage.inCompactBottomBar,
+                        showCompactHelpShortcut = true,
                         connected = connectionState.connected,
                         reconnecting = connectionState.transportLabel.contains("Reconnect", ignoreCase = true),
                         onBack = { currentPage = previousPrimaryPage },
                         onShowDesktopQr = { showDesktopQrDialog = true },
-                        onOpenAbout = { navigateTo(NethrPage.ABOUT) },
-                        onOpenPrivacy = { navigateTo(NethrPage.PRIVACY) }
+                        onOpenAbout = { navigateTo(NethrPage.ABOUT) }
                     )
                 },
                 bottomBar = {
@@ -216,11 +229,12 @@ fun MainScreen(
                             tonalElevation = 0.dp
                         ) {
                             NethrPage.entries.filter { it.inCompactBottomBar }.forEach { page ->
+                                val label = page.navShortLabel(devMode)
                                 NavigationBarItem(
                                     selected = currentPage == page,
                                     onClick = { navigateTo(page) },
-                                    icon = { Icon(page.icon, contentDescription = page.title) },
-                                    label = { Text(page.shortLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    icon = { Icon(page.icon, contentDescription = page.navTitle(devMode)) },
+                                    label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     colors = NavigationBarItemDefaults.colors(
                                         selectedIconColor = NethrColors.AccentPrimary,
                                         selectedTextColor = NethrColors.AccentPrimary,
@@ -244,16 +258,19 @@ fun MainScreen(
                         connectionState = connectionState,
                         transfers = transfers,
                         diagLogs = diagLogs,
-                        hasOverlayPermission = hasOverlayPermission,
-                        hasAccessibilityPermission = hasAccessibilityPermission,
+                        setupChecklistState = setupChecklistState,
                         accessibilityEnabledInSettings = accessibilityEnabledInSettings,
                         showRestrictedSettingsHint = showRestrictedSettingsHint,
                         themeMode = themeMode,
+                        devMode = devMode,
                         overlayFallbackPolicy = overlayFallbackPolicy,
                         isTwoPane = false,
                         isTallTablet = false,
                         onThemeModeChange = onThemeModeChange,
+                        onDevModeChange = onDevModeChange,
                         onOverlayPolicyChange = onOverlayPolicyChange,
+                        onOpenAboutDevice = onOpenAboutDevice,
+                        onOpenDeveloperOptions = onOpenDeveloperOptions,
                         onRequestOverlay = onRequestOverlay,
                         onRequestAccessibility = onRequestAccessibility,
                         onOpenAppInfo = onOpenAppInfo,
@@ -278,16 +295,19 @@ private fun RenderActivePage(
     connectionState: ConnectionUiState,
     transfers: List<FileTransferProgress>,
     diagLogs: List<String>,
-    hasOverlayPermission: Boolean,
-    hasAccessibilityPermission: Boolean,
+    setupChecklistState: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean,
     showRestrictedSettingsHint: Boolean,
     themeMode: ThemeMode,
+    devMode: Boolean,
     overlayFallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy,
     isTwoPane: Boolean,
     isTallTablet: Boolean,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onDevModeChange: (Boolean) -> Unit,
     onOverlayPolicyChange: (OverlayHostPolicy.OverlayFallbackPolicy) -> Unit,
+    onOpenAboutDevice: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -303,30 +323,35 @@ private fun RenderActivePage(
     when (page) {
         NethrPage.BRIDGE -> BridgePageContent(
             connectionState = connectionState,
-            hasOverlayPermission = hasOverlayPermission,
-            hasAccessibilityPermission = hasAccessibilityPermission,
+            setupChecklistState = setupChecklistState,
             accessibilityEnabledInSettings = accessibilityEnabledInSettings,
             showRestrictedSettingsHint = showRestrictedSettingsHint,
+            devMode = devMode,
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet,
+            onOpenAboutDevice = onOpenAboutDevice,
+            onOpenDeveloperOptions = onOpenDeveloperOptions,
             onRequestOverlay = onRequestOverlay,
             onRequestAccessibility = onRequestAccessibility,
             onOpenAppInfo = onOpenAppInfo,
             onDisconnect = onDisconnect,
+            onSendFiles = onSendFiles,
             onOpenQr = onOpenQr,
             onNavigate = onNavigate
         )
         NethrPage.DISPLAYS -> DisplaysPageContent(
             connectionState = connectionState,
-            hasOverlayPermission = hasOverlayPermission,
-            hasAccessibilityPermission = hasAccessibilityPermission,
+            hasOverlayPermission = setupChecklistState.overlayGranted,
+            hasAccessibilityPermission = setupChecklistState.accessibilityEnabled,
             overlayFallbackPolicy = overlayFallbackPolicy,
+            devMode = devMode,
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet,
             onNavigate = onNavigate
         )
         NethrPage.INPUT -> InputGesturesPageContent(
-            hasAccessibilityPermission = hasAccessibilityPermission,
+            hasAccessibilityPermission = setupChecklistState.accessibilityEnabled,
+            devMode = devMode,
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet
         )
@@ -334,8 +359,9 @@ private fun RenderActivePage(
             connectionState = connectionState,
             transfers = transfers,
             diagLogs = diagLogs,
-            hasOverlayPermission = hasOverlayPermission,
-            hasAccessibilityPermission = hasAccessibilityPermission,
+            hasOverlayPermission = setupChecklistState.overlayGranted,
+            hasAccessibilityPermission = setupChecklistState.accessibilityEnabled,
+            devMode = devMode,
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet,
             onSendFiles = onSendFiles,
@@ -343,10 +369,12 @@ private fun RenderActivePage(
         )
         NethrPage.SETTINGS -> SettingsPageContent(
             themeMode = themeMode,
+            devMode = devMode,
             overlayFallbackPolicy = overlayFallbackPolicy,
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet,
             onThemeModeChange = onThemeModeChange,
+            onDevModeChange = onDevModeChange,
             onOverlayPolicyChange = onOverlayPolicyChange,
             onOpenNotificationSettings = onOpenNotificationSettings,
             onOpenOnboarding = onOpenOnboarding,
@@ -354,6 +382,7 @@ private fun RenderActivePage(
             onNavigate = onNavigate
         )
         NethrPage.ABOUT -> AboutHelpPageContent(
+            devMode = devMode,
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet,
             onOpenQr = onOpenQr,
@@ -370,13 +399,14 @@ private fun RenderActivePage(
 @Composable
 private fun NethrTopBar(
     currentPage: NethrPage,
+    devMode: Boolean,
     showBackArrow: Boolean,
+    showCompactHelpShortcut: Boolean,
     connected: Boolean,
     reconnecting: Boolean,
     onBack: () -> Unit,
     onShowDesktopQr: () -> Unit,
-    onOpenAbout: () -> Unit,
-    onOpenPrivacy: () -> Unit
+    onOpenAbout: () -> Unit
 ) {
     Surface(
         color = NethrColors.Surface1,
@@ -389,43 +419,36 @@ private fun NethrTopBar(
                     WindowInsets.systemBars.union(WindowInsets.displayCutout)
                         .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                 )
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = NethrSpace.lg, vertical = NethrSpace.sm),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Approved placement: top-left brand slot (avoids cutout/action crowding on top-right)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(NethrSpace.md),
                 modifier = Modifier.weight(1f)
             ) {
                 if (showBackArrow) {
                     IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
                             tint = NethrColors.TextPrimary
                         )
                     }
                 } else {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = NethrColors.Surface2,
-                        border = BorderStroke(1.dp, NethrColors.BorderSubtle),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.Computer,
-                                contentDescription = null,
-                                tint = NethrColors.TextPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_nethrlink_logo),
+                        contentDescription = "NethrLink",
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(NethrSpace.radiusSm))
+                    )
                 }
                 Column {
                     Text(
-                        text = if (currentPage == NethrPage.BRIDGE) "NethrLink" else currentPage.title,
+                        text = if (currentPage == NethrPage.BRIDGE) "NethrLink" else currentPage.navTitle(devMode),
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -441,7 +464,7 @@ private fun NethrTopBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(NethrSpace.xs)
             ) {
                 val statusColor = when {
                     connected -> NethrColors.SuccessEmerald
@@ -454,14 +477,14 @@ private fun NethrTopBar(
                     else -> "Standby"
                 }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(NethrSpace.radiusSm),
                     color = NethrColors.Surface2,
                     border = BorderStroke(1.dp, NethrColors.BorderSubtle)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = NethrSpace.xs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(NethrSpace.xs)
                     ) {
                         Box(
                             modifier = Modifier
@@ -471,20 +494,19 @@ private fun NethrTopBar(
                         )
                         Text(
                             text = statusLabel,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = NethrTypography.mono,
                             color = NethrColors.TextSecondary
                         )
                     }
                 }
 
                 IconButton(onClick = onShowDesktopQr) {
-                    Icon(Icons.Default.QrCode2, contentDescription = "Get Desktop App QR", tint = NethrColors.TextSecondary)
+                    Icon(Icons.Rounded.QrCode2, contentDescription = "Get Desktop App QR", tint = NethrColors.TextSecondary)
                 }
-                IconButton(onClick = onOpenAbout) {
-                    Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = "About & Help", tint = NethrColors.TextSecondary)
-                }
-                IconButton(onClick = onOpenPrivacy) {
-                    Icon(Icons.Default.PrivacyTip, contentDescription = "Privacy Policy", tint = NethrColors.TextSecondary)
+                if (showCompactHelpShortcut) {
+                    IconButton(onClick = onOpenAbout) {
+                        Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = "About & Help", tint = NethrColors.TextSecondary)
+                    }
                 }
             }
         }

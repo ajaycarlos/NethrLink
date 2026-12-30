@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -36,6 +37,7 @@ import com.nethrlink.app.service.NethrLinkService
 import com.nethrlink.app.ui.MainScreen
 import com.nethrlink.app.ui.NethrLinkTheme
 import com.nethrlink.app.ui.OnboardingScreen
+import com.nethrlink.app.ui.SetupChecklistState
 import com.nethrlink.app.ui.ThemeMode
 import com.nethrlink.app.ui.isThemeDark
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +45,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class MainActivity : ComponentActivity() {
 
     private var linkService by mutableStateOf<NethrLinkService?>(null)
+    private var hasDeveloperOptions by mutableStateOf(false)
+    private var hasUsbDebugging by mutableStateOf(false)
     private var hasOverlay by mutableStateOf(false)
     private var hasAccessibility by mutableStateOf(false)
     private var accessibilityEnabledInSettings by mutableStateOf(false)
@@ -53,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var appOpsManager: AppOpsManager? = null
     private var overlayOpWatcherRegistered = false
+    private var settingsObserverRegistered = false
 
     private val overlayRecheckRunnable = Runnable {
         refreshPermissionsAndOverlay()
@@ -61,6 +66,12 @@ class MainActivity : ComponentActivity() {
     private val overlayOpListener = AppOpsManager.OnOpChangedListener { op, pkg ->
         if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && pkg == packageName) {
             mainHandler.post { refreshPermissionsAndOverlay() }
+        }
+    }
+
+    private val devSettingsObserver = object : ContentObserver(mainHandler) {
+        override fun onChange(selfChange: Boolean) {
+            refreshPermissionsAndOverlay()
         }
     }
 
@@ -154,12 +165,38 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("nethrlink_prefs", Context.MODE_PRIVATE)
         val initialOnboardingDone = prefs.getBoolean("onboarding_completed", false)
         val initialThemeMode = ThemeMode.fromPref(prefs.getString("theme_mode", ThemeMode.DARK.prefValue))
+        val initialDevMode = prefs.getBoolean("dev_mode", false)
         val initialOverlayPolicy = OverlayHostPolicy.OverlayFallbackPolicy.fromPref(
             prefs.getString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
         )
         CursorOverlayController.fallbackPolicy = initialOverlayPolicy
-        NethrDiagLog.append("App", "Started NethrLink v10.0.0 (theme=${initialThemeMode.prefValue}, overlayPolicy=${initialOverlayPolicy.prefValue})")
+        NethrDiagLog.append("App", "Started NethrLink v10.0.0 (theme=${initialThemeMode.prefValue}, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
 
+        val openAboutDeviceFn = {
+            val deviceInfo = Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val fallbackSettings = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { startActivity(deviceInfo) }.recoverCatching { startActivity(fallbackSettings) }
+            Unit
+        }
+        val openDeveloperOptionsFn = {
+            val devIntent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val deviceInfo = Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val fallbackSettings = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { startActivity(devIntent) }
+                .recoverCatching { startActivity(deviceInfo) }
+                .recoverCatching { startActivity(fallbackSettings) }
+            Unit
+        }
         val requestOverlayFn = {
             val i = Intent(
                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -195,6 +232,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             var themeMode by remember { mutableStateOf(initialThemeMode) }
+            var devMode by remember { mutableStateOf(initialDevMode) }
             var overlayFallbackPolicy by remember { mutableStateOf(initialOverlayPolicy) }
             val effectiveDark = isThemeDark(themeMode)
 
@@ -218,6 +256,13 @@ class MainActivity : ComponentActivity() {
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
                 val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
                 val diagLogs by NethrDiagLog.entries.collectAsState()
+                val setupChecklistState = SetupChecklistState(
+                    developerOptionsEnabled = hasDeveloperOptions,
+                    usbDebuggingEnabled = hasUsbDebugging,
+                    overlayGranted = hasOverlay,
+                    accessibilityEnabled = effectiveHasAccessibility,
+                    connected = connState.connected
+                )
 
                 LaunchedEffect(connState.connected, connState.statusMessage) {
                     NethrDiagLog.append(
@@ -234,10 +279,11 @@ class MainActivity : ComponentActivity() {
 
                 if (showOnboarding) {
                     OnboardingScreen(
-                        hasOverlayPermission = hasOverlay,
-                        hasAccessibilityPermission = effectiveHasAccessibility,
+                        setupChecklistState = setupChecklistState,
                         accessibilityEnabledInSettings = accessibilityEnabledInSettings && !effectiveHasAccessibility,
                         showRestrictedSettingsHint = showRestrictedHint,
+                        onOpenAboutDevice = openAboutDeviceFn,
+                        onOpenDeveloperOptions = openDeveloperOptionsFn,
                         onRequestOverlay = requestOverlayFn,
                         onRequestAccessibility = requestA11yFn,
                         onOpenAppInfo = openAppInfoFn,
@@ -251,16 +297,21 @@ class MainActivity : ComponentActivity() {
                         connectionState = connState,
                         transfers = transfers,
                         diagLogs = diagLogs,
-                        hasOverlayPermission = hasOverlay,
-                        hasAccessibilityPermission = effectiveHasAccessibility,
+                        setupChecklistState = setupChecklistState,
                         accessibilityEnabledInSettings = accessibilityEnabledInSettings && !effectiveHasAccessibility,
                         showRestrictedSettingsHint = showRestrictedHint,
                         themeMode = themeMode,
+                        devMode = devMode,
                         overlayFallbackPolicy = overlayFallbackPolicy,
                         onThemeModeChange = { next ->
                             themeMode = next
                             prefs.edit().putString("theme_mode", next.prefValue).apply()
                             NethrDiagLog.append("UI", "Theme switched to ${next.label}")
+                        },
+                        onDevModeChange = { next ->
+                            devMode = next
+                            prefs.edit().putBoolean("dev_mode", next).apply()
+                            NethrDiagLog.append("Prefs", "Developer Mode set to $next")
                         },
                         onOverlayPolicyChange = { next ->
                             overlayFallbackPolicy = next
@@ -269,6 +320,8 @@ class MainActivity : ComponentActivity() {
                             linkService?.attachOverlayIfPermitted()
                             NethrDiagLog.append("Overlay", "Fallback policy set to ${next.label}")
                         },
+                        onOpenAboutDevice = openAboutDeviceFn,
+                        onOpenDeveloperOptions = openDeveloperOptionsFn,
                         onRequestOverlay = requestOverlayFn,
                         onRequestAccessibility = requestA11yFn,
                         onOpenAppInfo = openAppInfoFn,
@@ -285,10 +338,12 @@ class MainActivity : ComponentActivity() {
                         },
                         onResetPreferences = {
                             themeMode = ThemeMode.DARK
+                            devMode = false
                             overlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
                             CursorOverlayController.fallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
                             prefs.edit()
                                 .putString("theme_mode", ThemeMode.DARK.prefValue)
+                                .putBoolean("dev_mode", false)
                                 .putString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
                                 .putBoolean("onboarding_completed", false)
                                 .apply()
@@ -310,9 +365,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshPermissionsAndOverlay() {
+        val devOptionsNow = runCatching {
+            Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 1
+        }.getOrDefault(false)
+        val adbNow = runCatching {
+            Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+        }.getOrDefault(false)
         val overlayNow = Settings.canDrawOverlays(this)
         val a11yNow = NethrAccessibilityService.isRunning()
         val a11yEnabled = NethrAccessibilityService.isEnabledInSettings(this)
+        hasDeveloperOptions = devOptionsNow || adbNow
+        hasUsbDebugging = adbNow
         hasOverlay = overlayNow
         hasAccessibility = a11yNow
         accessibilityEnabledInSettings = a11yEnabled
@@ -331,6 +394,21 @@ class MainActivity : ComponentActivity() {
                     overlayOpListener
                 )
                 overlayOpWatcherRegistered = true
+            }
+        }
+        if (!settingsObserverRegistered) {
+            runCatching {
+                contentResolver.registerContentObserver(
+                    Settings.Global.getUriFor(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+                    false,
+                    devSettingsObserver
+                )
+                contentResolver.registerContentObserver(
+                    Settings.Global.getUriFor(Settings.Global.ADB_ENABLED),
+                    false,
+                    devSettingsObserver
+                )
+                settingsObserverRegistered = true
             }
         }
     }
@@ -359,6 +437,10 @@ class MainActivity : ComponentActivity() {
         if (overlayOpWatcherRegistered) {
             runCatching { appOpsManager?.stopWatchingMode(overlayOpListener) }
             overlayOpWatcherRegistered = false
+        }
+        if (settingsObserverRegistered) {
+            runCatching { contentResolver.unregisterContentObserver(devSettingsObserver) }
+            settingsObserverRegistered = false
         }
         super.onStop()
     }

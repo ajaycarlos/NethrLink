@@ -68,6 +68,7 @@ set(DESKTOP_SOURCES
     src/net/adb_manager.cpp
     src/net/usb_transport.cpp
     src/ui/theme.cpp
+    src/ui/icons.cpp
     src/ui/canvas_view.cpp
     src/ui/panels.cpp
     src/ui/qr_renderer.cpp

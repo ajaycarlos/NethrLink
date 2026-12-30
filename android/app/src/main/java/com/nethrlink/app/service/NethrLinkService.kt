@@ -501,7 +501,7 @@ class NethrLinkService : Service(), InputDispatchListener {
                 PendingIntent.FLAG_IMMUTABLE
             )
             val notif = NotificationCompat.Builder(this, TRANSFER_CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_nethrlink)
                 .setContentTitle("File Received via NethrLink")
                 .setContentText("$fileName saved to Downloads/NethrLink")
                 .setAutoCancel(true)
@@ -544,7 +544,7 @@ class NethrLinkService : Service(), InputDispatchListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_nethrlink)
             .setContentTitle("NethrLink")
             .setContentText(content)
             .setOngoing(true)

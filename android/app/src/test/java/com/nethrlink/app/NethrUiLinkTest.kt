@@ -4,8 +4,12 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.nethrlink.app.net.NethrDiagLog
 import com.nethrlink.app.ui.NethrLinks
+import com.nethrlink.app.ui.NethrPage
+import com.nethrlink.app.ui.SetupChecklistState
+import com.nethrlink.app.ui.SetupStepStatus
 import com.nethrlink.app.ui.ThemeMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,5 +68,45 @@ class NethrUiLinkTest {
         assertTrue(entries.last().endsWith("msg-175"))
         NethrDiagLog.clear()
         assertTrue(NethrDiagLog.entries.value.isEmpty())
+    }
+
+    @Test
+    fun setupChecklistTracksAllFourStatesDeterministically() {
+        val initial = SetupChecklistState(
+            developerOptionsEnabled = false,
+            usbDebuggingEnabled = false,
+            overlayGranted = false,
+            accessibilityEnabled = false
+        )
+        assertEquals(SetupStepStatus.ACTION_REQUIRED, initial.step1DevOptions)
+        assertEquals(SetupStepStatus.PENDING, initial.step2UsbDebugging)
+        assertEquals(SetupStepStatus.ACTION_REQUIRED, initial.step3Permissions)
+        assertEquals(SetupStepStatus.PENDING, initial.step4Ready)
+        assertEquals(0, initial.completedCount)
+        assertFalse(initial.allReady)
+
+        val devOnly = initial.copy(developerOptionsEnabled = true)
+        assertEquals(SetupStepStatus.READY, devOnly.step1DevOptions)
+        assertEquals(SetupStepStatus.ACTION_REQUIRED, devOnly.step2UsbDebugging)
+        assertEquals(1, devOnly.completedCount)
+
+        val usbAndOverlay = devOnly.copy(usbDebuggingEnabled = true, overlayGranted = true)
+        assertEquals(SetupStepStatus.READY, usbAndOverlay.step2UsbDebugging)
+        assertEquals(SetupStepStatus.ACTION_REQUIRED, usbAndOverlay.step3Permissions)
+        assertEquals(2, usbAndOverlay.completedCount)
+
+        val ready = usbAndOverlay.copy(accessibilityEnabled = true)
+        assertEquals(SetupStepStatus.READY, ready.step3Permissions)
+        assertEquals(SetupStepStatus.READY, ready.step4Ready)
+        assertEquals(4, ready.completedCount)
+        assertTrue(ready.allReady)
+    }
+
+    @Test
+    fun transfersNavigationLabelHidesLogsUnlessDevModeEnabled() {
+        assertEquals("Transfers", NethrPage.TRANSFERS.navTitle(devMode = false))
+        assertEquals("Transfers", NethrPage.TRANSFERS.navShortLabel(devMode = false))
+        assertEquals("Transfers & Logs", NethrPage.TRANSFERS.navTitle(devMode = true))
+        assertEquals("Logs", NethrPage.TRANSFERS.navShortLabel(devMode = true))
     }
 }

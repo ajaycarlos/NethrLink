@@ -1,6 +1,7 @@
 package com.nethrlink.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,13 +25,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AccessibilityNew
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Devices
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -47,17 +45,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.nethrlink.app.R
 import kotlinx.coroutines.launch
 
 @Composable
 fun OnboardingScreen(
-    hasOverlayPermission: Boolean,
-    hasAccessibilityPermission: Boolean,
+    setupChecklistState: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean = false,
     showRestrictedSettingsHint: Boolean = true,
+    onOpenAboutDevice: () -> Unit = {},
+    onOpenDeveloperOptions: () -> Unit = {},
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit = {},
@@ -81,26 +82,36 @@ fun OnboardingScreen(
                 modifier = Modifier
                     .widthIn(max = 580.dp)
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                    .padding(horizontal = NethrSpace.xl, vertical = NethrSpace.lg),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Skip bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "NethrLink Setup",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NethrColors.TextSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_nethrlink_logo),
+                            contentDescription = "NethrLink",
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                        )
+                        Text(
+                            text = "NethrLink Setup",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NethrColors.TextSecondary
+                        )
+                    }
                     TextButton(onClick = onFinish) {
                         Text("Skip", color = NethrColors.TextMuted)
                     }
                 }
 
-                // Pager Content
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
@@ -111,31 +122,31 @@ fun OnboardingScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .verticalScroll(rememberScrollState())
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = NethrSpace.sm),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
                         when (page) {
                             0 -> WelcomeStep()
                             1 -> InstallDesktopStep()
-                            2 -> PermissionsStep(
-                                hasOverlayPermission = hasOverlayPermission,
-                                hasAccessibilityPermission = hasAccessibilityPermission,
+                            2 -> GuidedSetupStep(
+                                state = setupChecklistState,
                                 accessibilityEnabledInSettings = accessibilityEnabledInSettings,
                                 showRestrictedSettingsHint = showRestrictedSettingsHint,
+                                onOpenAboutDevice = onOpenAboutDevice,
+                                onOpenDeveloperOptions = onOpenDeveloperOptions,
                                 onRequestOverlay = onRequestOverlay,
                                 onRequestAccessibility = onRequestAccessibility,
                                 onOpenAppInfo = onOpenAppInfo
                             )
-                            3 -> ConnectStep()
+                            3 -> ConnectStep(allReady = setupChecklistState.allReady)
                         }
                     }
                 }
 
-                // Bottom Dots + Back / Next / Get Started
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -146,7 +157,7 @@ fun OnboardingScreen(
                             val selected = pagerState.currentPage == idx
                             Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 4.dp)
+                                    .padding(horizontal = NethrSpace.xs)
                                     .height(4.dp)
                                     .width(if (selected) 24.dp else 8.dp)
                                     .clip(RoundedCornerShape(2.dp))
@@ -159,14 +170,14 @@ fun OnboardingScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(NethrSpace.md)
                     ) {
                         if (pagerState.currentPage > 0) {
                             OutlinedButton(
                                 onClick = {
                                     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
                                 },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(NethrSpace.radiusSm),
                                 border = BorderStroke(1.dp, NethrColors.BorderSubtle),
                                 modifier = Modifier
                                     .weight(1f)
@@ -185,9 +196,9 @@ fun OnboardingScreen(
                                     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                                 }
                             },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(NethrSpace.radiusSm),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = NethrColors.AccentPrimary,
+                                containerColor = NethrColors.AccentBtn,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
@@ -199,9 +210,9 @@ fun OnboardingScreen(
                                 fontWeight = FontWeight.SemiBold
                             )
                             if (!isLast) {
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(NethrSpace.sm))
                                 Icon(
-                                    Icons.AutoMirrored.Filled.ArrowForward,
+                                    Icons.AutoMirrored.Rounded.ArrowForward,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -218,24 +229,16 @@ fun OnboardingScreen(
 private fun WelcomeStep() {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(18.dp),
+        verticalArrangement = Arrangement.spacedBy(NethrSpace.lg),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = NethrColors.Surface2,
-            border = BorderStroke(1.dp, NethrColors.BorderActive),
-            modifier = Modifier.size(72.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.Devices,
-                    contentDescription = null,
-                    tint = NethrColors.TextPrimary,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
+        Image(
+            painter = painterResource(id = R.drawable.ic_nethrlink_logo),
+            contentDescription = "NethrLink",
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(NethrSpace.radiusLg))
+        )
 
         Text(
             text = "Welcome to NethrLink",
@@ -248,15 +251,15 @@ private fun WelcomeStep() {
             textAlign = TextAlign.Center
         )
 
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(NethrSpace.sm), modifier = Modifier.fillMaxWidth()) {
             FeatureHighlightRow(
-                icon = Icons.Default.TouchApp,
+                icon = Icons.Rounded.TouchApp,
                 title = "Natural Cursor & Scroll",
                 subtitle = "Glide off your PC monitor edge to tap, drag, scroll smoothly, and type."
             )
             FeatureHighlightRow(
-                icon = Icons.Default.Usb,
-                title = "Direct Wired USB (ADB)",
+                icon = Icons.Rounded.Usb,
+                title = "Direct Wired USB Link",
                 subtitle = "Plug in a USB cable with USB Debugging enabled for instant response."
             )
         }
@@ -267,7 +270,7 @@ private fun WelcomeStep() {
 private fun InstallDesktopStep() {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(NethrSpace.md),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
@@ -276,106 +279,106 @@ private fun InstallDesktopStep() {
             textAlign = TextAlign.Center
         )
         Text(
-            text = "NethrLink connects your Android device with the NethrLink Desktop app on Windows or Linux.",
+            text = "NethrLink pairs your Android device with NethrLink Desktop on Windows or Linux.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
         ReleasesQrCard(
             qrSize = 180.dp,
             title = "Download NethrLink Desktop",
-            subtitle = "Scan this QR code with your phone or open the releases page on your PC to grab the installer."
+            subtitle = "Scan this QR code with your phone or open the link on your computer to download the installer."
         )
     }
 }
 
 @Composable
-private fun PermissionsStep(
-    hasOverlayPermission: Boolean,
-    hasAccessibilityPermission: Boolean,
+private fun GuidedSetupStep(
+    state: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean,
     showRestrictedSettingsHint: Boolean,
+    onOpenAboutDevice: () -> Unit,
+    onOpenDeveloperOptions: () -> Unit,
     onRequestOverlay: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onOpenAppInfo: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(NethrSpace.md),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Step 2: Enable Control",
+            text = "Step 2: Device Setup",
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Grant these two Android permissions so NethrLink can show your pointer and translate clicks, scrolls, and typing.",
+            text = "Follow each check below. Status updates automatically when you return from Android Settings.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
-
-        PermissionActionCard(
-            icon = Icons.Default.Layers,
-            title = "Cursor Pointer Overlay",
-            description = "Allows the cursor arrow to appear cleanly above any app you use.",
-            granted = hasOverlayPermission,
-            actionLabel = "Allow Display Over Apps",
-            onAction = onRequestOverlay
+        GuidedSetupChecklistCard(
+            state = state,
+            accessibilityEnabledInSettings = accessibilityEnabledInSettings,
+            showRestrictedSettingsHint = showRestrictedSettingsHint,
+            onOpenAboutDevice = onOpenAboutDevice,
+            onOpenDeveloperOptions = onOpenDeveloperOptions,
+            onRequestOverlay = onRequestOverlay,
+            onRequestAccessibility = onRequestAccessibility,
+            onOpenAppInfo = onOpenAppInfo,
+            collapsibleWhenReady = false
         )
-
-        PermissionActionCard(
-            icon = Icons.Default.AccessibilityNew,
-            title = "Input Control Service",
-            description = "Enable NethrLink Input Service in Accessibility so clicks, gestures, and keys work.",
-            granted = hasAccessibilityPermission,
-            actionLabel = "Open Accessibility",
-            onAction = onRequestAccessibility
-        )
-
-        if (!hasAccessibilityPermission) {
-            AccessibilityRestrictedGuide(
-                accessibilityEnabledInSettings = accessibilityEnabledInSettings,
-                showRestrictedSettingsHint = showRestrictedSettingsHint,
-                onOpenAppInfo = onOpenAppInfo
-            )
-        }
     }
 }
 
 @Composable
-private fun ConnectStep() {
+private fun ConnectStep(allReady: Boolean) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(NethrSpace.lg),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = "Step 3: Connect via USB",
+            text = if (allReady) "Step 3: Ready to Connect!" else "Step 3: Connect via USB",
             style = MaterialTheme.typography.headlineSmall,
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Open NethrLink Desktop on your computer and link over a USB cable with ADB Debugging enabled.",
+            text = if (allReady) {
+                "All device permissions and USB debugging checks passed. Plug in your cable and click Connect in NethrLink Desktop."
+            } else {
+                "Open NethrLink Desktop on your computer, link via USB cable, and finish any remaining checklist steps on Home."
+            },
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center
         )
 
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(NethrSpace.radiusLg),
             color = NethrColors.Surface1,
-            border = BorderStroke(1.dp, NethrColors.BorderSubtle),
+            border = BorderStroke(
+                1.dp,
+                if (allReady) NethrColors.SuccessEmerald.copy(alpha = 0.5f) else NethrColors.BorderSubtle
+            ),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(NethrSpace.lg),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(NethrSpace.md)
             ) {
-                Icon(Icons.Default.Usb, contentDescription = null, tint = NethrColors.SuccessEmerald)
+                Icon(
+                    imageVector = if (allReady) Icons.Rounded.CheckCircle else Icons.Rounded.Usb,
+                    contentDescription = null,
+                    tint = NethrColors.SuccessEmerald
+                )
                 Column {
-                    Text("Wired (USB Cable)", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Turn on USB Debugging in Developer Options, plug in your cable, and click Connect on Desktop.",
+                        if (allReady) "Ready for Wired Connection" else "Wired USB Cable",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        "On Desktop, drag the connected device block to the side where your physical device sits for natural cursor crossing.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -391,20 +394,20 @@ private fun FeatureHighlightRow(
     subtitle: String
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(NethrSpace.radiusMd),
         color = NethrColors.Surface1,
         border = BorderStroke(1.dp, NethrColors.BorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(NethrSpace.lg),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(NethrSpace.md)
         ) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(NethrSpace.radiusSm))
                     .background(NethrColors.Surface2),
                 contentAlignment = Alignment.Center
             ) {
@@ -413,82 +416,6 @@ private fun FeatureHighlightRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PermissionActionCard(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    granted: Boolean,
-    actionLabel: String,
-    onAction: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = NethrColors.Surface1,
-        border = BorderStroke(
-            1.dp,
-            if (granted) NethrColors.SuccessEmerald.copy(alpha = 0.5f) else NethrColors.BorderSubtle
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        icon,
-                        contentDescription = null,
-                        tint = if (granted) NethrColors.SuccessEmerald else NethrColors.WarningAmber
-                    )
-                    Text(title, style = MaterialTheme.typography.titleMedium)
-                }
-                if (granted) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.CheckCircle,
-                            contentDescription = "Granted",
-                            tint = NethrColors.SuccessEmerald,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            "Ready",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = NethrColors.SuccessEmerald
-                        )
-                    }
-                }
-            }
-            Text(description, style = MaterialTheme.typography.bodySmall, color = NethrColors.TextSecondary)
-            if (!granted) {
-                Button(
-                    onClick = onAction,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = NethrColors.AccentPrimary,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(actionLabel, fontWeight = FontWeight.SemiBold)
-                }
             }
         }
     }

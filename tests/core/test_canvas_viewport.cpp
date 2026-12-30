@@ -67,3 +67,13 @@ TEST_CASE("ThemeMode strings parse and serialize cleanly with Dark default", "[u
     REQUIRE(std::string(theme_mode_label(ThemeMode::Light)) == "Light");
     REQUIRE(std::string(theme_mode_label(ThemeMode::System)) == "System");
 }
+
+TEST_CASE("AppConfig defaults hide DevMode and enable post-connect drag callout", "[ui]") {
+    nethrlink::desktop::AppConfig cfg;
+    REQUIRE_FALSE(cfg.dev_mode);
+    REQUIRE_FALSE(cfg.verbose_diagnostics);
+    REQUIRE_FALSE(cfg.suppress_drag_device_hint);
+    REQUIRE_FALSE(cfg.show_drag_device_callout);
+    REQUIRE(cfg.theme_mode == ThemeMode::Dark);
+    REQUIRE(cfg.active_page == nethrlink::desktop::DesktopPage::Bridge);
+}

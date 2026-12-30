@@ -85,7 +85,10 @@ struct AppConfig {
     bool show_onboarding_modal = false;
     bool show_releases_qr_modal = false;
     ThemeMode theme_mode = ThemeMode::Dark;
+    bool dev_mode = false;
     bool verbose_diagnostics = false;
+    bool suppress_drag_device_hint = false;
+    bool show_drag_device_callout = false;
     DesktopPage active_page = DesktopPage::Bridge;
 };
 

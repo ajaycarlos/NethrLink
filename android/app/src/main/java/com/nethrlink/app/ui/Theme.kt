@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 enum class ThemeMode(val prefValue: String, val label: String) {
@@ -30,6 +31,23 @@ enum class ThemeMode(val prefValue: String, val label: String) {
     }
 }
 
+/**
+ * Unified 4dp / 8dp spacing & shape rhythm aligned with Material 3 and Desktop Fluent 2 tokens.
+ * Ant Design web 24-column CSS grids are intentionally omitted for native Compose adaptive layout.
+ */
+object NethrSpace {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 20.dp
+    val xxl = 24.dp
+
+    val radiusSm = 8.dp
+    val radiusMd = 12.dp
+    val radiusLg = 16.dp
+}
+
 @Immutable
 data class NethrPalette(
     val isDark: Boolean,
@@ -40,10 +58,13 @@ data class NethrPalette(
     val borderSubtle: Color,
     val borderActive: Color,
     val accentPrimary: Color,
+    val accentBtn: Color,
     val accentHover: Color,
     val successEmerald: Color,
+    val successBtn: Color,
     val warningAmber: Color,
     val errorCrimson: Color,
+    val dangerBtn: Color,
     val textPrimary: Color,
     val textSecondary: Color,
     val textMuted: Color
@@ -57,32 +78,38 @@ val DarkNethrPalette = NethrPalette(
     surface3 = Color(0xFF222228),
     borderSubtle = Color(0xFF27272D),
     borderActive = Color(0xFF3F3F48),
-    accentPrimary = Color(0xFF3B82F6),
-    accentHover = Color(0xFF5293F8),
+    accentPrimary = Color(0xFF60A5FA),
+    accentBtn = Color(0xFF2563EB),
+    accentHover = Color(0xFF3B82F6),
     successEmerald = Color(0xFF34D399),
-    warningAmber = Color(0xFFEAB308),
-    errorCrimson = Color(0xFFEF4444),
-    textPrimary = Color(0xFFEDEDEF),
-    textSecondary = Color(0xFF9A9AA4),
-    textMuted = Color(0xFF63636E)
+    successBtn = Color(0xFF047857),
+    warningAmber = Color(0xFFFBBF24),
+    errorCrimson = Color(0xFFF87171),
+    dangerBtn = Color(0xFFB91C1C),
+    textPrimary = Color(0xFFF4F4F6),
+    textSecondary = Color(0xFFA1A1AA),
+    textMuted = Color(0xFF858594)
 )
 
 val LightNethrPalette = NethrPalette(
     isDark = false,
-    canvasBg = Color(0xFFF5F5F8),
+    canvasBg = Color(0xFFF4F5F7),
     surface1 = Color(0xFFFFFFFF),
-    surface2 = Color(0xFFEFEFF3),
-    surface3 = Color(0xFFE2E2E8),
-    borderSubtle = Color(0xFFD2D2DA),
-    borderActive = Color(0xFFA1A1AC),
+    surface2 = Color(0xFFECEEF2),
+    surface3 = Color(0xFFE1E4EA),
+    borderSubtle = Color(0xFFD0D4DC),
+    borderActive = Color(0xFF9CA3B0),
     accentPrimary = Color(0xFF2563EB),
-    accentHover = Color(0xFF3B82F6),
-    successEmerald = Color(0xFF059669),
-    warningAmber = Color(0xFFCA8A04),
+    accentBtn = Color(0xFF2563EB),
+    accentHover = Color(0xFF1D4ED8),
+    successEmerald = Color(0xFF047857),
+    successBtn = Color(0xFF047857),
+    warningAmber = Color(0xFFB45309),
     errorCrimson = Color(0xFFDC2626),
-    textPrimary = Color(0xFF111114),
-    textSecondary = Color(0xFF52525B),
-    textMuted = Color(0xFF71717A)
+    dangerBtn = Color(0xFFDC2626),
+    textPrimary = Color(0xFF111318),
+    textSecondary = Color(0xFF4A4F5A),
+    textMuted = Color(0xFF646975)
 )
 
 val LocalNethrPalette = staticCompositionLocalOf { DarkNethrPalette }
@@ -100,10 +127,13 @@ object NethrColors {
     val BorderActive: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.borderActive
 
     val AccentPrimary: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.accentPrimary
+    val AccentBtn: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.accentBtn
     val AccentHover: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.accentHover
     val SuccessEmerald: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.successEmerald
+    val SuccessBtn: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.successBtn
     val WarningAmber: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.warningAmber
     val ErrorCrimson: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.errorCrimson
+    val DangerBtn: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.dangerBtn
 
     val TextPrimary: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.textPrimary
     val TextSecondary: Color @Composable @ReadOnlyComposable get() = LocalNethrPalette.current.textSecondary
@@ -127,6 +157,15 @@ fun isThemeDark(themeMode: ThemeMode): Boolean = when (themeMode) {
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
 }
 
+object NethrTypography {
+    val mono = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    )
+}
+
 private fun nethrTypography(palette: NethrPalette) = Typography(
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -139,8 +178,8 @@ private fun nethrTypography(palette: NethrPalette) = Typography(
     titleLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 19.sp,
-        lineHeight = 25.sp,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
         color = palette.textPrimary
     ),
     titleMedium = TextStyle(
@@ -171,7 +210,7 @@ private fun nethrTypography(palette: NethrPalette) = Typography(
         lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = FontFamily.Monospace,
+        fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp
@@ -210,7 +249,7 @@ fun NethrLinkTheme(
 
     val colorScheme = if (useDark) {
         darkColorScheme(
-            primary = animatedPalette.accentPrimary,
+            primary = animatedPalette.accentBtn,
             onPrimary = Color.White,
             primaryContainer = Color(0xFF182438),
             onPrimaryContainer = Color(0xFFD6E6FF),
@@ -230,7 +269,7 @@ fun NethrLinkTheme(
         )
     } else {
         lightColorScheme(
-            primary = animatedPalette.accentPrimary,
+            primary = animatedPalette.accentBtn,
             onPrimary = Color.White,
             primaryContainer = Color(0xFFDBEAFE),
             onPrimaryContainer = Color(0xFF1E3A8A),

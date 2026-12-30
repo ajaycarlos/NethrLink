@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,8 +51,8 @@ fun AccessibilityRestrictedGuide(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = NethrColors.Surface2,
+        shape = RoundedCornerShape(NethrSpace.radiusMd),
+        color = NethrColors.Surface1,
         border = BorderStroke(
             1.dp,
             if (accessibilityEnabledInSettings) {
@@ -64,16 +64,16 @@ fun AccessibilityRestrictedGuide(
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(NethrSpace.md),
+            verticalArrangement = Arrangement.spacedBy(NethrSpace.sm)
         ) {
             if (accessibilityEnabledInSettings) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.WarningAmber,
+                        imageVector = Icons.Rounded.WarningAmber,
                         contentDescription = null,
                         tint = NethrColors.WarningAmber,
                         modifier = Modifier.size(18.dp)
@@ -100,11 +100,11 @@ fun AccessibilityRestrictedGuide(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Info,
+                        imageVector = Icons.Rounded.Info,
                         contentDescription = null,
                         tint = NethrColors.AccentPrimary,
                         modifier = Modifier.size(18.dp)
@@ -116,7 +116,7 @@ fun AccessibilityRestrictedGuide(
                     )
                 }
                 Icon(
-                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     contentDescription = if (expanded) "Collapse" else "Expand",
                     tint = NethrColors.TextSecondary,
                     modifier = Modifier.size(18.dp)
@@ -124,7 +124,7 @@ fun AccessibilityRestrictedGuide(
             }
 
             AnimatedVisibility(visible = expanded) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(NethrSpace.xs)) {
                     Text(
                         text = "Android 13+ restricts Accessibility for sideloaded APKs until unlocked in App Info:",
                         style = MaterialTheme.typography.bodySmall,
@@ -132,35 +132,35 @@ fun AccessibilityRestrictedGuide(
                     )
                     GuideStepLine(
                         step = "1.",
-                        text = "Tap Open Accessibility → select NethrLink Input Service. If Android shows \"Controlled by restricted setting\", tap OK."
+                        text = "Tap Enable above -> select NethrLink Input Service. If Android shows \"Controlled by restricted setting\", tap OK."
                     )
                     GuideStepLine(
                         step = "2.",
-                        text = "Tap Open App Info below → tap ⋮ (top-right) → Allow restricted settings → confirm with your PIN or biometrics."
+                        text = "Tap Open App Info below -> tap More (top-right) -> Allow restricted settings -> confirm with PIN or biometrics."
                     )
                     GuideStepLine(
                         step = "3.",
                         text = "Return to Accessibility and turn NethrLink Input Service ON."
                     )
                     Text(
-                        text = "The ⋮ menu in App Info appears after opening NethrLink Input Service in Accessibility once.",
+                        text = "The More menu in App Info appears after opening NethrLink Input Service in Accessibility once.",
                         style = MaterialTheme.typography.bodySmall,
                         color = NethrColors.TextMuted
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(NethrSpace.xs))
                     OutlinedButton(
                         onClick = onOpenAppInfo,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(NethrSpace.radiusSm),
                         border = BorderStroke(1.dp, NethrColors.BorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Settings,
+                            imageVector = Icons.Rounded.Settings,
                             contentDescription = null,
                             tint = NethrColors.TextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(NethrSpace.sm))
                         Text(
                             text = "Open App Info",
                             color = NethrColors.TextPrimary,
@@ -176,7 +176,7 @@ fun AccessibilityRestrictedGuide(
 @Composable
 private fun GuideStepLine(step: String, text: String) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(NethrSpace.xs),
         verticalAlignment = Alignment.Top
     ) {
         Text(
