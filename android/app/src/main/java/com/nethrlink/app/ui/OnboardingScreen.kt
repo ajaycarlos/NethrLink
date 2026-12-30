@@ -480,7 +480,10 @@ private fun PermissionActionCard(
             if (!granted) {
                 Button(
                     onClick = onAction,
-                    colors = ButtonDefaults.buttonColors(containerColor = NethrColors.AccentPrimary),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NethrColors.AccentPrimary,
+                        contentColor = Color.White
+                    ),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {

@@ -147,4 +147,33 @@ class OverlayHostPolicyTest {
             )
         )
     }
+
+    @Test
+    fun accessibilityOnlyFallbackPolicyBlocksApplicationOverlayFallback() {
+        assertEquals(
+            CursorOverlayController.HostMode.NONE,
+            OverlayHostPolicy.resolveDesiredHostMode(
+                a11yRunning = false,
+                a11yHostBlocked = false,
+                canDrawOverlays = true,
+                fallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.ACCESSIBILITY_ONLY
+            )
+        )
+        assertFalse(
+            OverlayHostPolicy.shouldForceApplicationFallback(
+                previousMode = CursorOverlayController.HostMode.ACCESSIBILITY_OVERLAY,
+                canDrawOverlays = true,
+                consecutiveVerifyFailures = 3,
+                fallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.ACCESSIBILITY_ONLY
+            )
+        )
+        assertEquals(
+            OverlayHostPolicy.OverlayFallbackPolicy.AUTO,
+            OverlayHostPolicy.OverlayFallbackPolicy.fromPref("unknown")
+        )
+        assertEquals(
+            OverlayHostPolicy.OverlayFallbackPolicy.ACCESSIBILITY_ONLY,
+            OverlayHostPolicy.OverlayFallbackPolicy.fromPref("accessibility_only")
+        )
+    }
 }

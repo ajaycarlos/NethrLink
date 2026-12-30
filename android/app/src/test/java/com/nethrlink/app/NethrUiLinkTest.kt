@@ -2,7 +2,9 @@ package com.nethrlink.app
 
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
+import com.nethrlink.app.net.NethrDiagLog
 import com.nethrlink.app.ui.NethrLinks
+import com.nethrlink.app.ui.ThemeMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,5 +38,31 @@ class NethrUiLinkTest {
     fun githubReleasesDisplayMatchesCanonicalPath() {
         assertEquals("github.com/ajaycarlos/NethrLink/releases", NethrLinks.GITHUB_RELEASES_DISPLAY)
         assertTrue(NethrLinks.GITHUB_RELEASES_URL.endsWith(NethrLinks.GITHUB_RELEASES_DISPLAY))
+    }
+
+    @Test
+    fun themeModePrefsRoundTripWithDarkDefault() {
+        assertEquals(ThemeMode.DARK, ThemeMode.fromPref(null))
+        assertEquals(ThemeMode.DARK, ThemeMode.fromPref("invalid"))
+        assertEquals(ThemeMode.DARK, ThemeMode.fromPref("dark"))
+        assertEquals(ThemeMode.LIGHT, ThemeMode.fromPref("LIGHT"))
+        assertEquals(ThemeMode.SYSTEM, ThemeMode.fromPref("system"))
+        assertEquals("9.5.2", NethrLinks.APP_VERSION)
+        assertEquals(20, NethrLinks.VERSION_CODE)
+        assertTrue(NethrLinks.PRIVACY_POLICY_URL.endsWith("/PRIVACY.md"))
+    }
+
+    @Test
+    fun diagLogCapsEntriesAndClearsCleanly() {
+        NethrDiagLog.clear()
+        for (i in 1..175) {
+            NethrDiagLog.append("Test", "msg-$i", timestampMs = 1_700_000_000_000L + i)
+        }
+        val entries = NethrDiagLog.entries.value
+        assertEquals(150, entries.size)
+        assertTrue(entries.first().endsWith("msg-26"))
+        assertTrue(entries.last().endsWith("msg-175"))
+        NethrDiagLog.clear()
+        assertTrue(NethrDiagLog.entries.value.isEmpty())
     }
 }

@@ -68,6 +68,11 @@ object CursorOverlayController {
     private var verifyFailures: Int = 0
     @Volatile
     private var unexpectedlyDetached: Boolean = false
+
+    @Volatile
+    var fallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
+
+    fun currentHostMode(): HostMode = hostMode
     @Volatile
     private var intentionalDetach: Boolean = false
 
@@ -127,7 +132,7 @@ object CursorOverlayController {
             val prevMode = hostMode
             removeOverlayInternal()
             smoother.invalidateCommittedLayout()
-            if (OverlayHostPolicy.shouldForceApplicationFallback(prevMode, overlayOk, verifyFailures)) {
+            if (OverlayHostPolicy.shouldForceApplicationFallback(prevMode, overlayOk, verifyFailures, fallbackPolicy)) {
                 accessibilityHostBlocked = true
                 attachOverlayInternal(lx, ly, initialVisible = true, forceApplicationOverlay = true)
             } else {
@@ -546,7 +551,7 @@ object CursorOverlayController {
 
     private fun resolveDesiredHostMode(a11yRunning: Boolean): HostMode {
         val canDraw = appContext?.let { Settings.canDrawOverlays(it) } == true
-        return OverlayHostPolicy.resolveDesiredHostMode(a11yRunning, accessibilityHostBlocked, canDraw)
+        return OverlayHostPolicy.resolveDesiredHostMode(a11yRunning, accessibilityHostBlocked, canDraw, fallbackPolicy)
     }
 
     private fun ensureBestOverlayHost(

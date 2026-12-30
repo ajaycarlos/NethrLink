@@ -5,7 +5,25 @@ package com.nethrlink.app.overlay
  * verifying attached view health across connect/disconnect cycles, and guarding
  * against premature fallback or stale detached overlay references.
  */
-internal object OverlayHostPolicy {
+object OverlayHostPolicy {
+
+    enum class OverlayFallbackPolicy(val prefValue: String, val label: String, val summary: String) {
+        AUTO(
+            prefValue = "auto",
+            label = "Auto (Accessibility -> App Overlay)",
+            summary = "Uses Accessibility overlay above system shades; falls back to Display over other apps if blocked."
+        ),
+        ACCESSIBILITY_ONLY(
+            prefValue = "accessibility_only",
+            label = "Accessibility Overlay Only",
+            summary = "Renders strictly via NethrLink Input Service without SYSTEM_ALERT_WINDOW fallback."
+        );
+
+        companion object {
+            fun fromPref(value: String?): OverlayFallbackPolicy =
+                entries.firstOrNull { it.prefValue.equals(value, ignoreCase = true) } ?: AUTO
+        }
+    }
 
     const val ATTACH_GRACE_MS = 350L
     const val VERIFY_DELAY_MS = 150L
@@ -13,12 +31,14 @@ internal object OverlayHostPolicy {
     fun resolveDesiredHostMode(
         a11yRunning: Boolean,
         a11yHostBlocked: Boolean,
-        canDrawOverlays: Boolean
+        canDrawOverlays: Boolean,
+        fallbackPolicy: OverlayFallbackPolicy = OverlayFallbackPolicy.AUTO
     ): CursorOverlayController.HostMode {
         if (a11yRunning && !a11yHostBlocked) {
             return CursorOverlayController.HostMode.ACCESSIBILITY_OVERLAY
         }
-        return if (canDrawOverlays) {
+        val allowAppFallback = fallbackPolicy == OverlayFallbackPolicy.AUTO && canDrawOverlays
+        return if (allowAppFallback) {
             CursorOverlayController.HostMode.APPLICATION_OVERLAY
         } else {
             CursorOverlayController.HostMode.NONE
@@ -73,9 +93,11 @@ internal object OverlayHostPolicy {
     fun shouldForceApplicationFallback(
         previousMode: CursorOverlayController.HostMode,
         canDrawOverlays: Boolean,
-        consecutiveVerifyFailures: Int
+        consecutiveVerifyFailures: Int,
+        fallbackPolicy: OverlayFallbackPolicy = OverlayFallbackPolicy.AUTO
     ): Boolean =
-        previousMode == CursorOverlayController.HostMode.ACCESSIBILITY_OVERLAY &&
+        fallbackPolicy == OverlayFallbackPolicy.AUTO &&
+            previousMode == CursorOverlayController.HostMode.ACCESSIBILITY_OVERLAY &&
             canDrawOverlays &&
             consecutiveVerifyFailures >= 2
 

@@ -29,10 +29,15 @@ import androidx.core.content.ContextCompat
 import com.nethrlink.app.accessibility.NethrAccessibilityService
 import com.nethrlink.app.net.ConnectionUiState
 import com.nethrlink.app.net.FileTransferProgress
+import com.nethrlink.app.net.NethrDiagLog
+import com.nethrlink.app.overlay.CursorOverlayController
+import com.nethrlink.app.overlay.OverlayHostPolicy
 import com.nethrlink.app.service.NethrLinkService
 import com.nethrlink.app.ui.MainScreen
 import com.nethrlink.app.ui.NethrLinkTheme
 import com.nethrlink.app.ui.OnboardingScreen
+import com.nethrlink.app.ui.ThemeMode
+import com.nethrlink.app.ui.isThemeDark
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
@@ -148,6 +153,12 @@ class MainActivity : ComponentActivity() {
 
         val prefs = getSharedPreferences("nethrlink_prefs", Context.MODE_PRIVATE)
         val initialOnboardingDone = prefs.getBoolean("onboarding_completed", false)
+        val initialThemeMode = ThemeMode.fromPref(prefs.getString("theme_mode", ThemeMode.DARK.prefValue))
+        val initialOverlayPolicy = OverlayHostPolicy.OverlayFallbackPolicy.fromPref(
+            prefs.getString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
+        )
+        CursorOverlayController.fallbackPolicy = initialOverlayPolicy
+        NethrDiagLog.append("App", "Started NethrLink v9.5.2 (theme=${initialThemeMode.prefValue}, overlayPolicy=${initialOverlayPolicy.prefValue})")
 
         val requestOverlayFn = {
             val i = Intent(
@@ -171,14 +182,49 @@ class MainActivity : ComponentActivity() {
             runCatching { startActivity(i) }
             Unit
         }
+        val openNotificationSettingsFn = {
+            val i = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+            }
+            runCatching { startActivity(i) }
+            Unit
+        }
         setContent {
-            NethrLinkTheme {
+            var themeMode by remember { mutableStateOf(initialThemeMode) }
+            var overlayFallbackPolicy by remember { mutableStateOf(initialOverlayPolicy) }
+            val effectiveDark = isThemeDark(themeMode)
+
+            LaunchedEffect(effectiveDark) {
+                val barStyle = if (effectiveDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
+
+            NethrLinkTheme(themeMode = themeMode) {
                 var showOnboarding by remember { mutableStateOf(!initialOnboardingDone) }
                 val serviceRunning by NethrAccessibilityService.runningState.collectAsState()
                 val effectiveHasAccessibility = hasAccessibility || serviceRunning
                 val showRestrictedHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
                 val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
+                val diagLogs by NethrDiagLog.entries.collectAsState()
+
+                LaunchedEffect(connState.connected, connState.statusMessage) {
+                    NethrDiagLog.append(
+                        "USB",
+                        "connected=${connState.connected} transport=${connState.transportLabel} status=${connState.statusMessage}"
+                    )
+                }
 
                 LaunchedEffect(hasOverlay, effectiveHasAccessibility, linkService) {
                     if (hasOverlay || effectiveHasAccessibility) {
@@ -204,18 +250,49 @@ class MainActivity : ComponentActivity() {
                     MainScreen(
                         connectionState = connState,
                         transfers = transfers,
+                        diagLogs = diagLogs,
                         hasOverlayPermission = hasOverlay,
                         hasAccessibilityPermission = effectiveHasAccessibility,
                         accessibilityEnabledInSettings = accessibilityEnabledInSettings && !effectiveHasAccessibility,
                         showRestrictedSettingsHint = showRestrictedHint,
+                        themeMode = themeMode,
+                        overlayFallbackPolicy = overlayFallbackPolicy,
+                        onThemeModeChange = { next ->
+                            themeMode = next
+                            prefs.edit().putString("theme_mode", next.prefValue).apply()
+                            NethrDiagLog.append("UI", "Theme switched to ${next.label}")
+                        },
+                        onOverlayPolicyChange = { next ->
+                            overlayFallbackPolicy = next
+                            CursorOverlayController.fallbackPolicy = next
+                            prefs.edit().putString("overlay_fallback_policy", next.prefValue).apply()
+                            linkService?.attachOverlayIfPermitted()
+                            NethrDiagLog.append("Overlay", "Fallback policy set to ${next.label}")
+                        },
                         onRequestOverlay = requestOverlayFn,
                         onRequestAccessibility = requestA11yFn,
                         onOpenAppInfo = openAppInfoFn,
+                        onOpenNotificationSettings = openNotificationSettingsFn,
                         onDisconnect = {
                             linkService?.disconnectFromUi()
+                            NethrDiagLog.append("USB", "User tapped Disconnect")
                         },
                         onSendFiles = {
                             filePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onClearLogs = {
+                            NethrDiagLog.clear()
+                        },
+                        onResetPreferences = {
+                            themeMode = ThemeMode.DARK
+                            overlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
+                            CursorOverlayController.fallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
+                            prefs.edit()
+                                .putString("theme_mode", ThemeMode.DARK.prefValue)
+                                .putString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
+                                .putBoolean("onboarding_completed", false)
+                                .apply()
+                            NethrDiagLog.append("Prefs", "Local preferences reset to defaults")
                         },
                         onOpenOnboarding = {
                             showOnboarding = true
