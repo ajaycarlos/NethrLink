@@ -12,7 +12,7 @@ namespace nethrlink::desktop::ui {
 
 inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
-inline constexpr const char* kAppVersion = "11.2.7";
+inline constexpr const char* kAppVersion = "11.7.7";
 
 // Unified 4px / 8px Fluent 2 + Obsidian & Nether Portal spacing & radius tokens
 inline constexpr float kSpace4  = 4.0f;
@@ -92,6 +92,8 @@ struct UiActions {
     std::function<void(const std::string& screen_id)> on_snap_screen;
     std::function<void(const std::string& device_id)> on_paste_copied_files;
     std::function<void(const std::string& device_id, uint32_t transfer_id)> on_cancel_transfer;
+    std::function<void(const std::string& local_path)> on_reveal_file;
+    std::function<void(uint32_t fill_argb, uint32_t border_argb)> on_cursor_style_changed;
     std::function<void()> on_sync_clipboard_now;
     std::function<void()> on_copy_releases_url;
     std::function<void()> on_copy_diagnostics_logs;
@@ -107,6 +109,7 @@ void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts);
 void init_portal_texture();
 void shutdown_portal_texture();
 unsigned int portal_texture_id();
+unsigned int brand_logo_texture_id();
 
 void draw_nether_portal_card_bg(
     ImDrawList* dl,

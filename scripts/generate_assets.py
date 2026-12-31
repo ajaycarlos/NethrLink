@@ -173,19 +173,26 @@ def master_portal_svg(
     include_bg: bool = True,
     monochrome_color: str | None = None,
 ) -> str:
-    """Return crisp Obsidian Frame + pixelated Nether Portal vortex SVG with smaller right-side cursor."""
+    """Return editable, layered Obsidian Frame + pixelated Nether Portal vortex SVG."""
     if monochrome_color is not None:
         return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <path d="{MONO_CUTOUT_PATH_512}" fill="{monochrome_color}" fill-rule="evenodd"/>
-  <path d="M190,176 H322 V246 H284 V308 H190 Z" fill="{monochrome_color}" fill-opacity="0.72"/>
-  <path d="{LOGO_CURSOR_PATH_512}" fill="{monochrome_color}"/>
+  <g id="layer-frame" data-layer="Obsidian Frame">
+    <path d="{MONO_CUTOUT_PATH_512}" fill="{monochrome_color}" fill-rule="evenodd"/>
+  </g>
+  <g id="layer-portal" data-layer="Nether Portal Vortex">
+    <path d="M190,176 H322 V246 H284 V308 H190 Z" fill="{monochrome_color}" fill-opacity="0.72"/>
+  </g>
+  <g id="layer-cursor" data-layer="Cursor">
+    <path d="{LOGO_CURSOR_PATH_512}" fill="{monochrome_color}"/>
+  </g>
 </svg>
 """
 
-    bg_rect = (
-        f'<rect x="16" y="16" width="480" height="480" rx="108" fill="{OBSIDIAN_BG}" '
-        f'stroke="{OBSIDIAN_BORDER}" stroke-width="6"/>'
+    bg_layer = (
+        f"""  <g id="layer-background" data-layer="Background Tile">
+    <rect x="16" y="16" width="480" height="480" rx="108" fill="{OBSIDIAN_BG}" stroke="{OBSIDIAN_BORDER}" stroke-width="6"/>
+  </g>"""
         if include_bg
         else ""
     )
@@ -195,12 +202,13 @@ def master_portal_svg(
     pixel_paths = _grouped_pixel_paths(
         ICON_PORTAL_12, origin_x=124.0, origin_y=124.0, cell_size=22.0, palette=PORTAL_SHADES
     )
-    pixel_svg = "\n    ".join(
+    pixel_svg = "\n      ".join(
         f'<path d="{d}" fill="{col}"/>' for col, d in pixel_paths
     )
 
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>NethrLink Canonical Brand Mark</title>
   <defs>
     <radialGradient id="portalAura" cx="50%" cy="50%" r="54%">
       <stop offset="0%" stop-color="{PORTAL_GLOW_PURPLE}" stop-opacity="0.46"/>
@@ -216,29 +224,37 @@ def master_portal_svg(
       <rect x="124" y="124" width="264" height="264" rx="14"/>
     </clipPath>
   </defs>
-  {bg_rect}
-  <circle cx="256" cy="256" r="218" fill="url(#portalAura)"/>
-  <!-- Obsidian outer monolith frame -->
-  <rect x="76" y="76" width="360" height="360" rx="44" fill="url(#obsidianFrameGrad)" stroke="#4C3778" stroke-width="4"/>
-  <!-- Stylized obsidian stone block facets -->
-  <rect x="86" y="86" width="76" height="30" rx="4" fill="#2F234B" fill-opacity="0.65"/>
-  <rect x="218" y="86" width="94" height="26" rx="4" fill="#231A38" fill-opacity="0.65"/>
-  <rect x="350" y="86" width="76" height="32" rx="4" fill="#171226" fill-opacity="0.75"/>
-  <rect x="86" y="394" width="84" height="32" rx="4" fill="#151022" fill-opacity="0.80"/>
-  <rect x="236" y="396" width="96" height="30" rx="4" fill="#2B2044" fill-opacity="0.65"/>
-  <rect x="86" y="176" width="28" height="106" rx="4" fill="#271D40" fill-opacity="0.65"/>
-  <rect x="398" y="216" width="28" height="114" rx="4" fill="#231A38" fill-opacity="0.65"/>
-  <!-- Deep purple pixelated Nether Portal vortex interior -->
-  <g clip-path="url(#portalCavityClip)">
-    {pixel_svg}
-    <!-- Subtle inner swirling highlight overlay -->
-    <rect x="200" y="200" width="112" height="112" rx="56" fill="{PORTAL_BRIGHT_LAVENDER}" fill-opacity="0.16"/>
+{bg_layer}
+  <g id="layer-aura" data-layer="Portal Aura">
+    <circle cx="256" cy="256" r="218" fill="url(#portalAura)"/>
   </g>
-  <!-- Crisp luminous portal rim inside obsidian frame -->
-  <rect x="124" y="124" width="264" height="264" rx="14" fill="none" stroke="{PORTAL_BRIGHT_LAVENDER}" stroke-opacity="0.78" stroke-width="5"/>
-  <!-- Tilted white cursor with bold black outline (smaller, right side) -->
-  <path d="{LOGO_CURSOR_PATH_512}" fill="#FFFFFF" stroke="#000000" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/>
-  <path d="{LOGO_CURSOR_PATH_512}" fill="#FFFFFF"/>
+  <g id="layer-frame" data-layer="Obsidian Frame">
+    <!-- Obsidian outer monolith frame -->
+    <rect x="76" y="76" width="360" height="360" rx="44" fill="url(#obsidianFrameGrad)" stroke="#4C3778" stroke-width="4"/>
+    <!-- Stylized obsidian stone block facets -->
+    <rect x="86" y="86" width="76" height="30" rx="4" fill="#2F234B" fill-opacity="0.65"/>
+    <rect x="218" y="86" width="94" height="26" rx="4" fill="#231A38" fill-opacity="0.65"/>
+    <rect x="350" y="86" width="76" height="32" rx="4" fill="#171226" fill-opacity="0.75"/>
+    <rect x="86" y="394" width="84" height="32" rx="4" fill="#151022" fill-opacity="0.80"/>
+    <rect x="236" y="396" width="96" height="30" rx="4" fill="#2B2044" fill-opacity="0.65"/>
+    <rect x="86" y="176" width="28" height="106" rx="4" fill="#271D40" fill-opacity="0.65"/>
+    <rect x="398" y="216" width="28" height="114" rx="4" fill="#231A38" fill-opacity="0.65"/>
+  </g>
+  <g id="layer-portal" data-layer="Nether Portal Vortex">
+    <!-- Deep purple pixelated Nether Portal vortex interior -->
+    <g clip-path="url(#portalCavityClip)">
+      {pixel_svg}
+      <!-- Subtle inner swirling highlight overlay -->
+      <rect x="200" y="200" width="112" height="112" rx="56" fill="{PORTAL_BRIGHT_LAVENDER}" fill-opacity="0.16"/>
+    </g>
+    <!-- Crisp luminous portal rim inside obsidian frame -->
+    <rect x="124" y="124" width="264" height="264" rx="14" fill="none" stroke="{PORTAL_BRIGHT_LAVENDER}" stroke-opacity="0.78" stroke-width="5"/>
+  </g>
+  <g id="layer-cursor" data-layer="Cursor">
+    <!-- Tilted white cursor with bold black outline (smaller, right side) -->
+    <path d="{LOGO_CURSOR_PATH_512}" fill="#FFFFFF" stroke="#000000" stroke-width="14" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="{LOGO_CURSOR_PATH_512}" fill="#FFFFFF"/>
+  </g>
 </svg>
 """
 

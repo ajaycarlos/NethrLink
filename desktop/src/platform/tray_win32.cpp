@@ -17,6 +17,7 @@ constexpr UINT kTrayMsg = WM_APP + 42;
 constexpr UINT kTrayShowExistingMsg = WM_APP + 43;
 constexpr UINT kCmdShow = 1001;
 constexpr UINT kCmdReclaim = 1002;
+constexpr UINT kCmdSnapToPc = 1005;
 constexpr UINT kCmdDisconnect = 1003;
 constexpr UINT kCmdQuit = 1004;
 
@@ -58,6 +59,7 @@ public:
     }
 
     void set_state(TrayState state, const std::string& tooltip) override {
+        state_ = state;
         if (!added_) return;
         std::wstring tip(tooltip.begin(), tooltip.end());
         if (tip.empty()) {
@@ -102,8 +104,12 @@ private:
                 POINT pt{};
                 GetCursorPos(&pt);
                 HMENU menu = CreatePopupMenu();
+                const UINT ctrl_flags = (self->state_ == TrayState::ActiveRemote)
+                    ? MF_STRING
+                    : (MF_STRING | MF_DISABLED | MF_GRAYED);
                 AppendMenuW(menu, MF_STRING, kCmdShow, L"Open NethrLink");
-                AppendMenuW(menu, MF_STRING, kCmdReclaim, L"Reclaim PC Control (Ctrl+Alt+Shift+Esc)");
+                AppendMenuW(menu, ctrl_flags, kCmdReclaim, L"Reclaim Control (Ctrl+Alt+Shift+Esc)");
+                AppendMenuW(menu, ctrl_flags, kCmdSnapToPc, L"Snap to PC");
                 AppendMenuW(menu, MF_STRING, kCmdDisconnect, L"Disconnect All Devices");
                 AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(menu, MF_STRING, kCmdQuit, L"Quit NethrLink");
@@ -111,7 +117,7 @@ private:
                 UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hwnd, nullptr);
                 DestroyMenu(menu);
                 if (cmd == kCmdShow && self->callbacks_.on_show_window) self->callbacks_.on_show_window();
-                else if (cmd == kCmdReclaim && self->callbacks_.on_reclaim_control) self->callbacks_.on_reclaim_control();
+                else if ((cmd == kCmdReclaim || cmd == kCmdSnapToPc) && self->state_ == TrayState::ActiveRemote && self->callbacks_.on_reclaim_control) self->callbacks_.on_reclaim_control();
                 else if (cmd == kCmdDisconnect && self->callbacks_.on_disconnect_all) self->callbacks_.on_disconnect_all();
                 else if (cmd == kCmdQuit && self->callbacks_.on_quit) self->callbacks_.on_quit();
             }
@@ -121,6 +127,7 @@ private:
     }
 
     TrayCallbacks callbacks_;
+    TrayState state_ = TrayState::Disconnected;
     HWND hwnd_ = nullptr;
     NOTIFYICONDATAW nid_{};
     bool added_ = false;

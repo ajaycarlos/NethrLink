@@ -16,8 +16,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import com.nethrlink.app.proto.NethrProto
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -131,6 +137,7 @@ enum class NethrPage(
     DISPLAYS("Displays", "Displays", Icons.Rounded.Devices, true),
     TRANSFERS("Transfers", "Transfers", Icons.Rounded.Folder, true),
     INPUT("Input & Gestures", "Input", Icons.Rounded.TouchApp, true),
+    CURSOR("Cursor", "Cursor", Icons.Rounded.Mouse, false),
     SETTINGS("Settings", "Settings", Icons.Rounded.Settings, true),
     PRIVACY("Privacy Policy", "Privacy", Icons.Rounded.PrivacyTip, false),
     ABOUT("About", "About", Icons.Rounded.Info, false);
@@ -732,7 +739,9 @@ internal fun InputGesturesPageContent(
     hasAccessibilityPermission: Boolean,
     devMode: Boolean,
     isTwoPane: Boolean,
-    isTallTablet: Boolean
+    isTallTablet: Boolean,
+    cursorStyle: NethrProto.CursorStylePayload = NethrProto.CursorStylePayload(),
+    onNavigate: (NethrPage) -> Unit = {}
 ) {
     val adbDaemonReady = remember(devMode) { if (devMode) AdbInputBridge.isBridgeActiveCached() else false }
     val gestures = remember {
@@ -775,6 +784,23 @@ internal fun InputGesturesPageContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = NethrColors.TextSecondary
             )
+            HorizontalDivider(color = NethrColors.BorderSubtle)
+            OutlinedButton(
+                onClick = { onNavigate(NethrPage.CURSOR) },
+                shape = RoundedCornerShape(NethrSpace.radiusSm),
+                border = BorderStroke(1.dp, NethrColors.BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color(cursorStyle.fillArgb))
+                        .border(1.5.dp, Color(cursorStyle.borderArgb), CircleShape)
+                )
+                Spacer(Modifier.width(NethrSpace.sm))
+                Text("Customize Cursor Color", color = NethrColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 
@@ -863,6 +889,7 @@ internal fun TransfersDiagnosticsPageContent(
     isTwoPane: Boolean,
     isTallTablet: Boolean,
     onSendFiles: () -> Unit,
+    onRevealFile: (FileTransferProgress) -> Unit = {},
     onClearLogs: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -934,7 +961,7 @@ internal fun TransfersDiagnosticsPageContent(
                 .padding(horizontal = if (isTallTablet) NethrSpace.xl else NethrSpace.lg, vertical = NethrSpace.md),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
-            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles)
+            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
         }
         return
     }
@@ -953,7 +980,7 @@ internal fun TransfersDiagnosticsPageContent(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
             ) {
-                FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles)
+                FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
             }
             DiagnosticsCard(
                 modifier = Modifier
@@ -969,7 +996,7 @@ internal fun TransfersDiagnosticsPageContent(
                 .padding(horizontal = NethrSpace.xl, vertical = NethrSpace.lg),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
-            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles)
+            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
             DiagnosticsCard(
                 modifier = Modifier.weight(1f),
                 logBoxModifier = Modifier.weight(1f)
@@ -983,7 +1010,7 @@ internal fun TransfersDiagnosticsPageContent(
                 .padding(horizontal = NethrSpace.lg, vertical = NethrSpace.md),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
-            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles)
+            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
             DiagnosticsCard()
             Spacer(Modifier.height(NethrSpace.sm))
         }
@@ -1049,6 +1076,17 @@ internal fun SettingsPageContent(
                 style = MaterialTheme.typography.bodySmall,
                 color = NethrColors.TextSecondary
             )
+            HorizontalDivider(color = NethrColors.BorderSubtle)
+            OutlinedButton(
+                onClick = { onNavigate(NethrPage.CURSOR) },
+                shape = RoundedCornerShape(NethrSpace.radiusSm),
+                border = BorderStroke(1.dp, NethrColors.BorderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Mouse, contentDescription = null, modifier = Modifier.size(16.dp), tint = NethrColors.AccentPrimary)
+                Spacer(Modifier.width(NethrSpace.sm))
+                Text("Cursor Color & Preview", color = NethrColors.TextPrimary)
+            }
         }
     }
 
@@ -1845,16 +1883,225 @@ internal fun ConnectionHeroCard(
     }
 }
 
+private fun formatBytesShort(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    bytes >= 1024L -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
+@Composable
+internal fun CursorPageContent(
+    cursorStyle: NethrProto.CursorStylePayload,
+    connected: Boolean,
+    isTallTablet: Boolean,
+    onCursorStyleChange: (fillArgb: Int, borderArgb: Int) -> Unit,
+    onCursorStyleReset: () -> Unit
+) {
+    val fillPresets = remember {
+        listOf(
+            0xFFFFFFFF.toInt() to "White",
+            0xFF38BDF8.toInt() to "Cyan",
+            0xFFC084FC.toInt() to "Lavender",
+            0xFF34D399.toInt() to "Emerald",
+            0xFFFBBF24.toInt() to "Amber",
+            0xFFFB7185.toInt() to "Rose",
+            0xFF18181B.toInt() to "Obsidian"
+        )
+    }
+    val borderPresets = remember {
+        listOf(
+            0xFF000000.toInt() to "Black",
+            0xFFFFFFFF.toInt() to "White",
+            0xFF4C1D95.toInt() to "Violet",
+            0x00000000 to "None"
+        )
+    }
+
+    @Composable
+    fun CursorPreviewBox(bg: Color, label: String, modifier: Modifier = Modifier) {
+        Column(
+            modifier = modifier
+                .clip(RoundedCornerShape(NethrSpace.radiusSm))
+                .background(bg)
+                .border(1.dp, NethrColors.BorderSubtle, RoundedCornerShape(NethrSpace.radiusSm))
+                .padding(vertical = NethrSpace.lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(NethrSpace.xs)
+        ) {
+            Canvas(modifier = Modifier.size(48.dp)) {
+                val s = size.minDimension / 24f
+                val path = Path().apply {
+                    moveTo(1.5f * s, 1.5f * s)
+                    lineTo(1.5f * s, 18.0f * s)
+                    lineTo(5.8f * s, 14.2f * s)
+                    lineTo(9.2f * s, 20.5f * s)
+                    lineTo(11.8f * s, 19.2f * s)
+                    lineTo(8.4f * s, 12.8f * s)
+                    lineTo(14.0f * s, 12.8f * s)
+                    close()
+                }
+                if ((cursorStyle.borderArgb ushr 24) != 0) {
+                    drawPath(
+                        path = path,
+                        color = Color(cursorStyle.borderArgb),
+                        style = Stroke(width = 2.8f * s, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+                drawPath(path = path, color = Color(cursorStyle.fillArgb))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (bg == Color.White) Color(0xFF18181B) else NethrColors.TextSecondary
+            )
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = if (isTallTablet) NethrSpace.xl else NethrSpace.lg, vertical = NethrSpace.md),
+        verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
+    ) {
+        NethrCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SectionHeader(Icons.Rounded.Mouse, "Cursor Appearance")
+                TextButton(onClick = onCursorStyleReset) {
+                    Text("Reset Default", color = NethrColors.AccentPrimary, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Text(
+                text = "Changes sync automatically with NethrLink Desktop (last-writer-wins). Default is White fill with Black outline.",
+                style = MaterialTheme.typography.bodySmall,
+                color = NethrColors.TextSecondary
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(NethrSpace.md)
+            ) {
+                CursorPreviewBox(Color(0xFF09090B), "Dark Surface", Modifier.weight(1f))
+                CursorPreviewBox(Color.White, "Light Surface", Modifier.weight(1f))
+            }
+            Text(
+                text = if (connected) "Sync: Live over USB · rev ${cursorStyle.revision}" else "Sync: Saved locally · syncs on connect",
+                style = NethrTypography.mono,
+                color = if (connected) NethrColors.SuccessEmerald else NethrColors.TextMuted
+            )
+        }
+
+        NethrCard {
+            SectionHeader(Icons.Rounded.Tune, "Fill Color")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
+            ) {
+                fillPresets.forEach { (argb, name) ->
+                    val selected = cursorStyle.fillArgb == argb
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(NethrSpace.radiusSm))
+                            .clickable { onCursorStyleChange(argb, cursorStyle.borderArgb) }
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(argb))
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) NethrColors.AccentPrimary else NethrColors.BorderSubtle,
+                                    shape = CircleShape
+                                )
+                        )
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selected) NethrColors.TextPrimary else NethrColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = NethrColors.BorderSubtle)
+            SectionHeader(Icons.Rounded.Layers, "Outline Color")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
+            ) {
+                borderPresets.forEach { (argb, name) ->
+                    val selected = cursorStyle.borderArgb == argb
+                    Surface(
+                        shape = RoundedCornerShape(NethrSpace.radiusSm),
+                        color = if (selected) NethrColors.Surface3 else NethrColors.Surface2,
+                        border = BorderStroke(
+                            if (selected) 2.dp else 1.dp,
+                            if (selected) NethrColors.AccentPrimary else NethrColors.BorderSubtle
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onCursorStyleChange(cursorStyle.fillArgb, argb) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = NethrSpace.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(if ((argb ushr 24) == 0) Color.Transparent else Color(argb))
+                                    .border(1.dp, NethrColors.TextMuted, CircleShape)
+                            )
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) NethrColors.TextPrimary else NethrColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun FileTransferCard(
     connected: Boolean,
     transfers: List<FileTransferProgress>,
-    onSendFiles: () -> Unit
+    onSendFiles: () -> Unit,
+    onRevealFile: (FileTransferProgress) -> Unit = {}
 ) {
+    var filterTab by remember { mutableStateOf(0) } // 0 = All, 1 = Sent, 2 = Received
+    val sentList = remember(transfers) { transfers.filter { it.direction == TransferDirection.OUTGOING } }
+    val recvList = remember(transfers) { transfers.filter { it.direction == TransferDirection.INCOMING } }
+    val sentBytes = remember(sentList) { sentList.sumOf { it.bytesTransferred } }
+    val recvBytes = remember(recvList) { recvList.sumOf { it.bytesTransferred } }
+    val filtered = when (filterTab) {
+        1 -> sentList
+        2 -> recvList
+        else -> transfers
+    }
+
     NethrCard {
         SectionHeader(Icons.Rounded.Folder, "File Sharing", tint = NethrColors.AccentPrimary)
         Text(
-            text = "Received files save to Downloads/NethrLink. Share from any app via Android Share -> NethrLink.",
+            text = "Received files save to Downloads/NethrLink. Tap a received item to open its folder.",
             style = MaterialTheme.typography.bodySmall,
             color = NethrColors.TextSecondary
         )
@@ -1879,25 +2126,73 @@ internal fun FileTransferCard(
                 fontWeight = FontWeight.SemiBold
             )
         }
-        if (transfers.isEmpty()) {
+        if (transfers.isNotEmpty()) {
+            Text(
+                text = "Sent: ${sentList.size} (${formatBytesShort(sentBytes)}) · Received: ${recvList.size} (${formatBytesShort(recvBytes)})",
+                style = NethrTypography.mono,
+                color = NethrColors.TextMuted
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(NethrSpace.xs)
+        ) {
+            listOf(
+                0 to "All (${transfers.size})",
+                1 to "Sent (${sentList.size})",
+                2 to "Received (${recvList.size})"
+            ).forEach { (idx, label) ->
+                val active = filterTab == idx
+                Surface(
+                    shape = RoundedCornerShape(NethrSpace.radiusSm),
+                    color = if (active) NethrColors.AccentBtn else NethrColors.Surface2,
+                    border = BorderStroke(1.dp, if (active) NethrColors.AccentPrimary else NethrColors.BorderSubtle),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(NethrSpace.radiusSm))
+                        .clickable { filterTab = idx }
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (active) Color.White else NethrColors.TextSecondary,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = NethrSpace.sm, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+        if (filtered.isEmpty()) {
             Surface(
                 shape = RoundedCornerShape(NethrSpace.radiusSm),
                 color = NethrColors.Surface2,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = "No file transfers in this session yet.",
+                    text = when (filterTab) {
+                        1 -> "No sent files in this session yet."
+                        2 -> "No received files in this session yet."
+                        else -> "No file transfers in this session yet."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = NethrColors.TextMuted,
                     modifier = Modifier.padding(NethrSpace.md)
                 )
             }
         } else {
-            transfers.take(6).forEach { tx ->
+            filtered.forEach { tx ->
+                val canReveal = tx.direction == TransferDirection.INCOMING && tx.completed
                 Surface(
                     shape = RoundedCornerShape(NethrSpace.radiusSm),
                     color = NethrColors.Surface2,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(NethrSpace.radiusSm))
+                        .then(if (canReveal) Modifier.clickable { onRevealFile(tx) } else Modifier)
                 ) {
                     Column(
                         modifier = Modifier.padding(NethrSpace.md),
@@ -1934,8 +2229,20 @@ internal fun FileTransferCard(
                                 trackColor = NethrColors.Surface3
                             )
                         }
+                        val detail = buildString {
+                            append(tx.message)
+                            if (tx.totalBytes > 0L) {
+                                append(" · ")
+                                append(formatBytesShort(tx.bytesTransferred))
+                                append(" / ")
+                                append(formatBytesShort(tx.totalBytes))
+                            }
+                            if (canReveal) {
+                                append(" · Tap to reveal")
+                            }
+                        }
                         Text(
-                            text = tx.message,
+                            text = detail,
                             style = MaterialTheme.typography.bodySmall,
                             color = when {
                                 tx.completed -> NethrColors.SuccessEmerald

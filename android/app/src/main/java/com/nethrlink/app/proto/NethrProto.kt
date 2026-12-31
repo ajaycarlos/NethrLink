@@ -23,6 +23,7 @@ object NethrProto {
         const val TEXT_UTF8 = 0x14
         const val CLIPBOARD_SYNC = 0x15
         const val RELEASE_ALL = 0x16
+        const val CURSOR_STYLE = 0x17
         const val HEARTBEAT = 0x20
         const val HEARTBEAT_ACK = 0x21
         const val DISCONNECT = 0x30
@@ -102,6 +103,32 @@ object NethrProto {
         val modifiers: Int,
         val unicodeCp: Int
     )
+
+    const val DEFAULT_CURSOR_FILL_ARGB: Int = 0xFFFFFFFF.toInt()
+    const val DEFAULT_CURSOR_BORDER_ARGB: Int = 0xFF000000.toInt()
+    const val MAX_TRANSFER_FILE_BYTES: Long = 512L * 1024L * 1024L // 512 MiB
+
+    data class CursorStylePayload(
+        val fillArgb: Int = DEFAULT_CURSOR_FILL_ARGB,
+        val borderArgb: Int = DEFAULT_CURSOR_BORDER_ARGB,
+        val revision: Long = 0L,
+        val originId: String = "",
+        val scope: String = "global"
+    )
+
+    fun cursorStyleShouldApply(
+        current: CursorStylePayload,
+        incoming: CursorStylePayload,
+        localDeviceId: String = ""
+    ): Boolean {
+        val scopeMatches = incoming.scope.isEmpty() ||
+            incoming.scope == "global" ||
+            (localDeviceId.isNotEmpty() && incoming.scope == localDeviceId)
+        if (!scopeMatches) return false
+        if (incoming.revision > current.revision) return true
+        if (incoming.revision < current.revision) return false
+        return incoming.originId > current.originId
+    }
 
     data class FileOfferPayload(
         val transferId: Long,
@@ -300,6 +327,45 @@ object NethrProto {
         val bytes = ByteArray(len)
         buf.get(bytes)
         return String(bytes, StandardCharsets.UTF_8)
+    }
+
+    fun serializeCursorStyle(p: CursorStylePayload): ByteArray {
+        val originBytes = utf8PrefixMaxBytes(p.originId)
+        val scopeBytes = utf8PrefixMaxBytes(p.scope.ifEmpty { "global" })
+        val buf = ByteBuffer.allocate(4 + 4 + 8 + 2 + originBytes.size + 2 + scopeBytes.size)
+            .order(ByteOrder.BIG_ENDIAN)
+        buf.putInt(p.fillArgb)
+        buf.putInt(p.borderArgb)
+        buf.putLong(p.revision)
+        buf.putShort(originBytes.size.toShort())
+        buf.put(originBytes)
+        buf.putShort(scopeBytes.size.toShort())
+        buf.put(scopeBytes)
+        return buf.array()
+    }
+
+    fun deserializeCursorStyle(payload: ByteArray): CursorStylePayload? {
+        if (payload.size < 20) return null
+        val buf = ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN)
+        val fillArgb = buf.int
+        val borderArgb = buf.int
+        val revision = buf.long
+        val originLen = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < originLen + 2) return null
+        val originBytes = ByteArray(originLen)
+        buf.get(originBytes)
+        val scopeLen = buf.short.toInt() and 0xFFFF
+        if (buf.remaining() < scopeLen) return null
+        val scopeBytes = ByteArray(scopeLen)
+        buf.get(scopeBytes)
+        val scope = String(scopeBytes, StandardCharsets.UTF_8).ifEmpty { "global" }
+        return CursorStylePayload(
+            fillArgb = fillArgb,
+            borderArgb = borderArgb,
+            revision = revision,
+            originId = String(originBytes, StandardCharsets.UTF_8),
+            scope = scope
+        )
     }
 
     fun serializeHeartbeat(sendTimestampUs: Long): ByteArray {

@@ -458,9 +458,25 @@ void render_workspace_canvas(
         edge_toggle("Top", Edge::Top);
         edge_toggle("Bottom", Edge::Bottom);
         if (!sel->is_pc) {
+            const bool is_remote_owner = (state_machine.owner() == ControlOwner::RemoteAndroid);
             ImGui::SameLine();
+            if (!is_remote_owner) {
+                ImGui::BeginDisabled(true);
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.32f, 0.32f, 0.37f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.14f, 0.17f, 1.0f));
+            }
             if (icon_button("##SnapScreenBtn", IconKind::Snap, "Snap to PC", ImVec2(118.0f, 28.0f), false, fonts.sans_semibold)) {
-                if (actions.on_snap_screen) actions.on_snap_screen(sel->id);
+                if (is_remote_owner && actions.on_snap_screen) actions.on_snap_screen(sel->id);
+            }
+            if (!is_remote_owner) {
+                ImGui::PopStyleColor(5);
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetTooltip("Control is already on host PC");
+                }
             }
             ImGui::SameLine();
             if (icon_button("##RotateScreenBtn", IconKind::Rotate, "Rotate", ImVec2(94.0f, 28.0f), false, fonts.sans_semibold)) {

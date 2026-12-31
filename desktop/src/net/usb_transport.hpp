@@ -26,6 +26,7 @@ struct UsbTransportCallbacks {
     std::function<void(const std::string& device_id, double rtt_ms)> on_latency_updated;
     std::function<void(const std::string& device_id, const std::string& reason)> on_device_disconnected;
     std::function<void(const std::string& device_id, const std::string& text)> on_remote_clipboard;
+    std::function<void(const std::string& device_id, const proto::CursorStylePayload& style)> on_cursor_style;
     std::function<void(const FileTransferStatus& status)> on_file_transfer_updated;
 };
 
@@ -46,6 +47,7 @@ public:
 
     void send_input_action(const InputAction& action);
     void send_clipboard(const std::string& device_id, const std::string& text);
+    void send_cursor_style(const std::string& device_id, const proto::CursorStylePayload& style);
     uint32_t send_file(const std::string& device_id, const std::string& local_path, uint16_t flags = 0);
     void cancel_file_transfer(const std::string& device_id, uint32_t transfer_id, const std::string& reason = "Cancelled");
     static std::string default_downloads_dir();

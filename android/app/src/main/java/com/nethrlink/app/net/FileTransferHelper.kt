@@ -1,18 +1,24 @@
 package com.nethrlink.app.net
 
+import android.app.DownloadManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.nethrlink.app.proto.NethrProto
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
+import java.util.Locale
 
 enum class TransferDirection {
     OUTGOING,
@@ -46,18 +52,113 @@ interface IncomingFileSink {
 
 object FileTransferHelper {
 
+    const val MAX_FILE_BYTES: Long = NethrProto.MAX_TRANSFER_FILE_BYTES
+
+    enum class FileSafetyLevel { SAFE, WARNING, BLOCKED }
+    enum class FileCollisionPolicy { RENAME, SKIP }
+    data class FileSafetyCheck(val level: FileSafetyLevel, val reason: String)
+
+    private val WARN_EXTENSIONS = setOf(
+        ".exe", ".msi", ".bat", ".cmd", ".ps1", ".sh", ".vbs", ".js",
+        ".jar", ".apk", ".scr", ".com", ".dmg", ".deb", ".rpm", ".appimage"
+    )
+    private val RESERVED_WIN_NAMES = setOf(
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    )
+
+    fun classifyFile(fileName: String, mimeType: String): FileSafetyCheck {
+        if (fileName.isBlank()) return FileSafetyCheck(FileSafetyLevel.BLOCKED, "Empty file name")
+        if (fileName.indexOf('\u0000') >= 0) return FileSafetyCheck(FileSafetyLevel.BLOCKED, "Invalid character in file name")
+        val dot = fileName.lastIndexOf('.')
+        val ext = if (dot >= 0) fileName.substring(dot).lowercase(Locale.US) else ""
+        val mime = mimeType.lowercase(Locale.US)
+        if (ext in WARN_EXTENSIONS) {
+            return FileSafetyCheck(FileSafetyLevel.WARNING, "Warning: executable/script file ($ext)")
+        }
+        if (mime.contains("executable") || mime.contains("x-msdownload") ||
+            mime.contains("android.package-archive") || mime.contains("x-sh")
+        ) {
+            return FileSafetyCheck(FileSafetyLevel.WARNING, "Warning: executable MIME type ($mime)")
+        }
+        return FileSafetyCheck(FileSafetyLevel.SAFE, "")
+    }
+
     fun sanitizeFileName(raw: String): String {
         val base = raw.substringAfterLast('/').substringAfterLast('\\')
         val clean = buildString(base.length) {
             for (ch in base) {
-                if (ch.code < 0x20 || ch in charArrayOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')) {
+                if (ch.code < 0x20 || ch.code == 0x7F || ch in charArrayOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')) {
                     append('_')
                 } else {
                     append(ch)
                 }
             }
+        }.trimEnd(' ', '.')
+        var out = if (clean.isBlank() || clean == "." || clean == "..") "nethrlink_file" else clean
+        val stem = out.substringBefore('.').uppercase(Locale.US)
+        if (stem in RESERVED_WIN_NAMES) {
+            out = "_$out"
         }
-        return if (clean.isBlank() || clean == "." || clean == "..") "nethrlink_file" else clean
+        if (out.length > 180) {
+            val dot = out.lastIndexOf('.')
+            out = if (dot > 0 && out.length - dot <= 16) {
+                val ext = out.substring(dot)
+                out.substring(0, 180 - ext.length) + ext
+            } else {
+                out.substring(0, 180)
+            }
+        }
+        return out
+    }
+
+    fun revealReceivedFile(context: Context, savedUriString: String, fileName: String): Boolean {
+        val safeName = sanitizeFileName(fileName)
+        // 1. Try opening Downloads/NethrLink folder targeted at the specific file via DocumentsUI
+        runCatching {
+            val docId = "primary:${Environment.DIRECTORY_DOWNLOADS}/NethrLink"
+            val dirDocUri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", docId)
+            val fileDocUri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents",
+                "$docId/$safeName"
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(dirDocUri, DocumentsContract.Document.MIME_TYPE_DIR)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    putExtra(
+                        DocumentsContract.EXTRA_INITIAL_URI,
+                        if (savedUriString.startsWith("content://")) Uri.parse(savedUriString) else fileDocUri
+                    )
+                }
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (intent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(intent)
+                return true
+            }
+        }
+        // 2. Try system Downloads app directly
+        runCatching {
+            val dlIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (dlIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(dlIntent)
+                return true
+            }
+        }
+        // 3. Fallback: open saved content URI directly
+        if (savedUriString.isNotBlank()) {
+            return runCatching {
+                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(savedUriString)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(viewIntent)
+                true
+            }.getOrDefault(false)
+        }
+        return false
     }
 
     internal fun isPathInsideRoots(candidatePath: String, blockedRoots: Iterable<String>): Boolean {
@@ -73,6 +174,7 @@ object FileTransferHelper {
         if ("file".equals(uri.scheme, ignoreCase = true)) {
             val rawPath = uri.path
             if (rawPath.isNullOrBlank()) return null
+            if (runCatching { Files.isSymbolicLink(File(rawPath).toPath()) }.getOrDefault(false)) return null
             val blockedRoots = listOfNotNull(
                 context.dataDir?.absolutePath,
                 context.filesDir?.absolutePath,
@@ -114,7 +216,7 @@ object FileTransferHelper {
                 } ?: -1L
             }.getOrDefault(-1L)
         }
-        if (size < 0L) return null
+        if (size < 0L || size > MAX_FILE_BYTES) return null
         return OutgoingFileSource(
             fileName = name,
             mimeType = mime,

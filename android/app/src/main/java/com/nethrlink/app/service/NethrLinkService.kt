@@ -27,6 +27,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.nethrlink.app.MainActivity
+import android.provider.Settings
 import com.nethrlink.app.R
 import com.nethrlink.app.accessibility.AdbInputBridge
 import com.nethrlink.app.accessibility.NethrAccessibilityService
@@ -34,6 +35,9 @@ import com.nethrlink.app.net.InputDispatchListener
 import com.nethrlink.app.net.NethrClientManager
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.proto.NethrProto
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -113,6 +117,61 @@ class NethrLinkService : Service(), InputDispatchListener {
     @Volatile
     private var lastSyncedLocalFileUri: String? = null
 
+    private val _cursorStyle = MutableStateFlow(NethrProto.CursorStylePayload())
+    val cursorStyle: StateFlow<NethrProto.CursorStylePayload> = _cursorStyle.asStateFlow()
+
+    private fun localCursorOriginId(): String {
+        val aid = runCatching {
+            Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        return if (aid.isNotBlank()) "android-$aid" else "android-${Build.MODEL}"
+    }
+
+    private fun persistCursorStyle(style: NethrProto.CursorStylePayload) {
+        getSharedPreferences("nethrlink_prefs", Context.MODE_PRIVATE).edit()
+            .putInt("cursor_fill_argb", style.fillArgb)
+            .putInt("cursor_border_argb", style.borderArgb)
+            .putLong("cursor_style_rev", style.revision)
+            .putString("cursor_style_origin", style.originId)
+            .putString("cursor_style_scope", style.scope)
+            .apply()
+    }
+
+    private fun loadCursorStyleFromPrefs() {
+        val prefs = getSharedPreferences("nethrlink_prefs", Context.MODE_PRIVATE)
+        val loaded = NethrProto.CursorStylePayload(
+            fillArgb = prefs.getInt("cursor_fill_argb", NethrProto.DEFAULT_CURSOR_FILL_ARGB),
+            borderArgb = prefs.getInt("cursor_border_argb", NethrProto.DEFAULT_CURSOR_BORDER_ARGB),
+            revision = prefs.getLong("cursor_style_rev", 0L),
+            originId = prefs.getString("cursor_style_origin", "").orEmpty(),
+            scope = prefs.getString("cursor_style_scope", "global").orEmpty().ifEmpty { "global" }
+        )
+        _cursorStyle.value = loaded
+        CursorOverlayController.setCursorColors(loaded.fillArgb, loaded.borderArgb)
+    }
+
+    fun setLocalCursorStyle(fillArgb: Int, borderArgb: Int) {
+        val current = _cursorStyle.value
+        val nextRev = maxOf(System.currentTimeMillis(), current.revision + 1L)
+        val next = NethrProto.CursorStylePayload(
+            fillArgb = fillArgb,
+            borderArgb = borderArgb,
+            revision = nextRev,
+            originId = localCursorOriginId(),
+            scope = "global"
+        )
+        _cursorStyle.value = next
+        persistCursorStyle(next)
+        CursorOverlayController.setCursorColors(next.fillArgb, next.borderArgb)
+        if (::clientManager.isInitialized) {
+            clientManager.sendCursorStyle(next)
+        }
+    }
+
+    fun resetLocalCursorStyle() {
+        setLocalCursorStyle(NethrProto.DEFAULT_CURSOR_FILL_ARGB, NethrProto.DEFAULT_CURSOR_BORDER_ARGB)
+    }
+
     @Volatile
     private var suppressLocalClipboardUntilMs: Long = 0L
 
@@ -127,7 +186,8 @@ class NethrLinkService : Service(), InputDispatchListener {
             runCatching {
                 val cb = clipboardManager ?: return@runCatching
                 val primary = cb.primaryClip ?: return@runCatching
-                if (primary.description?.label?.toString() == "NethrLinkInput") return@runCatching
+                val label = primary.description?.label?.toString()
+                if (label == "NethrLinkInput" || label == "NethrLink") return@runCatching
                 val item = primary.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return@runCatching
                 val uri = item.uri
                 if (uri != null) {
@@ -187,6 +247,7 @@ class NethrLinkService : Service(), InputDispatchListener {
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         runCatching { clipboardManager?.addPrimaryClipChangedListener(primaryClipListener) }
         CursorOverlayController.initialize(applicationContext)
+        loadCursorStyleFromPrefs()
         AdbInputBridge.refreshAvailabilityAsync(force = true)
         clientManager = NethrClientManager(applicationContext, this)
         clientManager.startListeners()
@@ -404,6 +465,11 @@ class NethrLinkService : Service(), InputDispatchListener {
         lastSyncedLocalClipboard = null
         AdbInputBridge.refreshAvailabilityAsync(force = true)
         CursorOverlayController.resetForNewSession(applicationContext)
+        val curStyle = _cursorStyle.value
+        CursorOverlayController.setCursorColors(curStyle.fillArgb, curStyle.borderArgb)
+        if (curStyle.revision > 0L && ::clientManager.isInitialized) {
+            clientManager.sendCursorStyle(curStyle)
+        }
         promoteToActiveForeground("")
     }
 
@@ -508,6 +574,17 @@ class NethrLinkService : Service(), InputDispatchListener {
                 cb.setPrimaryClip(ClipData.newPlainText("NethrLink", text))
             }
         }
+    }
+
+    override fun onCursorStyle(style: NethrProto.CursorStylePayload) {
+        if (isServiceDestroyed) return
+        val localId = runCatching {
+            Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        if (!NethrProto.cursorStyleShouldApply(_cursorStyle.value, style, localId)) return
+        _cursorStyle.value = style
+        persistCursorStyle(style)
+        CursorOverlayController.setCursorColors(style.fillArgb, style.borderArgb)
     }
 
     override fun onFileReceived(fileName: String, savedUriString: String, isPaste: Boolean) {

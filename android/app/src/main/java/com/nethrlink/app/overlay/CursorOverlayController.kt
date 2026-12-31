@@ -72,6 +72,28 @@ object CursorOverlayController {
     @Volatile
     var fallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO
 
+    @Volatile
+    private var cursorFillArgb: Int = Color.WHITE
+
+    @Volatile
+    private var cursorBorderArgb: Int = Color.BLACK
+
+    fun currentFillArgb(): Int = cursorFillArgb
+    fun currentBorderArgb(): Int = cursorBorderArgb
+
+    fun setCursorColors(fillArgb: Int, borderArgb: Int) {
+        cursorFillArgb = fillArgb or 0xFF000000.toInt()
+        cursorBorderArgb = if ((borderArgb ushr 24) == 0) Color.TRANSPARENT else (borderArgb or 0xFF000000.toInt())
+        val apply = Runnable {
+            cursorView?.updateColors(cursorFillArgb, cursorBorderArgb)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply.run()
+        } else {
+            mainHandler.post(apply)
+        }
+    }
+
     fun currentHostMode(): HostMode = hostMode
     @Volatile
     private var intentionalDetach: Boolean = false
@@ -612,7 +634,7 @@ object CursorOverlayController {
 
         refreshDisplayBounds(wm, ctx)
         val sz = cursorSizePx(displayDensity)
-        val view = CursorOverlayView(ctx, displayDensity)
+        val view = CursorOverlayView(ctx, displayDensity, cursorFillArgb, cursorBorderArgb)
         val params = WindowManager.LayoutParams(
             sz,
             sz,
@@ -682,7 +704,7 @@ object CursorOverlayController {
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
             }
-            val fallbackView = CursorOverlayView(appCtx, displayDensity).apply {
+            val fallbackView = CursorOverlayView(appCtx, displayDensity, cursorFillArgb, cursorBorderArgb).apply {
                 visibility = if (initialVisible) View.VISIBLE else View.GONE
                 alpha = 1.0f
                 addOnAttachStateChangeListener(attachStateListener)
@@ -748,22 +770,26 @@ object CursorOverlayController {
 
 private class CursorOverlayView(
     context: Context,
-    initialDensity: Float
+    initialDensity: Float,
+    initialFillArgb: Int = Color.WHITE,
+    initialBorderArgb: Int = Color.BLACK
 ) : View(context) {
     private var density: Float = if (initialDensity.isFinite()) initialDensity.coerceAtLeast(1f) else 1f
+    private var fillColor: Int = initialFillArgb
+    private var borderColor: Int = initialBorderArgb
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = initialFillArgb
         style = Paint.Style.FILL
     }
     private val outerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
+        color = initialBorderArgb
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
     private val innerStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
+        color = initialBorderArgb
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
@@ -771,7 +797,23 @@ private class CursorOverlayView(
     private val arrowPath = Path()
 
     init {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            isForceDarkAllowed = false
+        }
+        // Prevent OEM/MIUI HWUI Force Dark shaders (e.g. M2006C3LII dark_mode_enable=1) from inverting white fill to black.
+        setLayerType(LAYER_TYPE_SOFTWARE, null)
         rebuildPath()
+    }
+
+    fun updateColors(newFillArgb: Int, newBorderArgb: Int) {
+        if (fillColor != newFillArgb || borderColor != newBorderArgb) {
+            fillColor = newFillArgb
+            borderColor = newBorderArgb
+            fillPaint.color = newFillArgb
+            outerStrokePaint.color = newBorderArgb
+            innerStrokePaint.color = newBorderArgb
+            invalidate()
+        }
     }
 
     fun updateDensity(newDensity: Float) {
@@ -800,7 +842,9 @@ private class CursorOverlayView(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawPath(arrowPath, outerStrokePaint)
+        if ((borderColor ushr 24) != 0) {
+            canvas.drawPath(arrowPath, outerStrokePaint)
+        }
         canvas.drawPath(arrowPath, fillPaint)
     }
 }

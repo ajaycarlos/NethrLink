@@ -155,21 +155,23 @@ std::string get_hostname_str() {
 }
 
 std::string sanitize_filename(const std::string& raw) {
-    std::string base = std::filesystem::path(raw).filename().string();
-    std::string out;
-    out.reserve(base.size());
-    for (unsigned char c : base) {
-        if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
-            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
-            out.push_back('_');
-        } else {
-            out.push_back(static_cast<char>(c));
+    return proto::sanitize_transfer_filename(raw);
+}
+
+bool is_path_within_dir(const std::filesystem::path& candidate, const std::filesystem::path& root_dir) {
+    std::error_code ec;
+    auto canon_root = std::filesystem::weakly_canonical(root_dir, ec);
+    if (ec) return false;
+    auto canon_cand = std::filesystem::weakly_canonical(candidate, ec);
+    if (ec) return false;
+    auto root_it = canon_root.begin();
+    auto cand_it = canon_cand.begin();
+    for (; root_it != canon_root.end(); ++root_it, ++cand_it) {
+        if (cand_it == canon_cand.end() || *root_it != *cand_it) {
+            return false;
         }
     }
-    if (out.empty() || out == "." || out == "..") {
-        out = "nethrlink_file";
-    }
-    return out;
+    return true;
 }
 
 std::filesystem::path make_unique_path(const std::filesystem::path& dir, const std::string& safe_name) {
@@ -512,12 +514,48 @@ void UsbTransportServer::send_clipboard(const std::string& device_id, const std:
     send_tcp_packet(sess, proto::MsgType::ClipboardSync, proto::serialize(tp));
 }
 
+void UsbTransportServer::send_cursor_style(const std::string& device_id, const proto::CursorStylePayload& style) {
+    std::shared_ptr<PeerSession> sess;
+    {
+        std::lock_guard<std::mutex> lk(sessions_mtx_);
+        auto it = sessions_.find(device_id);
+        if (it == sessions_.end() || !it->second->handshake_completed) return;
+        sess = it->second;
+    }
+    send_tcp_packet(sess, proto::MsgType::CursorStyle, proto::serialize(style));
+}
+
 uint32_t UsbTransportServer::send_file(const std::string& device_id, const std::string& local_path, uint16_t flags) {
     std::error_code ec;
     std::filesystem::path p(local_path);
-    if (!std::filesystem::is_regular_file(p, ec)) return 0;
+    auto st = std::filesystem::symlink_status(p, ec);
+    if (ec || std::filesystem::is_symlink(st) || !std::filesystem::is_regular_file(st)) {
+        return 0;
+    }
     uint64_t fsize = std::filesystem::file_size(p, ec);
-    if (ec) return 0;
+    if (ec || fsize > proto::kMaxTransferFileBytes) {
+        if (callbacks_.on_file_transfer_updated && !ec && fsize > proto::kMaxTransferFileBytes) {
+            callbacks_.on_file_transfer_updated(FileTransferStatus{
+                .transfer_id = next_transfer_id_.fetch_add(1),
+                .device_id = device_id,
+                .device_name = device_id,
+                .file_name = sanitize_filename(p.filename().string()),
+                .local_path = local_path,
+                .direction = FileTransferDirection::Outgoing,
+                .bytes_transferred = 0,
+                .total_bytes = fsize,
+                .completed = false,
+                .failed = true,
+                .message = "Blocked: exceeds 512 MiB limit",
+            });
+        }
+        return 0;
+    }
+    const std::string safe_out_name = sanitize_filename(p.filename().string());
+    const auto safety = proto::classify_transfer_file(safe_out_name, guess_mime_type(safe_out_name));
+    if (safety.level == proto::FileSafetyLevel::Blocked) {
+        return 0;
+    }
 
     std::shared_ptr<PeerSession> sess;
     {
@@ -552,13 +590,16 @@ uint32_t UsbTransportServer::send_file(const std::string& device_id, const std::
             .total_bytes = fsize,
             .completed = false,
             .failed = false,
-            .message = "Sending...",
+            .message = (safety.level == proto::FileSafetyLevel::Warning) ? ("Sending (" + safety.reason + ")...") : "Sending...",
         });
     }
 
     begin_worker();
+    const std::string sending_msg = (safety.level == proto::FileSafetyLevel::Warning)
+        ? ("Sending (" + safety.reason + ")...")
+        : "Sending...";
     try {
-        std::thread([this, sess, tx, flags]() {
+        std::thread([this, sess, tx, flags, sending_msg]() {
             struct WorkerScope {
                 UsbTransportServer* srv;
                 ~WorkerScope() { srv->end_worker(); }
@@ -652,7 +693,7 @@ uint32_t UsbTransportServer::send_file(const std::string& device_id, const std::
                         .total_bytes = tx->total_bytes,
                         .completed = false,
                         .failed = false,
-                        .message = "Sending...",
+                        .message = sending_msg,
                     });
                 }
             }
@@ -906,12 +947,67 @@ void UsbTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
             }
             break;
         }
+        case proto::MsgType::CursorStyle: {
+            proto::CursorStylePayload cs;
+            if (session->handshake_completed && proto::deserialize(pkt.payload, cs)) {
+                if (callbacks_.on_cursor_style) {
+                    callbacks_.on_cursor_style(session->device_id, cs);
+                }
+            }
+            break;
+        }
         case proto::MsgType::FileOffer: {
             proto::FileOfferPayload fo;
             if (session->handshake_completed && proto::deserialize(pkt.payload, fo)) {
                 std::string safe = sanitize_filename(fo.file_name);
+                if (fo.file_size > proto::kMaxTransferFileBytes) {
+                    proto::FileAckPayload ack{
+                        .transfer_id = fo.transfer_id,
+                        .status = proto::FileAckStatus::Error,
+                        .bytes_received = 0,
+                        .message = "File exceeds 512 MiB limit",
+                    };
+                    send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                    if (callbacks_.on_file_transfer_updated) {
+                        callbacks_.on_file_transfer_updated(FileTransferStatus{
+                            .transfer_id = fo.transfer_id,
+                            .device_id = session->device_id,
+                            .device_name = session->device_name.empty() ? session->device_id : session->device_name,
+                            .file_name = safe,
+                            .local_path = "",
+                            .direction = FileTransferDirection::Incoming,
+                            .bytes_transferred = 0,
+                            .total_bytes = fo.file_size,
+                            .completed = false,
+                            .failed = true,
+                            .message = "Rejected: exceeds 512 MiB limit",
+                        });
+                    }
+                    break;
+                }
+                const auto safety = proto::classify_transfer_file(safe, fo.mime_type);
+                if (safety.level == proto::FileSafetyLevel::Blocked) {
+                    proto::FileAckPayload ack{
+                        .transfer_id = fo.transfer_id,
+                        .status = proto::FileAckStatus::Error,
+                        .bytes_received = 0,
+                        .message = safety.reason,
+                    };
+                    send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                    break;
+                }
                 std::filesystem::path dir(default_downloads_dir());
                 std::filesystem::path final_p = make_unique_path(dir, safe);
+                if (!is_path_within_dir(final_p, dir)) {
+                    proto::FileAckPayload ack{
+                        .transfer_id = fo.transfer_id,
+                        .status = proto::FileAckStatus::Error,
+                        .bytes_received = 0,
+                        .message = "Blocked invalid destination path",
+                    };
+                    send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                    break;
+                }
                 std::filesystem::path temp_p = final_p;
                 temp_p += ".part";
 
@@ -974,6 +1070,41 @@ void UsbTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
                     if (it != incoming_transfers_.end()) inc = it->second;
                 }
                 if (inc && inc->ofs.is_open() && !fc.data.empty()) {
+                    if (fc.offset != inc->bytes_received ||
+                        fc.data.size() > inc->total_bytes - inc->bytes_received ||
+                        inc->bytes_received + fc.data.size() > proto::kMaxTransferFileBytes) {
+                        uint64_t key = make_incoming_key(session->device_id, fc.transfer_id);
+                        {
+                            std::lock_guard<std::mutex> lk(transfers_mtx_);
+                            incoming_transfers_.erase(key);
+                        }
+                        inc->ofs.close();
+                        std::error_code ec;
+                        std::filesystem::remove(inc->temp_path, ec);
+                        proto::FileAckPayload ack{
+                            .transfer_id = inc->transfer_id,
+                            .status = proto::FileAckStatus::Error,
+                            .bytes_received = inc->bytes_received,
+                            .message = "Invalid file chunk bounds",
+                        };
+                        send_tcp_packet(session, proto::MsgType::FileAck, proto::serialize(ack));
+                        if (callbacks_.on_file_transfer_updated) {
+                            callbacks_.on_file_transfer_updated(FileTransferStatus{
+                                .transfer_id = inc->transfer_id,
+                                .device_id = inc->device_id,
+                                .device_name = inc->device_name,
+                                .file_name = inc->file_name,
+                                .local_path = inc->final_path,
+                                .direction = FileTransferDirection::Incoming,
+                                .bytes_transferred = inc->bytes_received,
+                                .total_bytes = inc->total_bytes,
+                                .completed = false,
+                                .failed = true,
+                                .message = "Invalid file chunk bounds",
+                            });
+                        }
+                        break;
+                    }
                     inc->ofs.write(reinterpret_cast<const char*>(fc.data.data()), static_cast<std::streamsize>(fc.data.size()));
                     inc->hasher.update(fc.data);
                     inc->bytes_received += fc.data.size();

@@ -369,3 +369,51 @@ TEST_CASE("NethrProto encode_packet rejects oversized payload and preserves UTF-
     REQUIRE(dec.text.size() == 4095);
     REQUIRE(dec.text == std::string(4095, 'a'));
 }
+
+TEST_CASE("NethrProto CursorStyle round-trips and enforces last-writer-wins with scope", "[proto]") {
+    proto::CursorStylePayload src{
+        .fill_argb = 0xFFC084FCu,
+        .border_argb = 0xFF000000u,
+        .revision = 1735600000123ULL,
+        .origin_id = "android-xyz",
+        .scope = "global",
+    };
+    auto raw = proto::serialize(src);
+    proto::CursorStylePayload dec;
+    REQUIRE(proto::deserialize(raw, dec));
+    REQUIRE(dec.fill_argb == src.fill_argb);
+    REQUIRE(dec.border_argb == src.border_argb);
+    REQUIRE(dec.revision == src.revision);
+    REQUIRE(dec.origin_id == src.origin_id);
+    REQUIRE(dec.scope == src.scope);
+
+    // Higher revision wins
+    proto::CursorStylePayload older{.fill_argb = 0xFFFFFFFFu, .border_argb = 0xFF000000u, .revision = 100, .origin_id = "z"};
+    proto::CursorStylePayload newer{.fill_argb = 0xFF38BDF8u, .border_argb = 0xFF000000u, .revision = 101, .origin_id = "a"};
+    REQUIRE(proto::cursor_style_should_apply(older, newer, "dev-1"));
+    REQUIRE_FALSE(proto::cursor_style_should_apply(newer, older, "dev-1"));
+
+    // Equal revision tie-breaks deterministically by origin_id; exact echo is ignored
+    proto::CursorStylePayload tie_a{.revision = 100, .origin_id = "a"};
+    proto::CursorStylePayload tie_b{.revision = 100, .origin_id = "b"};
+    REQUIRE(proto::cursor_style_should_apply(tie_a, tie_b, "dev-1"));
+    REQUIRE_FALSE(proto::cursor_style_should_apply(tie_b, tie_a, "dev-1"));
+    REQUIRE_FALSE(proto::cursor_style_should_apply(tie_b, tie_b, "dev-1"));
+
+    // Scope filtering
+    proto::CursorStylePayload scoped{.revision = 200, .origin_id = "d", .scope = "dev-2"};
+    REQUIRE_FALSE(proto::cursor_style_should_apply(older, scoped, "dev-1"));
+    REQUIRE(proto::cursor_style_should_apply(older, scoped, "dev-2"));
+}
+
+TEST_CASE("NethrProto file transfer guardrails sanitize traversal, reserved names, and classify safety", "[proto]") {
+    REQUIRE(proto::sanitize_transfer_filename("../../etc/passwd") == "passwd");
+    REQUIRE(proto::sanitize_transfer_filename("CON.txt") == "_CON.txt");
+    REQUIRE(proto::sanitize_transfer_filename("bad:name?.pdf  ") == "bad_name_.pdf");
+    REQUIRE(proto::sanitize_transfer_filename("..") == "nethrlink_file");
+
+    REQUIRE(proto::classify_transfer_file("notes.txt", "text/plain").level == proto::FileSafetyLevel::Safe);
+    REQUIRE(proto::classify_transfer_file("app.apk", "application/vnd.android.package-archive").level == proto::FileSafetyLevel::Warning);
+    REQUIRE(proto::classify_transfer_file("setup.exe", "application/octet-stream").level == proto::FileSafetyLevel::Warning);
+    REQUIRE(proto::classify_transfer_file("", "application/octet-stream").level == proto::FileSafetyLevel::Blocked);
+}

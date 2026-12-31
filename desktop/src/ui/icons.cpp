@@ -38,6 +38,19 @@ constexpr ImU32 kPortalShadeU32[8] = {
 
 void draw_nethrlink_brand_mark(ImDrawList* dl, ImVec2 pos, float size, bool draw_tile_bg) {
     if (!dl || size <= 2.0f) return;
+    if (draw_tile_bg) {
+        if (const unsigned int tex = brand_logo_texture_id(); tex != 0) {
+            dl->AddImage(
+                static_cast<ImTextureID>(static_cast<uintptr_t>(tex)),
+                pos,
+                ImVec2(pos.x + size, pos.y + size),
+                ImVec2(0.0f, 0.0f),
+                ImVec2(1.0f, 1.0f),
+                IM_COL32(255, 255, 255, 255)
+            );
+            return;
+        }
+    }
     const float s = size / 32.0f;
 
     if (draw_tile_bg) {

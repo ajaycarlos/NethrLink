@@ -37,21 +37,32 @@ public:
 
         menu_ = gtk_menu_new();
 
-        auto add_item = [&](const char* label, GCallback cb) {
+        auto add_item = [&](const char* label, GCallback cb) -> GtkWidget* {
             GtkWidget* item = gtk_menu_item_new_with_label(label);
             g_signal_connect(item, "activate", cb, this);
             gtk_menu_shell_append(GTK_MENU_SHELL(menu_), item);
             gtk_widget_show(item);
+            return item;
         };
 
         add_item("Open NethrLink", G_CALLBACK(+[](GtkMenuItem*, gpointer user_data) {
             auto* self = static_cast<LinuxTrayIcon*>(user_data);
             if (self->callbacks_.on_show_window) self->callbacks_.on_show_window();
         }));
-        add_item("Reclaim PC Control (Ctrl+Alt+Shift+Esc)", G_CALLBACK(+[](GtkMenuItem*, gpointer user_data) {
+        reclaim_item_ = add_item("Reclaim Control (Ctrl+Alt+Shift+Esc)", G_CALLBACK(+[](GtkMenuItem*, gpointer user_data) {
             auto* self = static_cast<LinuxTrayIcon*>(user_data);
-            if (self->callbacks_.on_reclaim_control) self->callbacks_.on_reclaim_control();
+            if (self->state_ == TrayState::ActiveRemote && self->callbacks_.on_reclaim_control) {
+                self->callbacks_.on_reclaim_control();
+            }
         }));
+        gtk_widget_set_sensitive(reclaim_item_, FALSE);
+        snap_item_ = add_item("Snap to PC", G_CALLBACK(+[](GtkMenuItem*, gpointer user_data) {
+            auto* self = static_cast<LinuxTrayIcon*>(user_data);
+            if (self->state_ == TrayState::ActiveRemote && self->callbacks_.on_reclaim_control) {
+                self->callbacks_.on_reclaim_control();
+            }
+        }));
+        gtk_widget_set_sensitive(snap_item_, FALSE);
         add_item("Disconnect All Devices", G_CALLBACK(+[](GtkMenuItem*, gpointer user_data) {
             auto* self = static_cast<LinuxTrayIcon*>(user_data);
             if (self->callbacks_.on_disconnect_all) self->callbacks_.on_disconnect_all();
@@ -75,13 +86,17 @@ public:
 
     void set_state(TrayState state, const std::string& tooltip) override {
 #ifdef NETHRLINK_HAS_APPINDICATOR
+        state_ = state;
         if (!initialized_ || !indicator_) return;
         const char* icon_name = "tray_idle";
         if (state == TrayState::ActiveRemote) icon_name = "tray_active";
         else if (state == TrayState::Disconnected) icon_name = "tray_disconnected";
         app_indicator_set_icon_full(indicator_, icon_name, tooltip.c_str());
+        const gboolean remote_active = (state == TrayState::ActiveRemote) ? TRUE : FALSE;
+        if (reclaim_item_) gtk_widget_set_sensitive(reclaim_item_, remote_active);
+        if (snap_item_) gtk_widget_set_sensitive(snap_item_, remote_active);
 #else
-        (void)state;
+        state_ = state;
         (void)tooltip;
 #endif
     }
@@ -113,6 +128,8 @@ public:
             }
             g_object_unref(menu_);
             menu_ = nullptr;
+            reclaim_item_ = nullptr;
+            snap_item_ = nullptr;
         }
         for (int i = 0; i < 32 && g_main_context_iteration(nullptr, FALSE); ++i) {
         }
@@ -132,9 +149,12 @@ public:
 private:
     TrayCallbacks callbacks_;
     std::string assets_dir_;
+    TrayState state_ = TrayState::Disconnected;
 #ifdef NETHRLINK_HAS_APPINDICATOR
     AppIndicator* indicator_ = nullptr;
     GtkWidget* menu_ = nullptr;
+    GtkWidget* reclaim_item_ = nullptr;
+    GtkWidget* snap_item_ = nullptr;
     bool initialized_ = false;
 #endif
 };

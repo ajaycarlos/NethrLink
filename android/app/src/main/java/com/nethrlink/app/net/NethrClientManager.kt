@@ -53,6 +53,7 @@ interface InputDispatchListener {
     fun onTextUtf8(text: String) {}
     fun onReleaseAll()
     fun onClipboardSync(text: String)
+    fun onCursorStyle(style: NethrProto.CursorStylePayload) {}
     fun onSessionStarted() {}
     fun onSessionPeerUpdated(peerName: String) {}
     fun onSessionEnded(reason: String = "") {}
@@ -227,6 +228,22 @@ class NethrClientManager internal constructor(
         }
     }
 
+    fun sendCursorStyle(style: NethrProto.CursorStylePayload) {
+        val sess = currentSession ?: return
+        if (sess.tcpSocket.isClosed) return
+        scope.launch {
+            runCatching {
+                val out = sess.tcpSocket.getOutputStream()
+                sendTcpPacket(
+                    sess,
+                    out,
+                    NethrProto.MsgType.CURSOR_STYLE,
+                    NethrProto.serializeCursorStyle(style)
+                )
+            }
+        }
+    }
+
     fun sendFileUri(uri: Uri, flags: Int = 0) {
         val sess = currentSession ?: return
         if (sess.tcpSocket.isClosed) return
@@ -245,6 +262,27 @@ class NethrClientManager internal constructor(
     }
 
     private fun sendFileSourceInternal(sess: ClientSession, source: OutgoingFileSource, flags: Int) {
+        if (source.fileSize < 0L || source.fileSize > FileTransferHelper.MAX_FILE_BYTES) {
+            upsertTransfer(
+                FileTransferProgress(
+                    transferId = nextTransferId.getAndIncrement(),
+                    fileName = source.fileName,
+                    direction = TransferDirection.OUTGOING,
+                    bytesTransferred = 0L,
+                    totalBytes = source.fileSize.coerceAtLeast(0L),
+                    failed = true,
+                    message = "Blocked: exceeds 512 MiB limit"
+                )
+            )
+            return
+        }
+        val safety = FileTransferHelper.classifyFile(source.fileName, source.mimeType)
+        if (safety.level == FileTransferHelper.FileSafetyLevel.BLOCKED) return
+        val sendingMsg = if (safety.level == FileTransferHelper.FileSafetyLevel.WARNING) {
+            "Sending (${safety.reason})..."
+        } else {
+            "Sending..."
+        }
         val chunkSize = 8192
         val tid = nextTransferId.getAndIncrement()
         val tx = OutgoingTransfer(tid, source.fileName, source.fileSize)
@@ -256,7 +294,7 @@ class NethrClientManager internal constructor(
                 direction = TransferDirection.OUTGOING,
                 bytesTransferred = 0L,
                 totalBytes = source.fileSize,
-                message = "Sending..."
+                message = sendingMsg
             )
         )
         try {
@@ -357,7 +395,7 @@ class NethrClientManager internal constructor(
         val current = _transfers.value.toMutableList()
         val idx = current.indexOfFirst { it.transferId == item.transferId && it.direction == item.direction }
         if (idx >= 0) current[idx] = item else current.add(0, item)
-        if (current.size > 15) {
+        if (current.size > 48) {
             _transfers.value = current.take(15)
         } else {
             _transfers.value = current
@@ -800,9 +838,30 @@ class NethrClientManager internal constructor(
                     runCatching { listener.onClipboardSync(it) }
                 }
             }
+            NethrProto.MsgType.CURSOR_STYLE -> {
+                NethrProto.deserializeCursorStyle(payload)?.let {
+                    runCatching { listener.onCursorStyle(it) }
+                }
+            }
             NethrProto.MsgType.FILE_OFFER -> {
                 NethrProto.deserializeFileOffer(payload)?.let { offer ->
-                    if (offer.fileSize < 0L) {
+                    if (offer.fileSize < 0L || offer.fileSize > FileTransferHelper.MAX_FILE_BYTES) {
+                        val errMsg = if (offer.fileSize > FileTransferHelper.MAX_FILE_BYTES) {
+                            "Rejected: exceeds 512 MiB limit"
+                        } else {
+                            "Invalid file size"
+                        }
+                        upsertTransfer(
+                            FileTransferProgress(
+                                transferId = offer.transferId,
+                                fileName = FileTransferHelper.sanitizeFileName(offer.fileName),
+                                direction = TransferDirection.INCOMING,
+                                bytesTransferred = 0L,
+                                totalBytes = offer.fileSize.coerceAtLeast(0L),
+                                failed = true,
+                                message = errMsg
+                            )
+                        )
                         sendTcpPacket(
                             session,
                             tcpOut,
@@ -812,7 +871,27 @@ class NethrClientManager internal constructor(
                                     offer.transferId,
                                     NethrProto.FileAckStatus.ERROR,
                                     0L,
-                                    "Invalid file size"
+                                    errMsg
+                                )
+                            )
+                        )
+                        return
+                    }
+                    val safety = FileTransferHelper.classifyFile(
+                        FileTransferHelper.sanitizeFileName(offer.fileName),
+                        offer.mimeType
+                    )
+                    if (safety.level == FileTransferHelper.FileSafetyLevel.BLOCKED) {
+                        sendTcpPacket(
+                            session,
+                            tcpOut,
+                            NethrProto.MsgType.FILE_ACK,
+                            NethrProto.serializeFileAck(
+                                NethrProto.FileAckPayload(
+                                    offer.transferId,
+                                    NethrProto.FileAckStatus.ERROR,
+                                    0L,
+                                    safety.reason
                                 )
                             )
                         )

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-11.2.7}"
+VERSION="${1:-11.7.7}"
 TAG="v${VERSION}"
 DIST_DIR="${ROOT_DIR}/dist"
 
@@ -43,10 +43,10 @@ cat > "$NOTES_FILE" <<'EOF'
 ## NethrLink v__VERSION__
 
 ### Highlights
-- **Logo Consistency Across All Surfaces:** Unified NethrLink Obsidian & Nether Portal icon, Desktop header mark, notification icon, and Linux/Windows system tray icons with a crisp smaller tilted cursor on the right side and zero stale variants.
-- **Idle & Multi-Device Connection Hardening:** Pre-`HELLO` TCP socket authentication on Android prevents localhost port scanners from dropping active USB sessions or triggering background FGS wakes; thread-safe socket lifecycle + `12s` keepalive margin + active-session partial WakeLock + ADB poll debouncing keep idle multi-device links rock-solid with explicit disconnect reasons.
-- **Multi-Device Auto-Align & Clean UI Polish:** Instant alignment on `Left`/`Right`/`Top`/`Bottom` without a separate `Auto-align` button, adaptive multi-device selector chips in the Position Bar, centered compact bottom status strip above Android navigation bar, status dots removed everywhere, clean `Workspace` card headers, and neutral top-right `USB Guide` button.
-- **Stronger Vertical Flick Coast:** Tuned vertical trackpad momentum (`0.944x` glide decay and eliminated double-damping on ADB daemon frames) for brisk, natural fast-flick coasting while preserving 1:1 micro-ticks and instant reversals.
+- **Layered Editable SVG Brand Mark & Desktop Header Fix:** Master SVGs now use explicit `viewBox="0 0 512 512"` and separate movable `<g>` layers (`layer-background`, `layer-aura`, `layer-frame`, `layer-portal`, `layer-cursor`). Desktop renders the canonical mark via an OpenGL texture inside the vertically centered header slot.
+- **Clean `Connect` Button & Disabled Host Controls:** Removed leading icon from `Connect` buttons for clean centered text. `Snap to PC` and `Reclaim Control` are disabled and blacked out across Desktop UI and system tray whenever control is on the host PC, re-enabling automatically during remote handoff.
+- **Default White Cursor (Xiaomi Force-Dark Fix) & LWW Color Sync:** Disabled Android/MIUI Force Dark inversion on the cursor overlay so Xiaomi `M2006C3LII` renders crisp `#FFFFFF` fill + `#000000` border. Added cross-platform `CursorStyle` (`0x17`) sync using monotonic revision + origin tie-break + scope, with a dedicated Android **Cursor** page (tablet rail + Input/Settings link) and inline Desktop **Workspace** color controls.
+- **Transfers Split, Native Reveal & File Clipboard Guardrails:** Separated Transfers into `All / Sent / Received` with byte/count accounting; click (Android) or double-click (Desktop) received items to reveal them in the native file manager. Hardened bidirectional file copy-paste with 512 MiB size cap, symlink/traversal/reserved-name guards, executable MIME/extension warnings, strict chunk-bounds checks, atomic staging + SHA-256 verification, and echo suppression.
 
 ### Downloads
 - **Linux:** `nethrlink___VERSION___amd64.deb`, `NethrLink-__VERSION__-linux-x86_64.tar.gz`, `NethrLink-x86_64.AppImage`

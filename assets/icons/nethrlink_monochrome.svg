@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <path d="M120,76 H392 A28,28 0 0,1 420,104 V316 L396,316 L372,272 L292,262 L298,382 L338,370 L358,402 L396,386 L420,386 V408 A28,28 0 0,1 392,436 H120 A28,28 0 0,1 92,408 V104 A28,28 0 0,1 120,76 Z M148,132 V380 H282 V252 H364 V132 Z" fill="#FFFFFF" fill-rule="evenodd"/>
-  <path d="M190,176 H322 V246 H284 V308 H190 Z" fill="#FFFFFF" fill-opacity="0.72"/>
-  <path d="M308,276 L315,371 L340,347 L360,384 L379,374 L358,337 L392,334 Z" fill="#FFFFFF"/>
+  <g id="layer-frame" data-layer="Obsidian Frame">
+    <path d="M120,76 H392 A28,28 0 0,1 420,104 V316 L396,316 L372,272 L292,262 L298,382 L338,370 L358,402 L396,386 L420,386 V408 A28,28 0 0,1 392,436 H120 A28,28 0 0,1 92,408 V104 A28,28 0 0,1 120,76 Z M148,132 V380 H282 V252 H364 V132 Z" fill="#FFFFFF" fill-rule="evenodd"/>
+  </g>
+  <g id="layer-portal" data-layer="Nether Portal Vortex">
+    <path d="M190,176 H322 V246 H284 V308 H190 Z" fill="#FFFFFF" fill-opacity="0.72"/>
+  </g>
+  <g id="layer-cursor" data-layer="Cursor">
+    <path d="M308,276 L315,371 L340,347 L360,384 L379,374 L358,337 L392,334 Z" fill="#FFFFFF"/>
+  </g>
 </svg>

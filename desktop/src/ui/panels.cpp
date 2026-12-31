@@ -45,6 +45,61 @@ void push_danger_button_colors() {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
 }
 
+void push_blacked_out_button_colors() {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.32f, 0.32f, 0.37f, 1.0f));
+}
+
+std::string format_bytes_short(uint64_t bytes) {
+    char buf[48]{};
+    if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.2f GB", static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0));
+    } else if (bytes >= 1024ULL * 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+    } else if (bytes >= 1024ULL) {
+        std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%llu B", static_cast<unsigned long long>(bytes));
+    }
+    return std::string(buf);
+}
+
+ImU32 argb_to_imgui_u32(uint32_t argb) {
+    const int a = static_cast<int>((argb >> 24) & 0xFF);
+    const int r = static_cast<int>((argb >> 16) & 0xFF);
+    const int g = static_cast<int>((argb >> 8) & 0xFF);
+    const int b = static_cast<int>(argb & 0xFF);
+    return IM_COL32(r, g, b, a);
+}
+
+ImVec4 argb_to_imvec4(uint32_t argb) {
+    return ImVec4(
+        static_cast<float>((argb >> 16) & 0xFF) / 255.0f,
+        static_cast<float>((argb >> 8) & 0xFF) / 255.0f,
+        static_cast<float>(argb & 0xFF) / 255.0f,
+        static_cast<float>((argb >> 24) & 0xFF) / 255.0f
+    );
+}
+
+void draw_cursor_preview(ImDrawList* dl, ImVec2 origin, float size, uint32_t fill_argb, uint32_t border_argb) {
+    const float s = size / 24.0f;
+    const ImVec2 pts[7] = {
+        ImVec2(origin.x + 1.5f * s,  origin.y + 1.5f * s),
+        ImVec2(origin.x + 1.5f * s,  origin.y + 18.0f * s),
+        ImVec2(origin.x + 5.8f * s,  origin.y + 14.2f * s),
+        ImVec2(origin.x + 9.2f * s,  origin.y + 20.5f * s),
+        ImVec2(origin.x + 11.8f * s, origin.y + 19.2f * s),
+        ImVec2(origin.x + 8.4f * s,  origin.y + 12.8f * s),
+        ImVec2(origin.x + 14.0f * s, origin.y + 12.8f * s),
+    };
+    if ((border_argb >> 24) != 0) {
+        dl->AddPolyline(pts, 7, argb_to_imgui_u32(border_argb), ImDrawFlags_Closed, std::max(1.8f, 2.6f * s));
+    }
+    dl->AddConcavePolyFilled(pts, 7, argb_to_imgui_u32(fill_argb));
+}
+
 void push_ghost_button_colors(const ThemePalette& pal) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, pal.surface_2);
@@ -226,8 +281,10 @@ void render_top_header_bar(
     ImGui::BeginChild("TopHeaderBar", ImVec2(0.0f, 58.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
 
+    const float header_h = 58.0f;
+    const float mark_sz = 38.0f;
+    ImGui::SetCursorPosY((header_h - mark_sz) * 0.5f);
     const ImVec2 header_p = ImGui::GetCursorScreenPos();
-    const float mark_sz = 36.0f;
     draw_nethrlink_brand_mark(ImGui::GetWindowDrawList(), header_p, mark_sz, true);
     ImGui::Dummy(ImVec2(mark_sz, mark_sz));
     ImGui::SameLine(0.0f, kSpace12);
@@ -235,31 +292,48 @@ void render_top_header_bar(
     const float win_w = ImGui::GetWindowWidth();
     const bool compact = win_w < 920.0f;
 
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6.0f);
+    ImGui::SetCursorPosY((header_h - (fonts.sans_title ? fonts.sans_title->FontSize : ImGui::GetFontSize())) * 0.5f);
     ImGui::PushFont(fonts.sans_title ? fonts.sans_title : ImGui::GetFont());
     ImGui::TextColored(pal.text_primary, "NethrLink");
     ImGui::PopFont();
 
-    if (state_machine.owner() == ControlOwner::RemoteAndroid) {
+    const bool is_remote_owner = (state_machine.owner() == ControlOwner::RemoteAndroid);
+    if (is_remote_owner) {
         ImGui::SameLine(0.0f, kSpace12);
         const auto* active = workspace.find_screen(state_machine.active_screen_id());
         const std::string label = active ? active->name : state_machine.active_screen_id();
+        ImGui::SetCursorPosY((header_h - (fonts.sans_semibold ? fonts.sans_semibold->FontSize : ImGui::GetFontSize())) * 0.5f);
         if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
         ImGui::TextColored(pal.accent_primary, "ACTIVE: %s", label.c_str());
         if (fonts.sans_semibold) ImGui::PopFont();
-        ImGui::SameLine(0.0f, kSpace8);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 3.0f);
-        push_danger_button_colors();
-        if (icon_button("##HeaderPanicBtn", IconKind::ReturnPc, compact ? "Reclaim PC" : "Return to PC (Ctrl+Alt+Shift+Esc)", ImVec2(0.0f, 32.0f), false, fonts.sans_bold_sm)) {
-            if (actions.on_panic_reclaim) actions.on_panic_reclaim();
-        }
-        pop_button_colors();
     } else if (!compact) {
         ImGui::SameLine(0.0f, kSpace12);
-        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3.0f);
+        ImGui::SetCursorPosY((header_h - (fonts.sans_small ? fonts.sans_small->FontSize : ImGui::GetFontSize())) * 0.5f);
         if (fonts.sans_small) ImGui::PushFont(fonts.sans_small);
         ImGui::TextColored(pal.text_muted, "v%s  ·  Wired USB Portal", kAppVersion);
         if (fonts.sans_small) ImGui::PopFont();
+    }
+
+    ImGui::SameLine(0.0f, kSpace12);
+    ImGui::SetCursorPosY((header_h - 32.0f) * 0.5f);
+    if (!is_remote_owner) {
+        ImGui::BeginDisabled(true);
+        push_blacked_out_button_colors();
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.14f, 0.17f, 1.0f));
+    } else {
+        push_danger_button_colors();
+        ImGui::PushStyleColor(ImGuiCol_Border, pal.danger_btn_hover);
+    }
+    if (icon_button("##HeaderPanicBtn", IconKind::ReturnPc, compact ? "Reclaim" : "Reclaim Control", ImVec2(0.0f, 32.0f), false, fonts.sans_bold_sm)) {
+        if (is_remote_owner && actions.on_panic_reclaim) actions.on_panic_reclaim();
+    }
+    ImGui::PopStyleColor(1);
+    pop_button_colors();
+    if (!is_remote_owner) {
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayShort)) {
+            ImGui::SetTooltip("Control is already on host PC");
+        }
     }
 
     const float toolbar_w = compact ? 228.0f : 332.0f;
@@ -891,9 +965,11 @@ void render_bridge_page(
                 bool can_conn = !(primary_dev->transport == TransportType::UsbAdb && primary_dev->adb_status != AdbDeviceStatus::Ready) && !primary_dev->connecting;
                 if (!can_conn) ImGui::BeginDisabled();
                 push_success_button_colors();
-                if (icon_button("##PortalConnBtn", IconKind::Connect, primary_dev->connecting ? "Connecting..." : "Connect", ImVec2(132.0f, 32.0f), false, fonts.sans_bold_sm)) {
+                if (fonts.sans_bold_sm) ImGui::PushFont(fonts.sans_bold_sm);
+                if (ImGui::Button(primary_dev->connecting ? "Connecting...##PortalConnBtn" : "Connect##PortalConnBtn", ImVec2(132.0f, 32.0f))) {
                     if (actions.on_connect_device) actions.on_connect_device(primary_dev->id);
                 }
+                if (fonts.sans_bold_sm) ImGui::PopFont();
                 pop_button_colors();
                 if (!can_conn) ImGui::EndDisabled();
             }
@@ -1039,9 +1115,11 @@ void render_bridge_page(
                     bool can_connect = !(dev.transport == TransportType::UsbAdb && dev.adb_status != AdbDeviceStatus::Ready) && !dev.connecting;
                     if (!can_connect) ImGui::BeginDisabled();
                     push_success_button_colors();
-                    if (icon_button("##DevConnectBtn", IconKind::Connect, dev.connecting ? "Connecting..." : "Connect", ImVec2(-1.0f, 30.0f), false, fonts.sans_bold_sm)) {
+                    if (fonts.sans_bold_sm) ImGui::PushFont(fonts.sans_bold_sm);
+                    if (ImGui::Button(dev.connecting ? "Connecting...##DevConnectBtn" : "Connect##DevConnectBtn", ImVec2(-1.0f, 30.0f))) {
                         if (actions.on_connect_device) actions.on_connect_device(dev.id);
                     }
+                    if (fonts.sans_bold_sm) ImGui::PopFont();
                     pop_button_colors();
                     if (!can_connect) ImGui::EndDisabled();
                 }
@@ -1110,6 +1188,38 @@ void render_bridge_page(
         ImGui::TextColored(pal.text_muted, "Return to PC anytime: Ctrl+Alt+Shift+Esc");
         ImGui::Dummy(ImVec2(0.0f, kSpace4));
 
+        // Snap to PC & Reclaim Control — blacked out & disabled whenever control is already on host PC
+        if (!is_remote) {
+            ImGui::BeginDisabled(true);
+            push_blacked_out_button_colors();
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.14f, 0.17f, 1.0f));
+        } else {
+            push_accent_button_colors();
+            ImGui::PushStyleColor(ImGuiCol_Border, pal.accent_primary);
+        }
+        if (icon_button("##WsSnapToPcBtn", IconKind::Snap, "Snap to PC", ImVec2(148.0f, 30.0f), false, fonts.sans_semibold)) {
+            if (is_remote && actions.on_panic_reclaim) actions.on_panic_reclaim();
+        }
+        ImGui::PopStyleColor(1);
+        pop_button_colors();
+        ImGui::SameLine(0.0f, kSpace8);
+        if (!is_remote) {
+            push_blacked_out_button_colors();
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.14f, 0.17f, 1.0f));
+        } else {
+            push_danger_button_colors();
+            ImGui::PushStyleColor(ImGuiCol_Border, pal.danger_btn_hover);
+        }
+        if (icon_button("##WsReclaimBtn", IconKind::ReturnPc, "Reclaim Control", ImVec2(168.0f, 30.0f), false, fonts.sans_bold_sm)) {
+            if (is_remote && actions.on_panic_reclaim) actions.on_panic_reclaim();
+        }
+        ImGui::PopStyleColor(1);
+        pop_button_colors();
+        if (!is_remote) {
+            ImGui::EndDisabled();
+        }
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+
         push_accent_button_colors();
         if (icon_button("##OpenDisplaysBtn", IconKind::Displays, "Display Arrangement", ImVec2(198.0f, 30.0f), false, fonts.sans_bold_sm)) {
             config.active_page = DesktopPage::Displays;
@@ -1166,6 +1276,102 @@ void render_bridge_page(
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
+
+        // Inline Cursor Appearance card (Last-Writer-Wins synced with Android)
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::BeginChild(
+            "CursorColorCard",
+            ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
+        ImGui::PopStyleVar();
+        {
+            const ImVec2 cp = ImGui::GetCursorScreenPos();
+            draw_cursor_preview(ImGui::GetWindowDrawList(), cp, 22.0f, config.cursor_fill_argb, config.cursor_border_argb);
+            ImGui::Dummy(ImVec2(24.0f, 22.0f));
+            ImGui::SameLine(0.0f, kSpace8);
+            if (fonts.sans_bold) ImGui::PushFont(fonts.sans_bold);
+            ImGui::TextColored(pal.text_primary, "Cursor Color");
+            if (fonts.sans_bold) ImGui::PopFont();
+            ImGui::SameLine(0.0f, kSpace8);
+            if (fonts.sans_small) ImGui::PushFont(fonts.sans_small);
+            ImGui::TextColored(pal.text_muted, "LWW sync");
+            if (fonts.sans_small) ImGui::PopFont();
+            ImGui::SameLine();
+            float rem = ImGui::GetContentRegionAvail().x;
+            if (rem > 58.0f) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - 58.0f);
+            if (ImGui::SmallButton("Reset##CursorResetBtn")) {
+                if (actions.on_cursor_style_changed) {
+                    actions.on_cursor_style_changed(0xFFFFFFFFu, 0xFF000000u);
+                }
+            }
+        }
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+
+        struct SwatchDef { uint32_t argb; const char* name; };
+        static constexpr SwatchDef kFillSwatches[] = {
+            {0xFFFFFFFFu, "White (Default)"},
+            {0xFF38BDF8u, "Cyan"},
+            {0xFFC084FCu, "Lavender"},
+            {0xFF34D399u, "Emerald"},
+            {0xFFFBBF24u, "Amber"},
+            {0xFFFB7185u, "Rose"},
+            {0xFF18181Bu, "Obsidian"},
+        };
+        static constexpr SwatchDef kBorderSwatches[] = {
+            {0xFF000000u, "Black (Default)"},
+            {0xFFFFFFFFu, "White"},
+            {0xFF4C1D95u, "Violet"},
+            {0x00000000u, "None"},
+        };
+        ImGui::TextColored(pal.text_secondary, "Fill:");
+        ImGui::SameLine(0.0f, kSpace8);
+        for (size_t i = 0; i < std::size(kFillSwatches); ++i) {
+            if (i > 0) ImGui::SameLine(0.0f, 6.0f);
+            ImGui::PushID(static_cast<int>(i));
+            const bool selected = (config.cursor_fill_argb == kFillSwatches[i].argb);
+            ImGui::PushStyleColor(ImGuiCol_Border, selected ? pal.accent_primary : pal.border_subtle);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, selected ? 2.5f : 1.0f);
+            if (ImGui::ColorButton("##FillSw", argb_to_imvec4(kFillSwatches[i].argb),
+                                   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoAlpha, ImVec2(24.0f, 22.0f))) {
+                if (actions.on_cursor_style_changed) {
+                    actions.on_cursor_style_changed(kFillSwatches[i].argb, config.cursor_border_argb);
+                }
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetTooltip("%s", kFillSwatches[i].name);
+            }
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::TextColored(pal.text_secondary, "Border:");
+        ImGui::SameLine(0.0f, kSpace8);
+        for (size_t i = 0; i < std::size(kBorderSwatches); ++i) {
+            if (i > 0) ImGui::SameLine(0.0f, 6.0f);
+            ImGui::PushID(100 + static_cast<int>(i));
+            const bool selected = (config.cursor_border_argb == kBorderSwatches[i].argb);
+            ImGui::PushStyleColor(ImGuiCol_Border, selected ? pal.accent_primary : pal.border_subtle);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, selected ? 2.5f : 1.0f);
+            if (ImGui::ColorButton("##BorderSw", argb_to_imvec4(kBorderSwatches[i].argb),
+                                   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_AlphaPreview, ImVec2(24.0f, 22.0f))) {
+                if (actions.on_cursor_style_changed) {
+                    actions.on_cursor_style_changed(config.cursor_fill_argb, kBorderSwatches[i].argb);
+                }
+            }
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetTooltip("%s", kBorderSwatches[i].name);
+            }
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
     };
 
     if (two_col) {
@@ -1180,7 +1386,7 @@ void render_bridge_page(
         ImGui::EndChild();
         ImGui::SameLine(0.0f, kSpace12);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
-        ImGui::BeginChild("BridgeRight", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+        ImGui::BeginChild("BridgeRight", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_None);
         ImGui::PopStyleVar();
         render_readiness_pane();
         ImGui::EndChild();
@@ -1298,6 +1504,21 @@ void render_transfers_diagnostics_page(
     const bool two_col = dev_mode && (ImGui::GetContentRegionAvail().x >= 760.0f);
 
     auto render_transfers_section = [&]() {
+        static int tx_filter = 0; // 0 = All, 1 = Sent, 2 = Received
+        size_t sent_count = 0;
+        size_t recv_count = 0;
+        uint64_t sent_bytes = 0;
+        uint64_t recv_bytes = 0;
+        for (const auto& t : transfers) {
+            if (t.direction == FileTransferDirection::Outgoing) {
+                ++sent_count;
+                sent_bytes += t.bytes_transferred;
+            } else {
+                ++recv_count;
+                recv_bytes += t.bytes_transferred;
+            }
+        }
+
         render_icon_heading(
             IconKind::Transfers,
             "File Transfers",
@@ -1306,41 +1527,101 @@ void render_transfers_diagnostics_page(
             pal.text_primary
         );
         ImGui::PushStyleColor(ImGuiCol_Text, pal.text_secondary);
-        ImGui::TextWrapped("Drop files onto a connected device tile in Displays, or press Ctrl+V while controlling Android.");
+        ImGui::TextWrapped("Drop files onto a device tile in Displays, or press Ctrl+V while controlling Android. Double-click a received file to reveal it.");
         ImGui::PopStyleColor();
         if (copied_files_count > 0) {
             ImGui::TextColored(pal.accent_primary, "%zu copied local file(s) staged for Ctrl+V paste.", copied_files_count);
         }
+        if (sent_count > 0 || recv_count > 0) {
+            if (fonts.mono) ImGui::PushFont(fonts.mono);
+            ImGui::TextColored(
+                pal.text_muted,
+                "Sent: %zu (%s)  ·  Received: %zu (%s)",
+                sent_count, format_bytes_short(sent_bytes).c_str(),
+                recv_count, format_bytes_short(recv_bytes).c_str()
+            );
+            if (fonts.mono) ImGui::PopFont();
+        }
+        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+
+        // Segmented filter tabs: All / Sent / Received
+        auto filter_tab = [&](int idx, const char* fmt, size_t cnt) {
+            char lbl[48]{};
+            std::snprintf(lbl, sizeof(lbl), fmt, cnt);
+            const bool active = (tx_filter == idx);
+            if (active) push_accent_button_colors();
+            else push_ghost_button_colors(pal);
+            if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
+            if (ImGui::Button(lbl, ImVec2(0.0f, 28.0f))) {
+                tx_filter = idx;
+            }
+            if (fonts.sans_semibold) ImGui::PopFont();
+            pop_button_colors();
+        };
+        filter_tab(0, "All (%zu)", transfers.size());
+        ImGui::SameLine(0.0f, kSpace4);
+        filter_tab(1, "Sent (%zu)", sent_count);
+        ImGui::SameLine(0.0f, kSpace4);
+        filter_tab(2, "Received (%zu)", recv_count);
         ImGui::Dummy(ImVec2(0.0f, kSpace8));
 
-        if (transfers.empty()) {
+        std::vector<const FileTransferStatus*> filtered;
+        filtered.reserve(transfers.size());
+        for (const auto& t : transfers) {
+            if (tx_filter == 1 && t.direction != FileTransferDirection::Outgoing) continue;
+            if (tx_filter == 2 && t.direction != FileTransferDirection::Incoming) continue;
+            filtered.push_back(&t);
+        }
+
+        if (filtered.empty()) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
             ImGui::BeginChild("EmptyTransfersBox", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
             ImGui::PopStyleVar();
             if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
-            ImGui::TextColored(pal.text_primary, "No file transfers yet");
+            ImGui::TextColored(
+                pal.text_primary,
+                tx_filter == 1 ? "No sent files yet" : (tx_filter == 2 ? "No received files yet" : "No file transfers yet")
+            );
             if (fonts.sans_semibold) ImGui::PopFont();
             ImGui::Dummy(ImVec2(0.0f, kSpace4));
             ImGui::TextColored(pal.text_muted, "Files sent from your PC or received via Android Share -> NethrLink appear here with live progress.");
             ImGui::EndChild();
             ImGui::PopStyleColor();
         } else {
-            for (const auto& t : transfers) {
+            for (const FileTransferStatus* tp : filtered) {
+                const FileTransferStatus& t = *tp;
+                const bool is_incoming_done = (t.direction == FileTransferDirection::Incoming && t.completed && !t.local_path.empty());
                 ImGui::PushID(static_cast<int>(t.transfer_id) + (t.direction == FileTransferDirection::Incoming ? 100000 : 0));
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace12));
                 ImGui::BeginChild("TxItem", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
                 ImGui::PopStyleVar();
-                const char* dir_tag = (t.direction == FileTransferDirection::Outgoing) ? "To" : "From";
+                const char* dir_tag = (t.direction == FileTransferDirection::Outgoing) ? "SENT ->" : "RECV <-";
                 if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
                 ImGui::TextColored(pal.text_primary, "%s %s: %s", dir_tag, t.device_name.c_str(), t.file_name.c_str());
                 if (fonts.sans_semibold) ImGui::PopFont();
+                if (t.total_bytes > 0) {
+                    ImGui::SameLine();
+                    if (fonts.mono) ImGui::PushFont(fonts.mono);
+                    ImGui::TextColored(
+                        pal.text_muted,
+                        "(%s / %s)",
+                        format_bytes_short(t.bytes_transferred).c_str(),
+                        format_bytes_short(t.total_bytes).c_str()
+                    );
+                    if (fonts.mono) ImGui::PopFont();
+                }
                 float frac = (t.total_bytes > 0)
                     ? static_cast<float>(t.bytes_transferred) / static_cast<float>(t.total_bytes)
                     : (t.completed ? 1.0f : 0.0f);
                 if (t.completed) {
-                    ImGui::TextColored(pal.success_emerald, "%s", t.message.c_str());
+                    ImGui::TextColored(
+                        pal.success_emerald,
+                        "%s%s",
+                        t.message.c_str(),
+                        is_incoming_done ? "  ·  Double-click to reveal" : ""
+                    );
                 } else if (t.failed) {
                     ImGui::TextColored(pal.error_crimson, "%s", t.message.c_str());
                 } else {
@@ -1351,6 +1632,13 @@ void render_transfers_diagnostics_page(
                     }
                 }
                 ImGui::EndChild();
+                if (is_incoming_done && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                    ImGui::SetTooltip("Double-click to reveal %s in file manager", t.file_name.c_str());
+                }
+                if (is_incoming_done && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                    if (actions.on_reveal_file) actions.on_reveal_file(t.local_path);
+                }
                 ImGui::PopStyleColor();
                 ImGui::PopID();
                 ImGui::Dummy(ImVec2(0.0f, kSpace4));

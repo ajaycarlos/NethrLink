@@ -61,6 +61,7 @@ import com.nethrlink.app.R
 import com.nethrlink.app.net.ConnectionUiState
 import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.overlay.OverlayHostPolicy
+import com.nethrlink.app.proto.NethrProto
 
 private data class LiveAndroidStatus(
     val label: String,
@@ -112,6 +113,9 @@ fun MainScreen(
     devMode: Boolean = false,
     initialPage: NethrPage = NethrPage.BRIDGE,
     overlayFallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy = OverlayHostPolicy.OverlayFallbackPolicy.AUTO,
+    cursorStyle: NethrProto.CursorStylePayload = NethrProto.CursorStylePayload(),
+    onCursorStyleChange: (Int, Int) -> Unit = { _, _ -> },
+    onCursorStyleReset: () -> Unit = {},
     onDevModeChange: (Boolean) -> Unit = {},
     onOverlayPolicyChange: (OverlayHostPolicy.OverlayFallbackPolicy) -> Unit = {},
     onOpenAboutDevice: () -> Unit = {},
@@ -122,6 +126,7 @@ fun MainScreen(
     onOpenNotificationSettings: () -> Unit = {},
     onDisconnect: () -> Unit,
     onSendFiles: () -> Unit = {},
+    onRevealFile: (FileTransferProgress) -> Unit = {},
     onClearLogs: () -> Unit = {},
     onResetPreferences: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {}
@@ -277,6 +282,9 @@ fun MainScreen(
                             showRestrictedSettingsHint = showRestrictedSettingsHint,
                             devMode = devMode,
                             overlayFallbackPolicy = overlayFallbackPolicy,
+                            cursorStyle = cursorStyle,
+                            onCursorStyleChange = onCursorStyleChange,
+                            onCursorStyleReset = onCursorStyleReset,
                             isTwoPane = isTwoPane,
                             isTallTablet = isTallTablet,
                             onDevModeChange = onDevModeChange,
@@ -289,6 +297,7 @@ fun MainScreen(
                             onOpenNotificationSettings = onOpenNotificationSettings,
                             onDisconnect = onDisconnect,
                             onSendFiles = onSendFiles,
+                            onRevealFile = onRevealFile,
                             onClearLogs = onClearLogs,
                             onResetPreferences = onResetPreferences,
                             onOpenOnboarding = onOpenOnboarding,
@@ -395,6 +404,9 @@ fun MainScreen(
                         showRestrictedSettingsHint = showRestrictedSettingsHint,
                         devMode = devMode,
                         overlayFallbackPolicy = overlayFallbackPolicy,
+                        cursorStyle = cursorStyle,
+                        onCursorStyleChange = onCursorStyleChange,
+                        onCursorStyleReset = onCursorStyleReset,
                         isTwoPane = false,
                         isTallTablet = false,
                         onDevModeChange = onDevModeChange,
@@ -407,6 +419,7 @@ fun MainScreen(
                         onOpenNotificationSettings = onOpenNotificationSettings,
                         onDisconnect = onDisconnect,
                         onSendFiles = onSendFiles,
+                        onRevealFile = onRevealFile,
                         onClearLogs = onClearLogs,
                         onResetPreferences = onResetPreferences,
                         onOpenOnboarding = onOpenOnboarding,
@@ -430,6 +443,9 @@ private fun RenderActivePage(
     showRestrictedSettingsHint: Boolean,
     devMode: Boolean,
     overlayFallbackPolicy: OverlayHostPolicy.OverlayFallbackPolicy,
+    cursorStyle: NethrProto.CursorStylePayload,
+    onCursorStyleChange: (Int, Int) -> Unit,
+    onCursorStyleReset: () -> Unit,
     isTwoPane: Boolean,
     isTallTablet: Boolean,
     onDevModeChange: (Boolean) -> Unit,
@@ -442,6 +458,7 @@ private fun RenderActivePage(
     onOpenNotificationSettings: () -> Unit,
     onDisconnect: () -> Unit,
     onSendFiles: () -> Unit,
+    onRevealFile: (FileTransferProgress) -> Unit,
     onClearLogs: () -> Unit,
     onResetPreferences: () -> Unit,
     onOpenOnboarding: () -> Unit,
@@ -487,13 +504,23 @@ private fun RenderActivePage(
             isTwoPane = isTwoPane,
             isTallTablet = isTallTablet,
             onSendFiles = onSendFiles,
+            onRevealFile = onRevealFile,
             onClearLogs = onClearLogs
         )
         NethrPage.INPUT -> InputGesturesPageContent(
             hasAccessibilityPermission = setupChecklistState.accessibilityEnabled,
             devMode = devMode,
             isTwoPane = isTwoPane,
-            isTallTablet = isTallTablet
+            isTallTablet = isTallTablet,
+            cursorStyle = cursorStyle,
+            onNavigate = onNavigate
+        )
+        NethrPage.CURSOR -> CursorPageContent(
+            cursorStyle = cursorStyle,
+            connected = connectionState.connected,
+            isTallTablet = isTallTablet,
+            onCursorStyleChange = onCursorStyleChange,
+            onCursorStyleReset = onCursorStyleReset
         )
         NethrPage.SETTINGS -> SettingsPageContent(
             devMode = devMode,

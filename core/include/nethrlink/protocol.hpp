@@ -39,6 +39,7 @@ enum class MsgType : uint8_t {
     TextUtf8       = 0x14,
     ClipboardSync  = 0x15,
     ReleaseAll     = 0x16,
+    CursorStyle    = 0x17,
     Heartbeat      = 0x20,
     HeartbeatAck   = 0x21,
     Disconnect     = 0x30,
@@ -117,6 +118,47 @@ struct KeyEventPayload {
     uint8_t modifiers = 0; // Modifiers bitmask
     uint32_t unicode_cp = 0;
 };
+
+constexpr uint32_t kDefaultCursorFillArgb   = 0xFFFFFFFFu;
+constexpr uint32_t kDefaultCursorBorderArgb = 0xFF000000u;
+constexpr uint64_t kMaxTransferFileBytes    = 512ULL * 1024ULL * 1024ULL; // 512 MiB cap
+
+enum class FileCollisionPolicy : uint8_t {
+    Rename = 0,
+    Skip   = 1,
+};
+
+enum class FileSafetyLevel : uint8_t {
+    Safe    = 0,
+    Warning = 1,
+    Blocked = 2,
+};
+
+struct FileSafetyCheck {
+    FileSafetyLevel level = FileSafetyLevel::Safe;
+    std::string reason;
+};
+
+struct CursorStylePayload {
+    uint32_t fill_argb = kDefaultCursorFillArgb;
+    uint32_t border_argb = kDefaultCursorBorderArgb;
+    uint64_t revision = 0; // monotonic wall-clock ms
+    std::string origin_id; // deterministic tie-breaker
+    std::string scope = "global"; // "global" or specific device_id
+};
+
+// Pure last-writer-wins check with deterministic origin tie-break and scope filtering.
+bool cursor_style_should_apply(
+    const CursorStylePayload& current,
+    const CursorStylePayload& incoming,
+    const std::string& local_device_id = ""
+) noexcept;
+
+// Pure MIME / extension safety check for file copy-paste and transfers.
+FileSafetyCheck classify_transfer_file(const std::string& file_name, const std::string& mime_type);
+
+// Returns sanitized base filename, rejecting traversal/control/reserved Windows device names.
+std::string sanitize_transfer_filename(const std::string& raw);
 
 struct TextPayload {
     std::string text;
@@ -200,6 +242,9 @@ bool deserialize(std::span<const uint8_t> data, KeyEventPayload& out);
 
 std::vector<uint8_t> serialize(const TextPayload& p);
 bool deserialize(std::span<const uint8_t> data, TextPayload& out);
+
+std::vector<uint8_t> serialize(const CursorStylePayload& p);
+bool deserialize(std::span<const uint8_t> data, CursorStylePayload& out);
 
 std::vector<uint8_t> serialize(const HeartbeatPayload& p);
 bool deserialize(std::span<const uint8_t> data, HeartbeatPayload& out);

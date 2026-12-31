@@ -1,5 +1,6 @@
 package com.nethrlink.app
 
+import com.nethrlink.app.net.FileTransferHelper
 import com.nethrlink.app.proto.NethrProto
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -275,5 +276,47 @@ class NethrProtoTest {
         val (pkt, consumed) = NethrProto.tryDecode(ByteArray(24), 20, 10)
         assertEquals(null, pkt)
         assertEquals(-1, consumed)
+    }
+
+    @Test
+    fun cursorStyleRoundTripsAndEnforcesLastWriterWinsWithScope() {
+        val src = NethrProto.CursorStylePayload(
+            fillArgb = 0xFFC084FC.toInt(),
+            borderArgb = 0xFF000000.toInt(),
+            revision = 1735600000123L,
+            originId = "desktop-linux",
+            scope = "global"
+        )
+        val wire = NethrProto.serializeCursorStyle(src)
+        val dec = NethrProto.deserializeCursorStyle(wire)
+        assertNotNull(dec)
+        assertEquals(src, dec)
+
+        val older = NethrProto.CursorStylePayload(revision = 100L, originId = "z")
+        val newer = NethrProto.CursorStylePayload(revision = 101L, originId = "a")
+        assertEquals(true, NethrProto.cursorStyleShouldApply(older, newer, "dev-1"))
+        assertEquals(false, NethrProto.cursorStyleShouldApply(newer, older, "dev-1"))
+
+        val tieA = NethrProto.CursorStylePayload(revision = 100L, originId = "a")
+        val tieB = NethrProto.CursorStylePayload(revision = 100L, originId = "b")
+        assertEquals(true, NethrProto.cursorStyleShouldApply(tieA, tieB, "dev-1"))
+        assertEquals(false, NethrProto.cursorStyleShouldApply(tieB, tieA, "dev-1"))
+        assertEquals(false, NethrProto.cursorStyleShouldApply(tieB, tieB, "dev-1"))
+
+        val scoped = NethrProto.CursorStylePayload(revision = 200L, originId = "d", scope = "dev-2")
+        assertEquals(false, NethrProto.cursorStyleShouldApply(older, scoped, "dev-1"))
+        assertEquals(true, NethrProto.cursorStyleShouldApply(older, scoped, "dev-2"))
+    }
+
+    @Test
+    fun fileTransferGuardrailsSanitizeTraversalAndClassifySafety() {
+        assertEquals("passwd", FileTransferHelper.sanitizeFileName("../../etc/passwd"))
+        assertEquals("_CON.txt", FileTransferHelper.sanitizeFileName("CON.txt"))
+        assertEquals("bad_name_.pdf", FileTransferHelper.sanitizeFileName("bad:name?.pdf  "))
+        assertEquals("nethrlink_file", FileTransferHelper.sanitizeFileName(".."))
+
+        assertEquals(FileTransferHelper.FileSafetyLevel.SAFE, FileTransferHelper.classifyFile("notes.txt", "text/plain").level)
+        assertEquals(FileTransferHelper.FileSafetyLevel.WARNING, FileTransferHelper.classifyFile("app.apk", "application/octet-stream").level)
+        assertEquals(FileTransferHelper.FileSafetyLevel.BLOCKED, FileTransferHelper.classifyFile("", "application/octet-stream").level)
     }
 }

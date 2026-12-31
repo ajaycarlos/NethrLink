@@ -29,10 +29,12 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.nethrlink.app.accessibility.NethrAccessibilityService
 import com.nethrlink.app.net.ConnectionUiState
+import com.nethrlink.app.net.FileTransferHelper
 import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.net.NethrDiagLog
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.overlay.OverlayHostPolicy
+import com.nethrlink.app.proto.NethrProto
 import com.nethrlink.app.service.NethrLinkService
 import com.nethrlink.app.ui.MainScreen
 import com.nethrlink.app.ui.NethrLinkTheme
@@ -51,6 +53,7 @@ class MainActivity : ComponentActivity() {
 
     private val fallbackConn = MutableStateFlow(ConnectionUiState())
     private val fallbackTransfers = MutableStateFlow<List<FileTransferProgress>>(emptyList())
+    private val fallbackCursorStyle = MutableStateFlow(NethrProto.CursorStylePayload())
     private val pendingShareUris = mutableListOf<Uri>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var appOpsManager: AppOpsManager? = null
@@ -167,7 +170,7 @@ class MainActivity : ComponentActivity() {
             prefs.getString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
         )
         CursorOverlayController.fallbackPolicy = initialOverlayPolicy
-        NethrDiagLog.append("App", "Started NethrLink v11.2.7 (theme=obsidian_portal, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
+        NethrDiagLog.append("App", "Started NethrLink v11.7.7 (theme=obsidian_portal, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
 
         val openAboutDeviceFn = {
             val deviceInfo = Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply {
@@ -238,6 +241,7 @@ class MainActivity : ComponentActivity() {
                 val showRestrictedHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 val connState by (linkService?.clientManager?.uiState ?: fallbackConn).collectAsState()
                 val transfers by (linkService?.clientManager?.transfers ?: fallbackTransfers).collectAsState()
+                val cursorStyle by (linkService?.cursorStyle ?: fallbackCursorStyle).collectAsState()
                 val diagLogs by NethrDiagLog.entries.collectAsState()
                 val setupChecklistState = SetupChecklistState(
                     developerOptionsEnabled = hasDeveloperOptions,
@@ -285,6 +289,13 @@ class MainActivity : ComponentActivity() {
                         showRestrictedSettingsHint = showRestrictedHint,
                         devMode = devMode,
                         overlayFallbackPolicy = overlayFallbackPolicy,
+                        cursorStyle = cursorStyle,
+                        onCursorStyleChange = { fillArgb, borderArgb ->
+                            linkService?.setLocalCursorStyle(fillArgb, borderArgb)
+                        },
+                        onCursorStyleReset = {
+                            linkService?.resetLocalCursorStyle()
+                        },
                         onDevModeChange = { next ->
                             devMode = next
                             prefs.edit().putBoolean("dev_mode", next).apply()
@@ -309,6 +320,9 @@ class MainActivity : ComponentActivity() {
                         },
                         onSendFiles = {
                             filePickerLauncher.launch(arrayOf("*/*"))
+                        },
+                        onRevealFile = { tx ->
+                            FileTransferHelper.revealReceivedFile(this@MainActivity, tx.savedUriString, tx.fileName)
                         },
                         onClearLogs = {
                             NethrDiagLog.clear()

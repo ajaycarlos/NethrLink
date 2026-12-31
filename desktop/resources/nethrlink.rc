@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "NethrLink"
             VALUE "FileDescription",  "NethrLink Cross-Device Cursor & Keyboard Bridge"
-            VALUE "FileVersion",      "11.2.7.0"
+            VALUE "FileVersion",      "11.7.7.0"
             VALUE "InternalName",     "nethrlink"
             VALUE "OriginalFilename", "nethrlink.exe"
             VALUE "ProductName",      "NethrLink"
-            VALUE "ProductVersion",   "11.2.7.0"
+            VALUE "ProductVersion",   "11.7.7.0"
         END
     END
     BLOCK "VarFileInfo"

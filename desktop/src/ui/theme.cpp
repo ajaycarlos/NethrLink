@@ -1,4 +1,5 @@
 #include "ui/theme.hpp"
+#include "ui/logo_rgba.hpp"
 #include "ui/portal_texture.hpp"
 
 #include <SDL_opengl.h>
@@ -16,6 +17,7 @@ namespace nethrlink::desktop::ui {
 namespace {
 ThemePalette g_palette = make_obsidian_portal_palette();
 GLuint g_portal_gl_tex = 0;
+GLuint g_brand_logo_gl_tex = 0;
 
 ImFont* load_ttf_or_null(ImGuiIO& io, const fs::path& path, float size_px, const ImFontConfig& cfg) {
     std::error_code ec;
@@ -175,29 +177,61 @@ void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts) {
 }
 
 void init_portal_texture() {
-    if (g_portal_gl_tex != 0) return;
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    if (tex == 0) return;
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(
-        GL_TEXTURE_2D,
-        0,
-        GL_RGBA,
-        kPortalTileSize,
-        kPortalTileSize,
-        0,
-        GL_RGBA,
-        GL_UNSIGNED_BYTE,
-        kPortalTileRgba32
-    );
-    glBindTexture(GL_TEXTURE_2D, 0);
-    g_portal_gl_tex = tex;
+    if (g_portal_gl_tex == 0) {
+        GLuint tex = 0;
+        glGenTextures(1, &tex);
+        if (tex != 0) {
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA,
+                kPortalTileSize,
+                kPortalTileSize,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                kPortalTileRgba32
+            );
+            glBindTexture(GL_TEXTURE_2D, 0);
+            g_portal_gl_tex = tex;
+        }
+    }
+    if (g_brand_logo_gl_tex == 0) {
+        GLuint tex = 0;
+        glGenTextures(1, &tex);
+        if (tex != 0) {
+            glBindTexture(GL_TEXTURE_2D, tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+#ifdef GL_CLAMP_TO_EDGE
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#else
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
+#endif
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(
+                GL_TEXTURE_2D,
+                0,
+                GL_RGBA,
+                kAppIconSize,
+                kAppIconSize,
+                0,
+                GL_RGBA,
+                GL_UNSIGNED_BYTE,
+                kAppIconRgba64
+            );
+            glBindTexture(GL_TEXTURE_2D, 0);
+            g_brand_logo_gl_tex = tex;
+        }
+    }
 }
 
 void shutdown_portal_texture() {
@@ -205,10 +239,18 @@ void shutdown_portal_texture() {
         glDeleteTextures(1, &g_portal_gl_tex);
         g_portal_gl_tex = 0;
     }
+    if (g_brand_logo_gl_tex != 0) {
+        glDeleteTextures(1, &g_brand_logo_gl_tex);
+        g_brand_logo_gl_tex = 0;
+    }
 }
 
 unsigned int portal_texture_id() {
     return static_cast<unsigned int>(g_portal_gl_tex);
+}
+
+unsigned int brand_logo_texture_id() {
+    return static_cast<unsigned int>(g_brand_logo_gl_tex);
 }
 
 void draw_nether_portal_card_bg(

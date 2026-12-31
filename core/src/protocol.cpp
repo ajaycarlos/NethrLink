@@ -1,5 +1,7 @@
 #include "nethrlink/protocol.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 
 namespace nethrlink::proto {
@@ -298,6 +300,118 @@ std::vector<uint8_t> serialize(const TextPayload& p) {
 bool deserialize(std::span<const uint8_t> data, TextPayload& out) {
     Reader r{data};
     return r.read_str16(out.text);
+}
+
+std::vector<uint8_t> serialize(const CursorStylePayload& p) {
+    std::vector<uint8_t> out;
+    write_u32(out, p.fill_argb);
+    write_u32(out, p.border_argb);
+    write_u64(out, p.revision);
+    write_str16(out, p.origin_id);
+    write_str16(out, p.scope.empty() ? "global" : p.scope);
+    return out;
+}
+
+bool deserialize(std::span<const uint8_t> data, CursorStylePayload& out) {
+    Reader r{data};
+    if (!r.read_u32(out.fill_argb) || !r.read_u32(out.border_argb) || !r.read_u64(out.revision)) {
+        return false;
+    }
+    if (!r.read_str16(out.origin_id)) return false;
+    if (!r.read_str16(out.scope)) return false;
+    if (out.scope.empty()) out.scope = "global";
+    return true;
+}
+
+bool cursor_style_should_apply(
+    const CursorStylePayload& current,
+    const CursorStylePayload& incoming,
+    const std::string& local_device_id
+) noexcept {
+    const bool scope_matches = incoming.scope.empty() ||
+        incoming.scope == "global" ||
+        (!local_device_id.empty() && incoming.scope == local_device_id);
+    if (!scope_matches) return false;
+    if (incoming.revision > current.revision) return true;
+    if (incoming.revision < current.revision) return false;
+    return incoming.origin_id > current.origin_id;
+}
+
+std::string sanitize_transfer_filename(const std::string& raw) {
+    size_t slash = raw.find_last_of("/\\");
+    std::string base = (slash == std::string::npos) ? raw : raw.substr(slash + 1);
+    std::string out;
+    out.reserve(base.size());
+    for (unsigned char c : base) {
+        if (c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == ':' || c == '*' ||
+            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            out.push_back('_');
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    while (!out.empty() && (out.back() == ' ' || out.back() == '.')) {
+        out.pop_back();
+    }
+    if (out.empty() || out == "." || out == "..") {
+        return "nethrlink_file";
+    }
+    // Guard reserved Windows device names (CON, PRN, AUX, NUL, COM1..9, LPT1..9)
+    std::string stem = out;
+    auto dot = stem.find('.');
+    if (dot != std::string::npos) stem.resize(dot);
+    std::string upper;
+    upper.reserve(stem.size());
+    for (unsigned char c : stem) upper.push_back(static_cast<char>(std::toupper(c)));
+    if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" ||
+        ((upper.size() == 4) && (upper.rfind("COM", 0) == 0 || upper.rfind("LPT", 0) == 0) &&
+         upper[3] >= '1' && upper[3] <= '9')) {
+        out = "_" + out;
+    }
+    if (out.size() > 180) {
+        auto ext_pos = out.find_last_of('.');
+        if (ext_pos != std::string::npos && out.size() - ext_pos <= 16) {
+            std::string ext = out.substr(ext_pos);
+            out = out.substr(0, 180 - ext.size()) + ext;
+        } else {
+            out.resize(180);
+        }
+    }
+    return out;
+}
+
+FileSafetyCheck classify_transfer_file(const std::string& file_name, const std::string& mime_type) {
+    if (file_name.empty()) {
+        return {FileSafetyLevel::Blocked, "Empty file name"};
+    }
+    if (file_name.find('\0') != std::string::npos) {
+        return {FileSafetyLevel::Blocked, "Invalid character in file name"};
+    }
+    std::string ext;
+    auto dot = file_name.find_last_of('.');
+    if (dot != std::string::npos) {
+        ext = file_name.substr(dot);
+        for (auto& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    std::string lower_mime = mime_type;
+    for (auto& c : lower_mime) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    constexpr const char* kWarnExts[] = {
+        ".exe", ".msi", ".bat", ".cmd", ".ps1", ".sh", ".vbs", ".js",
+        ".jar", ".apk", ".scr", ".com", ".dmg", ".deb", ".rpm", ".appimage"
+    };
+    for (const char* w : kWarnExts) {
+        if (ext == w) {
+            return {FileSafetyLevel::Warning, std::string("Warning: executable/script file (") + ext + ")"};
+        }
+    }
+    if (lower_mime.find("executable") != std::string::npos ||
+        lower_mime.find("x-msdownload") != std::string::npos ||
+        lower_mime.find("android.package-archive") != std::string::npos ||
+        lower_mime.find("x-sh") != std::string::npos) {
+        return {FileSafetyLevel::Warning, "Warning: executable MIME type (" + lower_mime + ")"};
+    }
+    return {FileSafetyLevel::Safe, ""};
 }
 
 std::vector<uint8_t> serialize(const HeartbeatPayload& p) {

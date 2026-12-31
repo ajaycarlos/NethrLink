@@ -20,6 +20,18 @@
 #include <tuple>
 #include <utility>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -27,6 +39,84 @@ volatile sig_atomic_t g_sig_quit_requested = 0;
 
 void handle_termination_signal(int) {
     g_sig_quit_requested = 1;
+}
+
+uint64_t now_epoch_ms() {
+    using namespace std::chrono;
+    return static_cast<uint64_t>(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count());
+}
+
+#ifndef _WIN32
+std::string to_file_uri(const std::string& abs_path) {
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    std::string uri = "file://";
+    for (unsigned char c : abs_path) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+            c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
+            uri.push_back(static_cast<char>(c));
+        } else {
+            uri.push_back('%');
+            uri.push_back(kHex[(c >> 4) & 0x0F]);
+            uri.push_back(kHex[c & 0x0F]);
+        }
+    }
+    return uri;
+}
+
+bool spawn_wait_ok(const char* prog, const std::vector<std::string>& args) {
+    pid_t pid = ::fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 2);
+        argv.push_back(const_cast<char*>(prog));
+        for (const auto& a : args) {
+            argv.push_back(const_cast<char*>(a.c_str()));
+        }
+        argv.push_back(nullptr);
+        ::execvp(prog, argv.data());
+        ::_exit(127);
+    }
+    int status = 0;
+    if (::waitpid(pid, &status, 0) < 0) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+#endif
+
+void reveal_file_native(const std::string& raw_path) {
+    if (raw_path.empty()) return;
+    std::error_code ec;
+    fs::path p = fs::absolute(fs::path(raw_path), ec);
+    if (ec) return;
+    const bool exists = fs::exists(p, ec);
+    const fs::path parent = p.parent_path();
+#ifdef _WIN32
+    std::string arg = exists ? ("/select,\"" + p.string() + "\"") : ("\"" + parent.string() + "\"");
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, arg.c_str(), -1, nullptr, 0);
+    if (wlen > 0) {
+        std::wstring warg(static_cast<size_t>(wlen), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, arg.c_str(), -1, warg.data(), wlen);
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", warg.c_str(), nullptr, SW_SHOWNORMAL);
+    }
+#else
+    if (exists) {
+        std::string uri_arg = "array:string:" + to_file_uri(p.string());
+        if (spawn_wait_ok("dbus-send", {
+                "--session",
+                "--print-reply",
+                "--dest=org.freedesktop.FileManager1",
+                "/org/freedesktop/FileManager1",
+                "org.freedesktop.FileManager1.ShowItems",
+                uri_arg,
+                "string:"
+            })) {
+            return;
+        }
+    }
+    if (!parent.empty() && fs::exists(parent, ec)) {
+        spawn_wait_ok("xdg-open", {parent.string()});
+    }
+#endif
 }
 } // namespace
 
@@ -147,6 +237,11 @@ void DesktopApp::save_prefs() {
         ofs << "suppress_drag_device_hint=" << (config_.suppress_drag_device_hint ? 1 : 0) << "\n";
         ofs << "device_position_chosen=" << (config_.device_position_chosen ? 1 : 0) << "\n";
         ofs << "preferred_placement=" << placement_side_to_string(config_.preferred_placement) << "\n";
+        ofs << "cursor_fill_argb=" << config_.cursor_fill_argb << "\n";
+        ofs << "cursor_border_argb=" << config_.cursor_border_argb << "\n";
+        ofs << "cursor_style_rev=" << config_.cursor_style_rev << "\n";
+        ofs << "cursor_style_origin=" << config_.cursor_style_origin << "\n";
+        ofs << "cursor_style_scope=" << (config_.cursor_style_scope.empty() ? "global" : config_.cursor_style_scope) << "\n";
     }
 }
 
@@ -168,6 +263,17 @@ void DesktopApp::load_prefs() {
         else if (key == "suppress_drag_device_hint") config_.suppress_drag_device_hint = (val == "1");
         else if (key == "device_position_chosen") config_.device_position_chosen = (val == "1");
         else if (key == "preferred_placement") config_.preferred_placement = parse_placement_side(val);
+        else if (key == "cursor_fill_argb") {
+            try { config_.cursor_fill_argb = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
+        } else if (key == "cursor_border_argb") {
+            try { config_.cursor_border_argb = static_cast<uint32_t>(std::stoul(val)); } catch (...) {}
+        } else if (key == "cursor_style_rev") {
+            try { config_.cursor_style_rev = static_cast<uint64_t>(std::stoull(val)); } catch (...) {}
+        } else if (key == "cursor_style_origin") {
+            config_.cursor_style_origin = val;
+        } else if (key == "cursor_style_scope") {
+            config_.cursor_style_scope = val.empty() ? "global" : val;
+        }
     }
     if (cli_verbose_) {
         config_.verbose_diagnostics = true;
@@ -281,8 +387,8 @@ void DesktopApp::upsert_transfer_status(const FileTransferStatus& st) {
         }
     }
     transfers_.insert(transfers_.begin(), st);
-    if (transfers_.size() > 12) {
-        transfers_.resize(12);
+    if (transfers_.size() > 48) {
+        transfers_.resize(48);
     }
 }
 
@@ -861,6 +967,17 @@ int DesktopApp::run() {
                 }
             }
             update_tray_indicator();
+            // Push persisted LWW cursor style on connect so every device stays aligned (defaults to white/black).
+            if (config_.cursor_style_rev > 0) {
+                proto::CursorStylePayload cs{
+                    .fill_argb = config_.cursor_fill_argb,
+                    .border_argb = config_.cursor_border_argb,
+                    .revision = config_.cursor_style_rev,
+                    .origin_id = config_.cursor_style_origin,
+                    .scope = config_.cursor_style_scope.empty() ? "global" : config_.cursor_style_scope,
+                };
+                net_.send_cursor_style(dev.id, cs);
+            }
         });
     };
     net_cbs.on_metrics_updated = [this](const std::string& id, const proto::DisplayMetricsPayload& m) {
@@ -959,10 +1076,35 @@ int DesktopApp::run() {
             }
         });
     };
+    net_cbs.on_cursor_style = [this](const std::string& src_id, const proto::CursorStylePayload& incoming) {
+        enqueue_ui_task([this, src_id, incoming]() {
+            proto::CursorStylePayload cur{
+                .fill_argb = config_.cursor_fill_argb,
+                .border_argb = config_.cursor_border_argb,
+                .revision = config_.cursor_style_rev,
+                .origin_id = config_.cursor_style_origin,
+                .scope = config_.cursor_style_scope,
+            };
+            if (!proto::cursor_style_should_apply(cur, incoming, "desktop")) {
+                return;
+            }
+            config_.cursor_fill_argb = incoming.fill_argb;
+            config_.cursor_border_argb = incoming.border_argb;
+            config_.cursor_style_rev = incoming.revision;
+            config_.cursor_style_origin = incoming.origin_id;
+            config_.cursor_style_scope = incoming.scope.empty() ? "global" : incoming.scope;
+            save_prefs();
+            for (const auto& d : devices_) {
+                if (d.connected && d.id != src_id) {
+                    net_.send_cursor_style(d.id, incoming);
+                }
+            }
+        });
+    };
     net_cbs.on_file_transfer_updated = [this](const FileTransferStatus& st) {
         enqueue_ui_task([this, st]() {
             upsert_transfer_status(st);
-            if (st.direction == FileTransferDirection::Incoming && st.completed && !st.local_path.empty()) {
+            if (config_.clipboard_sync && st.direction == FileTransferDirection::Incoming && st.completed && !st.local_path.empty()) {
                 ignore_file_echo_paths_ = {st.local_path};
                 ignore_file_echo_until_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
                 copied_local_files_.clear();
@@ -1123,6 +1265,47 @@ int DesktopApp::run() {
     };
     ui_actions.on_cancel_transfer = [this](const std::string& did, uint32_t tid) {
         net_.cancel_file_transfer(did, tid);
+    };
+    ui_actions.on_reveal_file = [this](const std::string& local_path) {
+        launch_bg_worker([local_path]() {
+            reveal_file_native(local_path);
+        });
+    };
+    ui_actions.on_cursor_style_changed = [this](uint32_t fill_argb, uint32_t border_argb) {
+        const uint64_t next_rev = std::max<uint64_t>(now_epoch_ms(), config_.cursor_style_rev + 1);
+        config_.cursor_fill_argb = fill_argb;
+        config_.cursor_border_argb = border_argb;
+        config_.cursor_style_rev = next_rev;
+        if (config_.cursor_style_origin.empty()) {
+#ifdef _WIN32
+            if (const char* cn = std::getenv("COMPUTERNAME"); cn && cn[0] != '\0') {
+                config_.cursor_style_origin = std::string("desktop-") + cn;
+            } else {
+                config_.cursor_style_origin = "desktop";
+            }
+#else
+            char hbuf[128]{};
+            if (gethostname(hbuf, sizeof(hbuf) - 1) == 0 && hbuf[0] != '\0') {
+                config_.cursor_style_origin = std::string("desktop-") + hbuf;
+            } else {
+                config_.cursor_style_origin = "desktop";
+            }
+#endif
+        }
+        config_.cursor_style_scope = "global";
+        save_prefs();
+        proto::CursorStylePayload cs{
+            .fill_argb = config_.cursor_fill_argb,
+            .border_argb = config_.cursor_border_argb,
+            .revision = config_.cursor_style_rev,
+            .origin_id = config_.cursor_style_origin,
+            .scope = config_.cursor_style_scope,
+        };
+        for (const auto& d : devices_) {
+            if (d.connected) {
+                net_.send_cursor_style(d.id, cs);
+            }
+        }
     };
     ui_actions.on_sync_clipboard_now = [this]() {
         if (!config_.clipboard_sync) return;

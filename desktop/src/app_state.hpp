@@ -87,6 +87,11 @@ struct AppConfig {
     bool show_drag_device_callout = false;
     bool device_position_chosen = false;
     PlacementSide preferred_placement = PlacementSide::Right;
+    uint32_t cursor_fill_argb = 0xFFFFFFFFu;
+    uint32_t cursor_border_argb = 0xFF000000u;
+    uint64_t cursor_style_rev = 0;
+    std::string cursor_style_origin;
+    std::string cursor_style_scope = "global";
     float canvas_pan_x = 110.0f;
     float canvas_pan_y = 110.0f;
     float canvas_zoom = 0.20f;
