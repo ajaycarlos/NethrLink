@@ -1527,7 +1527,7 @@ void render_transfers_diagnostics_page(
             pal.text_primary
         );
         ImGui::PushStyleColor(ImGuiCol_Text, pal.text_secondary);
-        ImGui::TextWrapped("Drop files onto a device tile in Displays, or press Ctrl+V while controlling Android. Double-click a received file to reveal it.");
+        ImGui::TextWrapped("Drop files onto a device tile in Displays, or press Ctrl+V while controlling Android.");
         ImGui::PopStyleColor();
         if (copied_files_count > 0) {
             ImGui::TextColored(pal.accent_primary, "%zu copied local file(s) staged for Ctrl+V paste.", copied_files_count);
@@ -1616,12 +1616,7 @@ void render_transfers_diagnostics_page(
                     ? static_cast<float>(t.bytes_transferred) / static_cast<float>(t.total_bytes)
                     : (t.completed ? 1.0f : 0.0f);
                 if (t.completed) {
-                    ImGui::TextColored(
-                        pal.success_emerald,
-                        "%s%s",
-                        t.message.c_str(),
-                        is_incoming_done ? "  ·  Double-click to reveal" : ""
-                    );
+                    ImGui::TextColored(pal.success_emerald, "%s", t.message.c_str());
                 } else if (t.failed) {
                     ImGui::TextColored(pal.error_crimson, "%s", t.message.c_str());
                 } else {

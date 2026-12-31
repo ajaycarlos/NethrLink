@@ -2237,9 +2237,6 @@ internal fun FileTransferCard(
                                 append(" / ")
                                 append(formatBytesShort(tx.totalBytes))
                             }
-                            if (canReveal) {
-                                append(" · Tap to reveal")
-                            }
                         }
                         Text(
                             text = detail,
