@@ -50,7 +50,7 @@ class NethrUiLinkTest {
         assertTrue(DarkNethrPalette.isDark)
         assertEquals(Color.White, DarkNethrPalette.textPrimary)
         assertEquals("Workspace", NethrPage.BRIDGE.title)
-        assertEquals("11.9.0", NethrLinks.APP_VERSION)
+        assertEquals("11.9.1", NethrLinks.APP_VERSION)
         assertEquals(26, NethrLinks.VERSION_CODE)
         assertTrue(NethrLinks.PRIVACY_POLICY_URL.endsWith("/PRIVACY.md"))
     }

@@ -43,8 +43,8 @@ nethrlink/
    ```
    *(NethrLink Desktop runs `adb forward tcp:<local_port> tcp:55123` automatically when you click **Connect**—no manual `adb forward` command is needed during normal use.)*
 
-### 3. Install & Configure the Android Companion (`NethrLink-v11.9.0.apk`)
-1. Install `NethrLink-v11.9.0.apk` and open **NethrLink**.
+### 3. Install & Configure the Android Companion (`NethrLink-v11.9.1.apk`)
+1. Install `NethrLink-v11.9.1.apk` and open **NethrLink**.
 2. Grant **Display over other apps** (`Cursor Pointer Overlay`) so the desktop pointer renders above Android apps.
 3. Enable **NethrLink Input Service** in **Android Accessibility Settings** so taps, drags, scrolls, navigation bar gestures, and keyboard typing work.
 4. *(Optional)* Grant **Notifications** permission on Android 13+ so active wired sessions show the persistent status notification with a quick **Disconnect** action.
@@ -92,7 +92,7 @@ python3 scripts/generate_assets.py
 ```bash
 ./scripts/build_linux.sh
 ```
-Produces native binary, runs CTest unit tests, and builds `nethrlink_11.9.0_amd64.deb`, `NethrLink-x86_64.AppImage`, and `NethrLink-11.9.0-linux-x86_64.tar.gz` in `dist/linux/`.
+Produces native binary, runs CTest unit tests, and builds `nethrlink_11.9.1_amd64.deb`, `NethrLink-x86_64.AppImage`, and `NethrLink-11.9.1-linux-x86_64.tar.gz` in `dist/linux/`.
 
 ### 3. Cross-Compile Windows Binaries (`x64` & `x86`)
 ```bash
@@ -104,7 +104,7 @@ Builds Windows (`x86_64`) and 32-bit (`i686`) statically linked executables, `Ne
 ```bash
 ./scripts/build_android.sh
 ```
-Runs Android JVM unit tests and produces `NethrLink-v11.9.0.apk` and `app-release.aab` in `dist/android/`.
+Runs Android JVM unit tests and produces `NethrLink-v11.9.1.apk` and `app-release.aab` in `dist/android/`.
 
 ## Privacy Policy
 

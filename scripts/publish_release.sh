@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-11.9.0}"
+VERSION="${1:-11.9.1}"
 TAG="v${VERSION}"
 DIST_DIR="${ROOT_DIR}/dist"
 
@@ -43,11 +43,11 @@ cat > "$NOTES_FILE" <<'EOF'
 ## NethrLink v__VERSION__
 
 ### Highlights
-- **Portal Drag-Hover Opacity (+15%):** Boosted the Desktop Transfers full-window Nether Portal drag-hover overlay opacity safely (+38/255 alpha clamped) while preserving crisp text and pixel particles.
-- **Multi-Device Drag-Drop Routing Fix (Samsung `SM-X115` + Xiaomi `M2006C3LII`):** Fixed Transfers-page drops silently defaulting to the first-connected device (`selected_screen_id_`), added Xdnd drop-position tracking and per-device `FileAck`/`FileCancel` session matching, and scoped ImGui transfer row IDs by device.
-- **Dynamic Multi-Device Drop Zones + "Send to All":** Dragging over Transfers with `N >= 2` connected devices partitions the overlay into `N` equal labeled device columns plus a non-overlapping bottom **Send to All** broadcast dock target.
-- **Type-Aware Direct File Open (Android & Desktop):** Kept tap/double-click folder reveal working and added a neutral monochrome **Open** button on received items (Android `FileProvider`/`MediaStore` typed `ACTION_VIEW` chooser; Desktop `execvp("xdg-open")` / `ShellExecuteW` without shell invocation).
-- **Transfers History Icon (Dates & Devices):** Added a **History** icon button on Transfers (Android & Desktop) opening a compact persisted modal of past Sent/Received transfers with timestamps and device names.
+- **Dynamic Orientation Sync (`0°`, `90°`, `180°`, `270°`):** Android now reads and reports live `Display.getRotation()` alongside natural (`0°`) dimensions to match Desktop's `ScreenNode` contract, eliminating upside-down (`180°`) to landscape (`90°`/`270°`) axis inversion and double-swapped bounds.
+- **Coalesced, Ordered Rotation Handshake:** `NethrClientManager` serializes `DISPLAY_METRICS` updates with a 60 ms coalesce, geometry dedupe, and 260 ms post-rotation settle re-check so rapid rotation bursts never overwrite newer state with stale pre-rotation dimensions.
+- **Clean Gesture & Drag Cancellation on Rotation:** `NethrAccessibilityService` listens to `DisplayManager` (handling `180°` flips that skip `onConfigurationChanged`), guards against non-geometric display ticks (brightness/VRR), resets nav-bar/scroll gesture state, and cancels active touch/ADB drags without emitting stale `UP` taps. Desktop cleanly releases held mouse buttons while keeping keyboard modifiers intact and re-clamps the cursor.
+- **Multi-Device & Edge Anchoring Fixes:** Preserves shared `Left`/`Top` edges when rotating adjacent devices so tiles never jump across the host PC, validates/normalizes incoming dimensions, DPI, and orientation angles, and updates Android's Display Info card live across rotations.
+- **OSS License & Hygiene:** Includes GPL-3.0-or-later repository licensing and templates (`2ce5d12`).
 
 ### Downloads
 - **Linux:** `nethrlink___VERSION___amd64.deb`, `NethrLink-__VERSION__-linux-x86_64.tar.gz`, `NethrLink-x86_64.AppImage`
