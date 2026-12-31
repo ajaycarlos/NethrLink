@@ -83,16 +83,21 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
 
     override fun displayMetrics(): NethrProto.DisplayMetricsPayload {
         val bounds = DisplayBoundsHelper.getRealDisplayBounds(context)
+        val (naturalW, naturalH) = DisplayBoundsHelper.toNaturalDisplaySize(
+            bounds.widthPx,
+            bounds.heightPx,
+            bounds.rotationDeg
+        )
         val bm = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
         val battery = runCatching {
             bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100)
         }.getOrNull() ?: 100
 
         return NethrProto.DisplayMetricsPayload(
-            widthPx = bounds.widthPx,
-            heightPx = bounds.heightPx,
+            widthPx = naturalW,
+            heightPx = naturalH,
             densityDpi = bounds.densityDpi,
-            orientation = 0,
+            orientation = bounds.rotationDeg,
             batteryPct = battery,
             active = 1
         )
@@ -130,6 +135,11 @@ class NethrClientManager internal constructor(
         private const val HEARTBEAT_READ_TIMEOUT_MS = 6000
         private const val IDLE_DEAD_TIMEOUT_MS = 12_000L
         private const val MAX_PREAUTH_PROBES = 12
+        private const val DISPLAY_METRICS_COALESCE_MS = 60L
+        private const val DISPLAY_METRICS_SETTLE_MS = 260L
+
+        internal fun metricsGeometrySignature(m: NethrProto.DisplayMetricsPayload): String =
+            "${m.widthPx}x${m.heightPx}@${m.densityDpi}:r${DisplayBoundsHelper.normalizeOrientationDegrees(m.orientation)}"
     }
 
     private class ClientSession(
@@ -138,7 +148,15 @@ class NethrClientManager internal constructor(
         @Volatile var peerName: String = "PC",
         @Volatile var tcpJob: Job? = null,
         @Volatile var closeReason: String? = null
-    )
+    ) {
+        val metricsLock = Any()
+        val metricsWriteLock = Any()
+        var metricsDirty = false
+        var metricsForceSend = false
+        var metricsDrainRunning = false
+        var lastSentMetricsSig: String? = null
+        @Volatile var metricsSettleJob: Job? = null
+    }
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         bridge.log("Unhandled coroutine exception", throwable)
@@ -206,13 +224,58 @@ class NethrClientManager internal constructor(
         usbServerSocket = null
     }
 
-    fun notifyDisplayMetricsChanged() {
+    fun notifyDisplayMetricsChanged(force: Boolean = false) {
         val sess = currentSession ?: return
         if (sess.tcpSocket.isClosed) return
+        val shouldStartDrain: Boolean
+        synchronized(sess.metricsLock) {
+            sess.metricsDirty = true
+            if (force) sess.metricsForceSend = true
+            shouldStartDrain = !sess.metricsDrainRunning
+            if (shouldStartDrain) {
+                sess.metricsDrainRunning = true
+            }
+        }
+        sess.metricsSettleJob?.cancel()
+        sess.metricsSettleJob = scope.launch {
+            delay(DISPLAY_METRICS_SETTLE_MS)
+            if (currentSession === sess && !sess.tcpSocket.isClosed) {
+                runCatching {
+                    val out = sess.tcpSocket.getOutputStream()
+                    sendDisplayMetricsIfChanged(sess, out, force = false)
+                }
+            }
+        }
+        if (!shouldStartDrain) return
         scope.launch {
-            runCatching {
-                val out = sess.tcpSocket.getOutputStream()
-                sendDisplayMetrics(sess, out)
+            try {
+                while (currentSession === sess && !sess.tcpSocket.isClosed) {
+                    val doForce: Boolean
+                    synchronized(sess.metricsLock) {
+                        if (!sess.metricsDirty) {
+                            sess.metricsDrainRunning = false
+                            return@launch
+                        }
+                        sess.metricsDirty = false
+                        doForce = sess.metricsForceSend
+                        sess.metricsForceSend = false
+                    }
+                    runCatching {
+                        val out = sess.tcpSocket.getOutputStream()
+                        sendDisplayMetricsIfChanged(sess, out, force = doForce)
+                    }
+                    val hasMore: Boolean
+                    synchronized(sess.metricsLock) {
+                        hasMore = sess.metricsDirty
+                    }
+                    if (hasMore) {
+                        delay(DISPLAY_METRICS_COALESCE_MS)
+                    }
+                }
+            } finally {
+                synchronized(sess.metricsLock) {
+                    sess.metricsDrainRunning = false
+                }
             }
         }
     }
@@ -541,6 +604,8 @@ class NethrClientManager internal constructor(
 
     private fun closeSessionResources(session: ClientSession?, clearSharedTransfers: Boolean) {
         if (session == null) return
+        runCatching { session.metricsSettleJob?.cancel() }
+        session.metricsSettleJob = null
         runCatching { session.tcpJob?.cancel() }
         runCatching { session.tcpSocket.close() }
         if (clearSharedTransfers) {
@@ -1179,13 +1244,33 @@ class NethrClientManager internal constructor(
         }
     }
 
-    private fun sendDisplayMetrics(session: ClientSession, out: OutputStream): Boolean {
-        val metrics = bridge.displayMetrics()
-        return sendTcpPacket(
-            session,
-            out,
-            NethrProto.MsgType.DISPLAY_METRICS,
-            NethrProto.serializeDisplayMetrics(metrics)
-        )
+    private fun sendDisplayMetrics(session: ClientSession, out: OutputStream): Boolean =
+        sendDisplayMetricsIfChanged(session, out, force = true)
+
+    private fun sendDisplayMetricsIfChanged(
+        session: ClientSession,
+        out: OutputStream,
+        force: Boolean
+    ): Boolean {
+        synchronized(session.metricsWriteLock) {
+            if (currentSession !== session || session.tcpSocket.isClosed) return false
+            val raw = bridge.displayMetrics()
+            val normalizedOri = DisplayBoundsHelper.normalizeOrientationDegrees(raw.orientation)
+            val metrics = if (normalizedOri == raw.orientation) raw else raw.copy(orientation = normalizedOri)
+            val sig = metricsGeometrySignature(metrics)
+            if (!force && sig == session.lastSentMetricsSig) {
+                return true
+            }
+            val ok = sendTcpPacket(
+                session,
+                out,
+                NethrProto.MsgType.DISPLAY_METRICS,
+                NethrProto.serializeDisplayMetrics(metrics)
+            )
+            if (ok) {
+                session.lastSentMetricsSig = sig
+            }
+            return ok
+        }
     }
 }

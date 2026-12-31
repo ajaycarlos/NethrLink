@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Path
 import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +22,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.util.Log
 import android.view.Choreographer
+import android.view.Display
 import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -93,6 +95,20 @@ class NethrAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val undoHistory = TextEditHelper.UndoHistory()
     private val inputEpoch = AtomicLong(1L)
+    private var displayManager: DisplayManager? = null
+    private var lastDisplayWidthPx = 0
+    private var lastDisplayHeightPx = 0
+    private var lastDisplayDensityDpi = 0
+    private var lastDisplayRotationDeg = -1
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY) {
+                onDisplayGeometryChanged()
+            }
+        }
+    }
 
     private data class QueuedPointerTap(
         val downX: Float,
@@ -207,11 +223,20 @@ class NethrAccessibilityService : AccessibilityService() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
         _runningState.value = true
+        val b = DisplayBoundsHelper.getRealDisplayBounds(this)
+        lastDisplayWidthPx = b.widthPx
+        lastDisplayHeightPx = b.heightPx
+        lastDisplayDensityDpi = b.densityDpi
+        lastDisplayRotationDeg = b.rotationDeg
+        displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        runCatching { displayManager?.registerDisplayListener(displayListener, mainHandler) }
         CursorOverlayController.onAccessibilityHostChanged()
         AdbInputBridge.refreshAvailabilityAsync(force = true)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        displayManager = null
         if (current() === this) {
             instanceRef = null
             _runningState.value = false
@@ -223,6 +248,8 @@ class NethrAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        runCatching { displayManager?.unregisterDisplayListener(displayListener) }
+        displayManager = null
         if (current() === this) {
             instanceRef = null
             _runningState.value = false
@@ -274,13 +301,40 @@ class NethrAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        cancelActiveScrollGesture()
-        cancelActiveMultiFingerGesture()
-        if (adbPointerDown) {
-            adbPointerDown = false
-            AdbInputBridge.dispatchPointerEvent("CANCEL", dragLastDispatchedX, dragLastDispatchedY) {}
+        onDisplayGeometryChanged(forceReset = true)
+    }
+
+    fun onDisplayGeometryChanged(forceReset: Boolean = false) {
+        val b = DisplayBoundsHelper.getRealDisplayBounds(this)
+        val changed = b.widthPx != lastDisplayWidthPx ||
+            b.heightPx != lastDisplayHeightPx ||
+            b.densityDpi != lastDisplayDensityDpi ||
+            b.rotationDeg != lastDisplayRotationDeg
+        lastDisplayWidthPx = b.widthPx
+        lastDisplayHeightPx = b.heightPx
+        lastDisplayDensityDpi = b.densityDpi
+        lastDisplayRotationDeg = b.rotationDeg
+        if (!changed && !forceReset) return
+        val reset = Runnable {
+            cancelActiveScrollGesture()
+            cancelActiveMultiFingerGesture()
+            navBarGestureController.reset()
+            lastScrollInputDeltaX = 0
+            lastScrollInputDeltaY = 0
+            lastScrollAnchorX = 0f
+            lastScrollAnchorY = 0f
+            if (adbPointerDown) {
+                adbPointerDown = false
+                AdbInputBridge.dispatchPointerEvent("CANCEL", dragLastDispatchedX, dragLastDispatchedY) {}
+            }
+            // Cancel without synthetic UP so stale pre-rotation coordinates never trigger a tap in the rotated app.
+            cancelActivePointerStroke(emitUp = false)
         }
-        cancelActivePointerStroke(emitUp = true)
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            reset.run()
+        } else {
+            mainHandler.post(reset)
+        }
     }
 
     private fun realDisplaySize(): Pair<Int, Int> {

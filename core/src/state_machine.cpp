@@ -374,6 +374,56 @@ std::vector<InputAction> InputStateMachine::trigger_panic_reclaim(const std::str
     return actions;
 }
 
+std::vector<InputAction> InputStateMachine::on_device_orientation_changed(const std::string& device_id) {
+    std::vector<InputAction> actions;
+    if (owner_ != ControlOwner::RemoteAndroid || active_screen_id_ != device_id) {
+        return actions;
+    }
+    const ScreenNode* cur = workspace_.find_screen(device_id);
+    if (!cur) {
+        return actions;
+    }
+
+    scroll_rem_x_ = 0.0;
+    scroll_rem_y_ = 0.0;
+    cursor_x_ = std::clamp(cursor_x_, 0.0, std::max(0.0, cur->logical_width() - 0.001));
+    cursor_y_ = std::clamp(cursor_y_, 0.0, std::max(0.0, cur->logical_height() - 0.001));
+
+    int px_x = 0;
+    int px_y = 0;
+    uint16_t norm_x = 0;
+    uint16_t norm_y = 0;
+    WorkspaceEngine::logical_to_device_coords(*cur, cursor_x_, cursor_y_, px_x, px_y, norm_x, norm_y);
+
+    // End active mouse drags cleanly on rotation so neither side stays stuck in a pre-rotation drag.
+    for (auto btn : held_buttons_) {
+        InputAction up;
+        up.type = InputAction::Type::PointerButton;
+        up.target_device_id = device_id;
+        up.button = btn;
+        up.pressed = false;
+        up.px_x = px_x;
+        up.px_y = px_y;
+        up.norm_x = norm_x;
+        up.norm_y = norm_y;
+        actions.push_back(std::move(up));
+    }
+    held_buttons_.clear();
+
+    InputAction sync_mv;
+    sync_mv.type = InputAction::Type::PointerMove;
+    sync_mv.target_device_id = device_id;
+    sync_mv.logical_x = cursor_x_;
+    sync_mv.logical_y = cursor_y_;
+    sync_mv.px_x = px_x;
+    sync_mv.px_y = px_y;
+    sync_mv.norm_x = norm_x;
+    sync_mv.norm_y = norm_y;
+    sync_mv.reliable = true;
+    actions.push_back(std::move(sync_mv));
+    return actions;
+}
+
 std::vector<InputAction> InputStateMachine::on_device_disconnected(
     const std::string& device_id,
     const std::string& fallback_pc_screen_id

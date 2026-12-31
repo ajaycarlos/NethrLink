@@ -1018,4 +1018,100 @@ class NethrClientManagerTest {
         assertTrue(FileTransferHelper.isPathInsideRoots("/data/user/0/com.nethrlink.app/files/secret.txt", roots))
         assertFalse(FileTransferHelper.isPathInsideRoots("/storage/emulated/0/Download/photo.jpg", roots))
     }
+
+    @Test
+    fun rapidUpsideDownToLandscapeRotationCoalescesAndDeliversLatestOrientationLast() {
+        val currentMetrics = java.util.concurrent.atomic.AtomicReference(
+            NethrProto.DisplayMetricsPayload(720, 1600, 320, 180, 90, 1)
+        )
+        val bridge = object : PlatformBridge {
+            override fun deviceId(): String = "test-m2006"
+            override fun deviceName(): String = "Xiaomi M2006C3LII"
+            override fun displayMetrics(): NethrProto.DisplayMetricsPayload = currentMetrics.get()
+            override fun log(msg: String, err: Throwable?) = Unit
+        }
+        val listener = TestListener()
+        val manager = NethrClientManager(listener = listener, bridge = bridge, usbListenPort = 0)
+        try {
+            manager.startListeners()
+            val deadline = System.currentTimeMillis() + 3000L
+            var port = -1
+            while (System.currentTimeMillis() < deadline) {
+                port = manager.activeUsbPort()
+                if (port > 0) break
+                Thread.sleep(15L)
+            }
+            assertTrue(port > 0)
+            Socket("127.0.0.1", port).use { sock ->
+                sendTestHello(sock)
+                val inp = sock.getInputStream()
+                val rx = ByteArray(4096)
+                val acc = ByteArrayOutputStream()
+                val metricsSeen = mutableListOf<NethrProto.DisplayMetricsPayload>()
+
+                fun drainPackets(waitMs: Long) {
+                    val end = System.currentTimeMillis() + waitMs
+                    while (System.currentTimeMillis() < end) {
+                        if (inp.available() > 0) {
+                            val n = inp.read(rx)
+                            if (n > 0) {
+                                acc.write(rx, 0, n)
+                                val buf = acc.toByteArray()
+                                var off = 0
+                                while (off < buf.size) {
+                                    val (pkt, consumed) = NethrProto.tryDecode(buf, off, buf.size - off)
+                                    if (consumed <= 0 || pkt == null) break
+                                    off += consumed
+                                    if (pkt.header.msgType == NethrProto.MsgType.DISPLAY_METRICS && pkt.payload.size >= 10) {
+                                        val bb = java.nio.ByteBuffer.wrap(pkt.payload).order(java.nio.ByteOrder.BIG_ENDIAN)
+                                        val dm = NethrProto.DisplayMetricsPayload(
+                                            widthPx = bb.short.toInt() and 0xFFFF,
+                                            heightPx = bb.short.toInt() and 0xFFFF,
+                                            densityDpi = bb.short.toInt() and 0xFFFF,
+                                            orientation = bb.short.toInt() and 0xFFFF,
+                                            batteryPct = bb.get().toInt() and 0xFF,
+                                            active = bb.get().toInt() and 0xFF
+                                        )
+                                        metricsSeen.add(dm)
+                                    }
+                                }
+                                if (off > 0) {
+                                    val rem = buf.copyOfRange(off, buf.size)
+                                    acc.reset()
+                                    acc.write(rem)
+                                }
+                            }
+                        } else {
+                            Thread.sleep(10L)
+                        }
+                    }
+                }
+
+                // Wait for initial 180-deg upside-down portrait handshake metrics
+                drainPackets(250L)
+                assertTrue("Expected initial DISPLAY_METRICS", metricsSeen.isNotEmpty())
+                assertEquals(180, metricsSeen.first().orientation)
+
+                // Duplicate unchanged notification should not emit redundant packet
+                val countBeforeDup = metricsSeen.size
+                manager.notifyDisplayMetricsChanged()
+                drainPackets(180L)
+                assertEquals(countBeforeDup, metricsSeen.size)
+
+                // Rapid 180 -> 90 -> 270 rotation burst (forced-landscape game launch)
+                currentMetrics.set(NethrProto.DisplayMetricsPayload(720, 1600, 320, 90, 90, 1))
+                manager.notifyDisplayMetricsChanged()
+                currentMetrics.set(NethrProto.DisplayMetricsPayload(720, 1600, 320, 270, 90, 1))
+                manager.notifyDisplayMetricsChanged()
+                drainPackets(420L)
+
+                assertTrue("Expected updated landscape metrics", metricsSeen.size > countBeforeDup)
+                assertEquals(270, metricsSeen.last().orientation)
+                assertEquals(720, metricsSeen.last().widthPx)
+                assertEquals(1600, metricsSeen.last().heightPx)
+            }
+        } finally {
+            runCatching { manager.stopAll() }
+        }
+    }
 }

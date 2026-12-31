@@ -214,11 +214,18 @@ class NethrLinkService : Service(), InputDispatchListener {
         override fun onDisplayRemoved(displayId: Int) = Unit
         override fun onDisplayChanged(displayId: Int) {
             if (displayId == Display.DEFAULT_DISPLAY && !isServiceDestroyed) {
-                CursorOverlayController.onDisplayMetricsChanged()
-                if (::clientManager.isInitialized) {
-                    clientManager.notifyDisplayMetricsChanged()
-                }
+                handleLiveDisplayChanged()
             }
+        }
+    }
+
+    private fun handleLiveDisplayChanged(forceSync: Boolean = false) {
+        val changed = CursorOverlayController.onDisplayMetricsChanged()
+        if (changed || forceSync) {
+            NethrAccessibilityService.current()?.onDisplayGeometryChanged()
+        }
+        if (::clientManager.isInitialized) {
+            clientManager.notifyDisplayMetricsChanged(force = forceSync)
         }
     }
 
@@ -288,10 +295,7 @@ class NethrLinkService : Service(), InputDispatchListener {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        CursorOverlayController.onDisplayMetricsChanged()
-        if (::clientManager.isInitialized) {
-            clientManager.notifyDisplayMetricsChanged()
-        }
+        handleLiveDisplayChanged(forceSync = false)
     }
 
     override fun onBind(intent: Intent?): IBinder {

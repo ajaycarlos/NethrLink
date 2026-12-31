@@ -53,6 +53,15 @@ enum class Orientation : uint16_t {
     Deg270 = 270,
 };
 
+constexpr Orientation normalize_orientation(uint16_t deg) noexcept {
+    switch (deg % 360) {
+        case 90:  return Orientation::Deg90;
+        case 180: return Orientation::Deg180;
+        case 270: return Orientation::Deg270;
+        default:  return Orientation::Deg0;
+    }
+}
+
 enum class MouseButton : uint8_t {
     Left    = 1,
     Right   = 2,

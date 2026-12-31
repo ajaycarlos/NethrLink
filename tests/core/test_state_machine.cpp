@@ -1008,3 +1008,75 @@ TEST_CASE("InputStateMachine handles extreme deltas, NaN/Inf, and RELEASE_ALL id
     REQUIRE(rel2.size() == 1);
     REQUIRE(rel2[0].type == InputAction::Type::PanicReclaim);
 }
+
+TEST_CASE("InputStateMachine on_device_orientation_changed handles 180 to 90/270 transitions and cancels active drags", "[state]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080,
+        .active_edges = Edge::All, .connected = true
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:m2006", .name = "M2006C3LII", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 720, .height_px = 1600, .dpi_scale = 2.0,
+        .orientation = Orientation::Deg180, .active_edges = Edge::All, .connected = true
+    });
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:sm-x115", .name = "SM-X115", .is_pc = false,
+        .x = -1007.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 213.0 / 160.0,
+        .orientation = Orientation::Deg90, .active_edges = Edge::All, .connected = true
+    });
+
+    InputStateMachine sm(ws);
+    sm.sync_local_cursor("pc-0", 1915.0, 500.0);
+    // Enter Xiaomi in 180° portrait (logical 360x800)
+    auto enter = sm.on_pointer_delta(20.0, 0.0);
+    REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
+    REQUIRE(sm.active_screen_id() == "adb:m2006");
+    REQUIRE(!enter.empty());
+
+    // Move near bottom of portrait screen (y=780) and start dragging + holding Shift
+    sm.on_pointer_delta(100.0, 280.0);
+    REQUIRE(sm.cursor_y() > 700.0);
+    REQUIRE(sm.on_mouse_button(MouseButton::Left, true).size() == 1);
+    REQUIRE(sm.on_key_event(KeyCode::LeftShift, true).size() == 1);
+
+    // Rotation on a DIFFERENT device (SM-X115) must be a no-op for active control on Xiaomi
+    REQUIRE(sm.on_device_orientation_changed("adb:sm-x115").empty());
+
+    // Rotate Xiaomi from 180° portrait (360x800 logical) -> 90° landscape (800x360 logical)
+    ws.find_screen("adb:m2006")->orientation = Orientation::Deg90;
+    auto rot_actions = sm.on_device_orientation_changed("adb:m2006");
+    REQUIRE(rot_actions.size() == 2);
+    REQUIRE(rot_actions[0].type == InputAction::Type::PointerButton);
+    REQUIRE(rot_actions[0].button == MouseButton::Left);
+    REQUIRE(rot_actions[0].pressed == false);
+    REQUIRE(rot_actions[1].type == InputAction::Type::PointerMove);
+    REQUIRE(rot_actions[1].reliable == true);
+    REQUIRE(sm.cursor_y() < 360.0);
+    REQUIRE(rot_actions[1].px_y == 719);
+    // Held keyboard modifier survives rotation cleanly
+    REQUIRE(has_modifier(sm.held_modifiers(), Modifiers::Shift));
+
+    // Positive deltas after 180 -> 90 rotation move strictly +X and +Y
+    double prev_x = sm.cursor_x();
+    auto mv = sm.on_pointer_delta(40.0, -50.0);
+    REQUIRE(mv.size() == 1);
+    REQUIRE(sm.cursor_x() > prev_x);
+    REQUIRE(mv[0].dx == 40);
+    REQUIRE(mv[0].dy == -50);
+    REQUIRE(mv[0].px_x > rot_actions[1].px_x);
+    REQUIRE(mv[0].px_y < rot_actions[1].px_y);
+
+    // Flip to 270° reverse landscape — axes stay non-inverted
+    ws.find_screen("adb:m2006")->orientation = Orientation::Deg270;
+    auto rot270 = sm.on_device_orientation_changed("adb:m2006");
+    REQUIRE(rot270.size() == 1);
+    REQUIRE(rot270[0].type == InputAction::Type::PointerMove);
+    auto mv270 = sm.on_pointer_delta(30.0, 20.0);
+    REQUIRE(mv270.size() == 1);
+    REQUIRE(mv270[0].dx == 30);
+    REQUIRE(mv270[0].dy == 20);
+    REQUIRE(mv270[0].px_x > rot270[0].px_x);
+    REQUIRE(mv270[0].px_y > rot270[0].px_y);
+}

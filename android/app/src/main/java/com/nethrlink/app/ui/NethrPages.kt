@@ -500,7 +500,14 @@ internal fun DisplaysPageContent(
     onNavigate: (NethrPage) -> Unit
 ) {
     val context = LocalContext.current
-    val bounds = remember(connectionState.connected) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val bounds = remember(
+        connectionState.connected,
+        configuration.orientation,
+        configuration.screenWidthDp,
+        configuration.screenHeightDp,
+        configuration.densityDpi
+    ) {
         DisplayBoundsHelper.getRealDisplayBounds(context)
     }
     var zoom by remember { mutableFloatStateOf(1f) }

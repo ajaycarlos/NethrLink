@@ -79,6 +79,11 @@ public:
     // Handle device disconnection: if currently controlling `device_id`, gracefully return to PC.
     std::vector<InputAction> on_device_disconnected(const std::string& device_id, const std::string& fallback_pc_screen_id);
 
+    // Handle live rotation / resolution / density change for `device_id`:
+    // clears scroll remainders, cleanly releases held pointer drags without killing held keys,
+    // re-clamps cursor into updated bounds, and emits a reliable PointerMove sync.
+    std::vector<InputAction> on_device_orientation_changed(const std::string& device_id);
+
     bool is_panic_combo_active() const noexcept;
 
 private:

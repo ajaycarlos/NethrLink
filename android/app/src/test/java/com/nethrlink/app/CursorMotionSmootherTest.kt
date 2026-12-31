@@ -356,4 +356,28 @@ class CursorMotionSmootherTest {
         smoother.setDisplayMetrics(800, 1340, Float.POSITIVE_INFINITY)
         assertTrue(smoother.currentHotspotPx().isFinite())
     }
+
+    @Test
+    fun upsideDownPortraitToLandscapeRotationClampsAndPreservesAxisDirection() {
+        val smoother = CursorMotionSmoother()
+        // Start in 180-deg upside-down portrait (720x1600)
+        smoother.setDisplayMetrics(720, 1600, 2.0f)
+        smoother.updateTarget(60000, 62000, true)
+        val portrait = smoother.stepFrame(1_000_000_000L)
+        assertTrue(portrait.pxY > 1000f)
+
+        // Launch forced-landscape game (1600x720)
+        smoother.setDisplayMetrics(1600, 720, 2.0f)
+        val (clampedX, clampedY) = smoother.currentRenderPx()
+        assertTrue("Expected clamped Y <= 719f after rotation, got $clampedY", clampedY <= 719f)
+        assertTrue("Expected X within 0..1599, got $clampedX", clampedX in 0f..1599f)
+
+        // Increasing normX/normY must move strictly +X/+Y (never inverted)
+        val (x0, y0) = smoother.normToPx(10000, 10000)
+        val (x1, y1) = smoother.normToPx(50000, 50000)
+        assertTrue(x1 > x0)
+        assertTrue(y1 > y0)
+        assertEquals(1599f, smoother.normToPx(65535, 65535).first, 0.5f)
+        assertEquals(719f, smoother.normToPx(65535, 65535).second, 0.5f)
+    }
 }

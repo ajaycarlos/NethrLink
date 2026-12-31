@@ -184,6 +184,12 @@ object CursorOverlayController {
     @Volatile
     private var displayDensity = 1.5f
 
+    @Volatile
+    private var displayRotationDeg = 0
+
+    @Volatile
+    private var displayDensityDpi = 240
+
     private val frameCallback = Choreographer.FrameCallback { frameTimeNs ->
         mainHandler.removeCallbacks(frameWatchdogRunnable)
         frameScheduled.set(false)
@@ -354,23 +360,55 @@ object CursorOverlayController {
         }
     }
 
-    fun onDisplayMetricsChanged() {
-        mainHandler.post {
-            if (!serviceActive) return@post
+    fun onDisplayMetricsChanged(): Boolean {
+        val prevW = screenWidth
+        val prevH = screenHeight
+        val prevDensity = displayDensity
+        val prevDpi = displayDensityDpi
+        val prevRot = displayRotationDeg
+        // Refresh bounds immediately on the caller thread so normToPx never sees stale pre-rotation dimensions.
+        refreshDisplayBounds()
+        val changed = prevW != screenWidth ||
+            prevH != screenHeight ||
+            prevDpi != displayDensityDpi ||
+            prevRot != displayRotationDeg ||
+            abs(prevDensity - displayDensity) > 0.01f
+        val apply = Runnable {
+            if (!serviceActive) return@Runnable
             refreshDisplayBounds()
+            if (changed) {
+                smoother.invalidateCommittedLayout()
+            }
             cursorView?.updateDensity(displayDensity)
             overlayParams?.let { params ->
                 val sz = cursorSizePx(displayDensity)
-                if (params.width != sz || params.height != sz) {
+                val (rx, ry) = smoother.currentRenderPx()
+                val hotspot = smoother.currentHotspotPx()
+                val nextX = (rx - hotspot).roundToInt()
+                val nextY = (ry - hotspot).roundToInt()
+                if (changed || params.width != sz || params.height != sz || params.x != nextX || params.y != nextY) {
                     params.width = sz
                     params.height = sz
+                    params.x = nextX
+                    params.y = nextY
                     cursorView?.let { v ->
                         runCatching { activeWindowManager?.updateViewLayout(v, params) }
                     }
                 }
             }
+            if (changed && smoother.isTargetVisible()) {
+                requestMainCursorDispatch()
+            }
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply.run()
+        } else {
+            mainHandler.post(apply)
+        }
+        return changed
     }
+
+    fun currentDisplayRotationDeg(): Int = displayRotationDeg
 
     fun normToPx(normX: Int, normY: Int): Pair<Float, Float> = smoother.normToPx(normX, normY)
 
@@ -759,6 +797,8 @@ object CursorOverlayController {
         screenWidth = bounds.widthPx
         screenHeight = bounds.heightPx
         displayDensity = bounds.density
+        displayDensityDpi = bounds.densityDpi
+        displayRotationDeg = bounds.rotationDeg
         smoother.setDisplayMetrics(screenWidth, screenHeight, displayDensity)
     }
 

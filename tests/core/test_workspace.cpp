@@ -500,3 +500,62 @@ TEST_CASE("WorkspaceEngine align_device_to_host chains multiple devices on same 
     REQUIRE(tab_to_phone.has_value());
     REQUIRE(tab_to_phone->target_id == "adb:phone");
 }
+
+TEST_CASE("WorkspaceEngine normalize_orientation handles all angles and invalid values", "[workspace]") {
+    REQUIRE(normalize_orientation(0) == Orientation::Deg0);
+    REQUIRE(normalize_orientation(90) == Orientation::Deg90);
+    REQUIRE(normalize_orientation(180) == Orientation::Deg180);
+    REQUIRE(normalize_orientation(270) == Orientation::Deg270);
+    REQUIRE(normalize_orientation(360) == Orientation::Deg0);
+    REQUIRE(normalize_orientation(450) == Orientation::Deg90);
+    REQUIRE(normalize_orientation(45) == Orientation::Deg0);
+}
+
+TEST_CASE("WorkspaceEngine handles upside-down 180 to landscape 90/270 transitions independently per device", "[workspace]") {
+    WorkspaceEngine ws;
+    ws.upsert_screen(ScreenNode{
+        .id = "pc-0", .name = "PC", .is_pc = true,
+        .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080,
+        .active_edges = Edge::All, .connected = true
+    });
+    // Samsung SM-X115 in landscape (90 deg), natural 800x1340
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:sm-x115", .name = "SM-X115", .is_pc = false,
+        .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 213.0 / 160.0,
+        .orientation = Orientation::Deg90, .active_edges = Edge::All, .connected = true
+    });
+    // Xiaomi M2006C3LII connects in upside-down portrait (180 deg), natural 720x1600
+    ws.upsert_screen(ScreenNode{
+        .id = "adb:m2006", .name = "M2006C3LII", .is_pc = false,
+        .x = -360.0, .y = 0.0, .width_px = 720, .height_px = 1600, .dpi_scale = 2.0,
+        .orientation = Orientation::Deg180, .active_edges = Edge::All, .connected = true
+    });
+
+    const auto* tab = ws.find_screen("adb:sm-x115");
+    auto* phone = ws.find_screen("adb:m2006");
+    REQUIRE(tab->oriented_width_px() == 1340);
+    REQUIRE(tab->oriented_height_px() == 800);
+    REQUIRE(phone->oriented_width_px() == 720);
+    REQUIRE(phone->oriented_height_px() == 1600);
+
+    // Rotate Xiaomi from 180° upside-down portrait -> 90° landscape, then -> 270° reverse landscape
+    for (Orientation rot : {Orientation::Deg90, Orientation::Deg270}) {
+        phone->orientation = rot;
+        REQUIRE(phone->oriented_width_px() == 1600);
+        REQUIRE(phone->oriented_height_px() == 720);
+
+        int px0 = 0, py0 = 0, px1 = 0, py1 = 0;
+        uint16_t nx0 = 0, ny0 = 0, nx1 = 0, ny1 = 0;
+        WorkspaceEngine::logical_to_device_coords(*phone, 100.0, 50.0, px0, py0, nx0, ny0);
+        WorkspaceEngine::logical_to_device_coords(*phone, 500.0, 250.0, px1, py1, nx1, ny1);
+        REQUIRE(px1 > px0);
+        REQUIRE(py1 > py0);
+        REQUIRE(nx1 > nx0);
+        REQUIRE(ny1 > ny0);
+    }
+
+    // SM-X115 must remain completely unaffected
+    REQUIRE(ws.find_screen("adb:sm-x115")->orientation == Orientation::Deg90);
+    REQUIRE(ws.find_screen("adb:sm-x115")->oriented_width_px() == 1340);
+    REQUIRE(ws.find_screen("adb:sm-x115")->oriented_height_px() == 800);
+}

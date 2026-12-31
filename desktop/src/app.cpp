@@ -925,11 +925,27 @@ void DesktopApp::rotate_device(const std::string& device_id) {
         }
     };
     if (auto* sn = workspace_.find_screen(device_id)) {
+        const auto prev_side = workspace_.infer_alignment_side(device_id);
+        const double prev_right = sn->right();
+        const double prev_bottom = sn->bottom();
         sn->orientation = next_orient(sn->orientation);
+        if (prev_side.has_value()) {
+            if (*prev_side == PlacementSide::Left) {
+                sn->x = prev_right - sn->logical_width();
+            } else if (*prev_side == PlacementSide::Top) {
+                sn->y = prev_bottom - sn->logical_height();
+            }
+        }
+        workspace_.snap_to_nearest_edge(device_id, 64.0);
+        ensure_screen_attached(device_id);
         for (auto& d : devices_) {
             if (d.id == device_id) d.orientation = sn->orientation;
         }
         save_layout();
+        if (state_machine_.owner() == ControlOwner::RemoteAndroid &&
+            state_machine_.active_screen_id() == device_id) {
+            handle_input_actions(state_machine_.on_device_orientation_changed(device_id));
+        }
     }
 }
 
@@ -1277,43 +1293,81 @@ int DesktopApp::run() {
     };
     net_cbs.on_metrics_updated = [this](const std::string& id, const proto::DisplayMetricsPayload& m) {
         enqueue_ui_task([this, id, m]() {
+            if (m.width_px < 2 || m.height_px < 2) {
+                return;
+            }
+            const uint16_t safe_dpi = (m.density_dpi >= 72 && m.density_dpi <= 1200) ? m.density_dpi : 160;
+            const Orientation new_ori = normalize_orientation(m.orientation);
             for (auto& d : devices_) {
                 if (d.id == id) {
                     d.width_px = m.width_px;
                     d.height_px = m.height_px;
-                    d.density_dpi = m.density_dpi;
-                    d.orientation = static_cast<Orientation>(m.orientation);
+                    d.density_dpi = safe_dpi;
+                    d.orientation = new_ori;
                     d.battery_pct = m.battery_pct;
                 }
             }
             if (auto* sn = workspace_.find_screen(id)) {
+                const auto prev_side = workspace_.infer_alignment_side(id);
+                const double prev_x = sn->x;
+                const double prev_y = sn->y;
+                const double prev_right = sn->right();
+                const double prev_bottom = sn->bottom();
+                const int prev_ow = sn->oriented_width_px();
+                const int prev_oh = sn->oriented_height_px();
+                const Orientation prev_ori = sn->orientation;
+                const double prev_dpi_scale = sn->dpi_scale;
+
                 sn->width_px = m.width_px;
                 sn->height_px = m.height_px;
-                sn->dpi_scale = std::max(1.0, static_cast<double>(m.density_dpi) / 160.0);
-                sn->orientation = static_cast<Orientation>(m.orientation);
+                sn->dpi_scale = std::max(1.0, static_cast<double>(safe_dpi) / 160.0);
+                sn->orientation = new_ori;
+
+                const bool geom_changed =
+                    prev_ow != sn->oriented_width_px() ||
+                    prev_oh != sn->oriented_height_px() ||
+                    prev_ori != sn->orientation ||
+                    std::abs(prev_dpi_scale - sn->dpi_scale) > 0.001;
+
+                // Keep Left/Top-aligned devices anchored along their shared edge when rotating.
+                if (geom_changed && prev_side.has_value()) {
+                    if (*prev_side == PlacementSide::Left) {
+                        sn->x = prev_right - sn->logical_width();
+                    } else if (*prev_side == PlacementSide::Top) {
+                        sn->y = prev_bottom - sn->logical_height();
+                    }
+                }
+
                 workspace_.snap_to_nearest_edge(id, 64.0);
                 ensure_screen_attached(id);
-                save_layout();
+                if (geom_changed || std::abs(prev_x - sn->x) > 0.5 || std::abs(prev_y - sn->y) > 0.5) {
+                    save_layout();
+                }
                 log_verbose(
-                    "Metrics updated for %s: %dx%d @ %ddpi -> logical=%.1fx%.1f pos=(%.1f,%.1f)",
-                    id.c_str(), sn->width_px, sn->height_px, m.density_dpi,
+                    "Metrics updated for %s: %dx%d @ %ddpi rot=%u -> oriented=%dx%d logical=%.1fx%.1f pos=(%.1f,%.1f)",
+                    id.c_str(), sn->width_px, sn->height_px, safe_dpi,
+                    static_cast<unsigned>(sn->orientation),
+                    sn->oriented_width_px(), sn->oriented_height_px(),
                     sn->logical_width(), sn->logical_height(), sn->x, sn->y
                 );
                 if (state_machine_.owner() == ControlOwner::RemoteAndroid &&
                     state_machine_.active_screen_id() == id) {
-                    // Re-clamp tracked cursor inside updated orientation/bounds before syncing
-                    state_machine_.on_pointer_delta(0.0, 0.0);
-                    InputAction sync_mv;
-                    sync_mv.type = InputAction::Type::PointerMove;
-                    sync_mv.target_device_id = id;
-                    sync_mv.logical_x = state_machine_.cursor_x();
-                    sync_mv.logical_y = state_machine_.cursor_y();
-                    WorkspaceEngine::logical_to_device_coords(
-                        *sn, sync_mv.logical_x, sync_mv.logical_y,
-                        sync_mv.px_x, sync_mv.px_y, sync_mv.norm_x, sync_mv.norm_y
-                    );
-                    sync_mv.reliable = true;
-                    net_.send_input_action(sync_mv);
+                    if (geom_changed) {
+                        handle_input_actions(state_machine_.on_device_orientation_changed(id));
+                    } else {
+                        state_machine_.on_pointer_delta(0.0, 0.0);
+                        InputAction sync_mv;
+                        sync_mv.type = InputAction::Type::PointerMove;
+                        sync_mv.target_device_id = id;
+                        sync_mv.logical_x = state_machine_.cursor_x();
+                        sync_mv.logical_y = state_machine_.cursor_y();
+                        WorkspaceEngine::logical_to_device_coords(
+                            *sn, sync_mv.logical_x, sync_mv.logical_y,
+                            sync_mv.px_x, sync_mv.px_y, sync_mv.norm_x, sync_mv.norm_y
+                        );
+                        sync_mv.reliable = true;
+                        net_.send_input_action(sync_mv);
+                    }
                 }
             }
         });
