@@ -137,7 +137,7 @@ void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts) {
     style.ItemInnerSpacing = ImVec2(kSpace8, kSpace4);
     style.WindowPadding = ImVec2(kSpace16, kSpace16);
     style.FramePadding = ImVec2(kSpace12, kSpace8);
-    style.ScrollbarSize = kSpace8;
+    style.ScrollbarSize = 10.0f;
 
     ImVec4* colors = style.Colors;
     colors[ImGuiCol_WindowBg]             = g_palette.canvas_bg;
@@ -162,10 +162,10 @@ void apply_obsidian_theme(const std::string& assets_dir, UiFonts& out_fonts) {
     colors[ImGuiCol_SliderGrab]           = g_palette.accent_primary;
     colors[ImGuiCol_SliderGrabActive]     = g_palette.accent_hover;
     colors[ImGuiCol_Separator]            = g_palette.border_subtle;
-    colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
-    colors[ImGuiCol_ScrollbarGrab]        = g_palette.surface_3;
-    colors[ImGuiCol_ScrollbarGrabHovered] = g_palette.border_active;
-    colors[ImGuiCol_ScrollbarGrabActive]  = g_palette.accent_primary;
+    colors[ImGuiCol_ScrollbarBg]          = ImVec4(0.039f, 0.039f, 0.055f, 0.55f); // Subtle dark track
+    colors[ImGuiCol_ScrollbarGrab]        = ImVec4(0.847f, 0.855f, 0.882f, 0.72f); // High-contrast light neutral
+    colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.945f, 0.949f, 0.965f, 0.88f); // Crisp near-white hover
+    colors[ImGuiCol_ScrollbarGrabActive]  = ImVec4(1.000f, 1.000f, 1.000f, 1.00f); // Pure white active
     colors[ImGuiCol_PlotHistogram]        = g_palette.accent_btn;
     colors[ImGuiCol_PlotHistogramHovered] = g_palette.accent_hover;
     colors[ImGuiCol_TableHeaderBg]        = g_palette.surface_2;

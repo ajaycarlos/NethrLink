@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-11.9.1}"
+VERSION="${1:-11.9.6}"
 TAG="v${VERSION}"
 DIST_DIR="${ROOT_DIR}/dist"
 
@@ -43,11 +43,9 @@ cat > "$NOTES_FILE" <<'EOF'
 ## NethrLink v__VERSION__
 
 ### Highlights
-- **Dynamic Orientation Sync (`0°`, `90°`, `180°`, `270°`):** Android now reads and reports live `Display.getRotation()` alongside natural (`0°`) dimensions to match Desktop's `ScreenNode` contract, eliminating upside-down (`180°`) to landscape (`90°`/`270°`) axis inversion and double-swapped bounds.
-- **Coalesced, Ordered Rotation Handshake:** `NethrClientManager` serializes `DISPLAY_METRICS` updates with a 60 ms coalesce, geometry dedupe, and 260 ms post-rotation settle re-check so rapid rotation bursts never overwrite newer state with stale pre-rotation dimensions.
-- **Clean Gesture & Drag Cancellation on Rotation:** `NethrAccessibilityService` listens to `DisplayManager` (handling `180°` flips that skip `onConfigurationChanged`), guards against non-geometric display ticks (brightness/VRR), resets nav-bar/scroll gesture state, and cancels active touch/ADB drags without emitting stale `UP` taps. Desktop cleanly releases held mouse buttons while keeping keyboard modifiers intact and re-clamps the cursor.
-- **Multi-Device & Edge Anchoring Fixes:** Preserves shared `Left`/`Top` edges when rotating adjacent devices so tiles never jump across the host PC, validates/normalizes incoming dimensions, DPI, and orientation angles, and updates Android's Display Info card live across rotations.
-- **OSS License & Hygiene:** Includes GPL-3.0-or-later repository licensing and templates (`2ce5d12`).
+- **Responsive Workspace Quick Controls Layout:** The Workspace right-hand column (`Connection Status & Controls`, `Quick Controls`, and `Cursor Color`) now adapts cleanly to tight window widths and heights by dynamically reflowing action buttons, stacking checkboxes when narrow, tightening card spacing on short viewports, wrapping color swatches cleanly, and switching the pane columns to `ImGuiChildFlags_AutoResizeY` with bottom clearance so the outer scroll reaches the bottom without clipping.
+- **High-Contrast Scrollbar Visibility:** Updated ImGui scrollbar theme colors (`ImGuiCol_ScrollbarGrab`, `Hovered`, `Active`) to a crisp white/light-neutral tone over a subtle dark track (`ScrollbarSize = 10px`) so scrollbars remain clearly visible against dark obsidian surfaces.
+- **Maintained from v11.9.1:** Keeps live `0°`/`90°`/`180°`/`270°` orientation sync, coalesced rotation handshakes, input/scroll/gesture helpers, portal drag-drop multi-device zones, monochrome delete actions, and the 6-asset public GitHub Release policy (`.aab` and `MSIX-Staging` remain local-only in `dist/`).
 
 ### Downloads
 - **Linux:** `nethrlink___VERSION___amd64.deb`, `NethrLink-__VERSION__-linux-x86_64.tar.gz`, `NethrLink-x86_64.AppImage`

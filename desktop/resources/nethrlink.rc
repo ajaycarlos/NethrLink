@@ -1,8 +1,8 @@
 1 ICON "nethrlink.ico"
 
 1 VERSIONINFO
-FILEVERSION     11,9,1,0
-PRODUCTVERSION  11,9,1,0
+FILEVERSION     11,9,6,0
+PRODUCTVERSION  11,9,6,0
 FILEFLAGSMASK   0x3fL
 FILEFLAGS       0x0L
 FILEOS          0x40004L
@@ -15,11 +15,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "NethrLink"
             VALUE "FileDescription",  "NethrLink Cross-Device Cursor & Keyboard Bridge"
-            VALUE "FileVersion",      "11.9.1.0"
+            VALUE "FileVersion",      "11.9.6.0"
             VALUE "InternalName",     "nethrlink"
             VALUE "OriginalFilename", "nethrlink.exe"
             VALUE "ProductName",      "NethrLink"
-            VALUE "ProductVersion",   "11.9.1.0"
+            VALUE "ProductVersion",   "11.9.6.0"
         END
     END
     BLOCK "VarFileInfo"

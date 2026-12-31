@@ -12,8 +12,8 @@ body:
     id: version
     attributes:
       label: NethrLink Version
-      description: Version shown in Desktop About and/or Android About (e.g. `11.9.1` / `versionCode 28`).
-      placeholder: "Desktop: 11.9.1 | Android: 11.9.1 (28)"
+      description: Version shown in Desktop About and/or Android About (e.g. `11.9.6` / `versionCode 29`).
+      placeholder: "Desktop: 11.9.6 | Android: 11.9.6 (29)"
     validations:
       required: true
 

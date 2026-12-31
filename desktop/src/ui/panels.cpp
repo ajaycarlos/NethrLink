@@ -1168,7 +1168,20 @@ void render_bridge_page(
         }
     };
 
-    auto render_readiness_pane = [&]() {
+    auto render_readiness_pane = [&](bool compact_height) {
+        const float card_pad_y = compact_height ? 6.0f : kSpace8;
+        const float card_gap = compact_height ? kSpace4 : kSpace8;
+        const float row_gap = compact_height ? 2.0f : kSpace4;
+        const float btn_h = compact_height ? 28.0f : 30.0f;
+        const float swatch_sz = compact_height ? 20.0f : 22.0f;
+
+        auto calc_icon_btn_w = [](const char* label, ImFont* font) -> float {
+            if (font) ImGui::PushFont(font);
+            const float w = 15.0f + 7.0f + ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            if (font) ImGui::PopFont();
+            return w;
+        };
+
         render_icon_heading(
             IconKind::Bridge,
             "Connection Status & Controls",
@@ -1176,10 +1189,10 @@ void render_bridge_page(
             pal.accent_primary,
             pal.text_primary
         );
-        ImGui::Dummy(ImVec2(0.0f, kSpace8));
+        ImGui::Dummy(ImVec2(0.0f, card_gap));
 
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, card_pad_y));
         ImGui::BeginChild(
             "BridgeSummaryCard",
             ImVec2(0.0f, 0.0f),
@@ -1201,7 +1214,7 @@ void render_bridge_page(
             &live.border_col
         );
 
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
         if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
         ImGui::TextColored(pal.text_secondary, "Active Control:");
         if (fonts.sans_semibold) ImGui::PopFont();
@@ -1214,7 +1227,7 @@ void render_bridge_page(
             is_remote ? &pal.accent_primary : &pal.text_primary
         );
 
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
         ImGui::TextColored(
             pal.text_secondary,
             "Connected Devices: %zu  ·  Screens: %zu",
@@ -1222,9 +1235,15 @@ void render_bridge_page(
             workspace.screens().size()
         );
         ImGui::TextColored(pal.text_muted, "Return to PC anytime: Ctrl+Alt+Shift+Esc");
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
 
-        // Snap to PC & Reclaim Control — blacked out & disabled whenever control is already on host PC
+        // Snap to PC & Reclaim Control — reflow side-by-side or stacked based on card width
+        const float summary_avail_w = ImGui::GetContentRegionAvail().x;
+        const float snap_min_w = calc_icon_btn_w("Snap to PC", fonts.sans_semibold);
+        const float reclaim_min_w = calc_icon_btn_w("Reclaim Control", fonts.sans_bold_sm);
+        const bool stack_reclaim_row = (snap_min_w + kSpace8 + reclaim_min_w) > summary_avail_w;
+        const float reclaim_half_w = stack_reclaim_row ? -1.0f : std::max(snap_min_w, (summary_avail_w - kSpace8) * 0.5f);
+
         if (!is_remote) {
             ImGui::BeginDisabled(true);
             push_blacked_out_button_colors();
@@ -1233,12 +1252,14 @@ void render_bridge_page(
             push_accent_button_colors();
             ImGui::PushStyleColor(ImGuiCol_Border, pal.accent_primary);
         }
-        if (icon_button("##WsSnapToPcBtn", IconKind::Snap, "Snap to PC", ImVec2(148.0f, 30.0f), false, fonts.sans_semibold)) {
+        if (icon_button("##WsSnapToPcBtn", IconKind::Snap, "Snap to PC", ImVec2(reclaim_half_w, btn_h), false, fonts.sans_semibold)) {
             if (is_remote && actions.on_panic_reclaim) actions.on_panic_reclaim();
         }
         ImGui::PopStyleColor(1);
         pop_button_colors();
-        ImGui::SameLine(0.0f, kSpace8);
+        if (!stack_reclaim_row) {
+            ImGui::SameLine(0.0f, kSpace8);
+        }
         if (!is_remote) {
             push_blacked_out_button_colors();
             ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.14f, 0.14f, 0.17f, 1.0f));
@@ -1246,7 +1267,7 @@ void render_bridge_page(
             push_danger_button_colors();
             ImGui::PushStyleColor(ImGuiCol_Border, pal.danger_btn_hover);
         }
-        if (icon_button("##WsReclaimBtn", IconKind::ReturnPc, "Reclaim Control", ImVec2(168.0f, 30.0f), false, fonts.sans_bold_sm)) {
+        if (icon_button("##WsReclaimBtn", IconKind::ReturnPc, "Reclaim Control", ImVec2(-1.0f, btn_h), false, fonts.sans_bold_sm)) {
             if (is_remote && actions.on_panic_reclaim) actions.on_panic_reclaim();
         }
         ImGui::PopStyleColor(1);
@@ -1254,19 +1275,27 @@ void render_bridge_page(
         if (!is_remote) {
             ImGui::EndDisabled();
         }
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
+
+        const char* transfers_lbl = config.dev_mode ? "Logs & Transfers" : "Transfers";
+        const float disp_min_w = calc_icon_btn_w("Display Arrangement", fonts.sans_bold_sm);
+        const float xfer_min_w = calc_icon_btn_w(transfers_lbl, fonts.sans_semibold);
+        const bool stack_nav_row = (disp_min_w + kSpace8 + xfer_min_w) > summary_avail_w;
+        const float nav_half_w = stack_nav_row ? -1.0f : std::max(disp_min_w, (summary_avail_w - kSpace8) * 0.5f);
 
         push_accent_button_colors();
-        if (icon_button("##OpenDisplaysBtn", IconKind::Displays, "Display Arrangement", ImVec2(198.0f, 30.0f), false, fonts.sans_bold_sm)) {
+        if (icon_button("##OpenDisplaysBtn", IconKind::Displays, "Display Arrangement", ImVec2(nav_half_w, btn_h), false, fonts.sans_bold_sm)) {
             config.active_page = DesktopPage::Displays;
         }
         pop_button_colors();
-        ImGui::SameLine(0.0f, kSpace8);
+        if (!stack_nav_row) {
+            ImGui::SameLine(0.0f, kSpace8);
+        }
         if (icon_button(
                 "##OpenTransfersBtn",
                 IconKind::Transfers,
-                config.dev_mode ? "Logs & Transfers" : "Transfers",
-                ImVec2(168.0f, 30.0f),
+                transfers_lbl,
+                ImVec2(-1.0f, btn_h),
                 false,
                 fonts.sans_semibold
             )) {
@@ -1275,9 +1304,9 @@ void render_bridge_page(
         ImGui::EndChild();
         ImGui::PopStyleColor();
 
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, card_gap));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, card_pad_y));
         ImGui::BeginChild(
             "QuickSessionOptions",
             ImVec2(0.0f, 0.0f),
@@ -1292,31 +1321,53 @@ void render_bridge_page(
             pal.accent_primary,
             pal.text_primary
         );
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
+
+        // Adapt toggle & action layout cleanly to narrow card widths or tight window heights
+        const float qc_avail_w = ImGui::GetContentRegionAvail().x;
+        const float cb_pad = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+        const float sync_cb_w = ImGui::CalcTextSize("Sync Clipboard Across USB").x + cb_pad;
+        const float tray_cb_w = ImGui::CalcTextSize("Minimize to Tray").x + cb_pad;
+        const bool stack_checks = (sync_cb_w + kSpace16 + tray_cb_w) > qc_avail_w;
+
         if (ImGui::Checkbox("Sync Clipboard Across USB", &config.clipboard_sync)) {
             if (actions.on_save_prefs) actions.on_save_prefs();
         }
-        ImGui::SameLine(0.0f, kSpace16);
+        if (!stack_checks) {
+            ImGui::SameLine(0.0f, kSpace16);
+        }
         if (ImGui::Checkbox("Minimize to Tray", &config.minimize_to_tray)) {
             if (actions.on_save_prefs) actions.on_save_prefs();
         }
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
+
+        const float push_w = calc_icon_btn_w("Push Clipboard", fonts.sans_semibold);
+        const float input_w = calc_icon_btn_w("Input & Gestures", fonts.sans_semibold);
         if (config.clipboard_sync) {
-            if (icon_button("##PushClipBtn", IconKind::Clipboard, "Push Clipboard", ImVec2(0.0f, 30.0f), false, fonts.sans_semibold)) {
+            const bool stack_qc_btns = (push_w + kSpace8 + input_w) > qc_avail_w;
+            const float first_btn_w = stack_qc_btns ? -1.0f : std::max(push_w, (qc_avail_w - kSpace8) * 0.5f);
+            if (icon_button("##PushClipBtn", IconKind::Clipboard, "Push Clipboard", ImVec2(first_btn_w, btn_h), false, fonts.sans_semibold)) {
                 if (actions.on_sync_clipboard_now) actions.on_sync_clipboard_now();
             }
-            ImGui::SameLine(0.0f, kSpace8);
-        }
-        if (icon_button("##QuickInputBtn", IconKind::Input, "Input & Gestures", ImVec2(0.0f, 30.0f), false, fonts.sans_semibold)) {
-            config.active_page = DesktopPage::Input;
+            if (!stack_qc_btns) {
+                ImGui::SameLine(0.0f, kSpace8);
+            }
+            if (icon_button("##QuickInputBtn", IconKind::Input, "Input & Gestures", ImVec2(-1.0f, btn_h), false, fonts.sans_semibold)) {
+                config.active_page = DesktopPage::Input;
+            }
+        } else {
+            const float single_btn_w = (qc_avail_w < input_w + kSpace16) ? -1.0f : 0.0f;
+            if (icon_button("##QuickInputBtn", IconKind::Input, "Input & Gestures", ImVec2(single_btn_w, btn_h), false, fonts.sans_semibold)) {
+                config.active_page = DesktopPage::Input;
+            }
         }
         ImGui::EndChild();
         ImGui::PopStyleColor();
 
         // Inline Cursor Appearance card (Last-Writer-Wins synced with Android)
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, card_gap));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, card_pad_y));
         ImGui::BeginChild(
             "CursorColorCard",
             ImVec2(0.0f, 0.0f),
@@ -1326,16 +1377,18 @@ void render_bridge_page(
         ImGui::PopStyleVar();
         {
             const ImVec2 cp = ImGui::GetCursorScreenPos();
-            draw_cursor_preview(ImGui::GetWindowDrawList(), cp, 22.0f, config.cursor_fill_argb, config.cursor_border_argb);
-            ImGui::Dummy(ImVec2(24.0f, 22.0f));
+            draw_cursor_preview(ImGui::GetWindowDrawList(), cp, swatch_sz, config.cursor_fill_argb, config.cursor_border_argb);
+            ImGui::Dummy(ImVec2(swatch_sz + 2.0f, swatch_sz));
             ImGui::SameLine(0.0f, kSpace8);
             if (fonts.sans_bold) ImGui::PushFont(fonts.sans_bold);
             ImGui::TextColored(pal.text_primary, "Cursor Color");
             if (fonts.sans_bold) ImGui::PopFont();
-            ImGui::SameLine(0.0f, kSpace8);
-            if (fonts.sans_small) ImGui::PushFont(fonts.sans_small);
-            ImGui::TextColored(pal.text_muted, "LWW sync");
-            if (fonts.sans_small) ImGui::PopFont();
+            if (ImGui::GetContentRegionAvail().x >= 130.0f) {
+                ImGui::SameLine(0.0f, kSpace8);
+                if (fonts.sans_small) ImGui::PushFont(fonts.sans_small);
+                ImGui::TextColored(pal.text_muted, "LWW sync");
+                if (fonts.sans_small) ImGui::PopFont();
+            }
             ImGui::SameLine();
             float rem = ImGui::GetContentRegionAvail().x;
             if (rem > 58.0f) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - 58.0f);
@@ -1345,7 +1398,7 @@ void render_bridge_page(
                 }
             }
         }
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
 
         struct SwatchDef { uint32_t argb; const char* name; };
         static constexpr SwatchDef kFillSwatches[] = {
@@ -1363,79 +1416,102 @@ void render_bridge_page(
             {0xFF4C1D95u, "Violet"},
             {0x00000000u, "None"},
         };
-        ImGui::TextColored(pal.text_secondary, "Fill:");
-        ImGui::SameLine(0.0f, kSpace8);
-        for (size_t i = 0; i < std::size(kFillSwatches); ++i) {
-            if (i > 0) ImGui::SameLine(0.0f, 6.0f);
-            ImGui::PushID(static_cast<int>(i));
-            const bool selected = (config.cursor_fill_argb == kFillSwatches[i].argb);
-            ImGui::PushStyleColor(ImGuiCol_Border, selected ? pal.accent_primary : pal.border_subtle);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, selected ? 2.5f : 1.0f);
-            if (ImGui::ColorButton("##FillSw", argb_to_imvec4(kFillSwatches[i].argb),
-                                   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoAlpha, ImVec2(24.0f, 22.0f))) {
-                if (actions.on_cursor_style_changed) {
-                    actions.on_cursor_style_changed(kFillSwatches[i].argb, config.cursor_border_argb);
+
+        auto render_swatch_row = [&](const char* label, const SwatchDef* swatches, size_t count, int id_base, bool is_fill) {
+            const float label_w = ImGui::CalcTextSize(label).x;
+            const float total_sw_w = static_cast<float>(count) * 24.0f + static_cast<float>(count > 0 ? count - 1 : 0) * 6.0f;
+            const float avail_w = ImGui::GetContentRegionAvail().x;
+            const float right_edge = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+
+            ImGui::TextColored(pal.text_secondary, "%s", label);
+            if (label_w + kSpace8 + total_sw_w <= avail_w) {
+                ImGui::SameLine(0.0f, kSpace8);
+            }
+            for (size_t i = 0; i < count; ++i) {
+                if (i > 0) {
+                    const float last_x2 = ImGui::GetItemRectMax().x;
+                    if (last_x2 + 6.0f + 24.0f <= right_edge) {
+                        ImGui::SameLine(0.0f, 6.0f);
+                    }
                 }
-            }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                ImGui::SetTooltip("%s", kFillSwatches[i].name);
-            }
-            ImGui::PopStyleVar();
-            ImGui::PopStyleColor();
-            ImGui::PopID();
-        }
-        ImGui::Dummy(ImVec2(0.0f, kSpace4));
-        ImGui::TextColored(pal.text_secondary, "Border:");
-        ImGui::SameLine(0.0f, kSpace8);
-        for (size_t i = 0; i < std::size(kBorderSwatches); ++i) {
-            if (i > 0) ImGui::SameLine(0.0f, 6.0f);
-            ImGui::PushID(100 + static_cast<int>(i));
-            const bool selected = (config.cursor_border_argb == kBorderSwatches[i].argb);
-            ImGui::PushStyleColor(ImGuiCol_Border, selected ? pal.accent_primary : pal.border_subtle);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, selected ? 2.5f : 1.0f);
-            if (ImGui::ColorButton("##BorderSw", argb_to_imvec4(kBorderSwatches[i].argb),
-                                   ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_AlphaPreview, ImVec2(24.0f, 22.0f))) {
-                if (actions.on_cursor_style_changed) {
-                    actions.on_cursor_style_changed(config.cursor_fill_argb, kBorderSwatches[i].argb);
+                ImGui::PushID(id_base + static_cast<int>(i));
+                const uint32_t current = is_fill ? config.cursor_fill_argb : config.cursor_border_argb;
+                const bool selected = (current == swatches[i].argb);
+                ImGui::PushStyleColor(ImGuiCol_Border, selected ? pal.accent_primary : pal.border_subtle);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, selected ? 2.5f : 1.0f);
+                const ImGuiColorEditFlags flags = ImGuiColorEditFlags_NoTooltip |
+                    (is_fill ? ImGuiColorEditFlags_NoAlpha : ImGuiColorEditFlags_AlphaPreview);
+                if (ImGui::ColorButton(is_fill ? "##FillSw" : "##BorderSw", argb_to_imvec4(swatches[i].argb),
+                                       flags, ImVec2(24.0f, swatch_sz))) {
+                    if (actions.on_cursor_style_changed) {
+                        if (is_fill) {
+                            actions.on_cursor_style_changed(swatches[i].argb, config.cursor_border_argb);
+                        } else {
+                            actions.on_cursor_style_changed(config.cursor_fill_argb, swatches[i].argb);
+                        }
+                    }
                 }
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                    ImGui::SetTooltip("%s", swatches[i].name);
+                }
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
+                ImGui::PopID();
             }
-            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
-                ImGui::SetTooltip("%s", kBorderSwatches[i].name);
-            }
-            ImGui::PopStyleVar();
-            ImGui::PopStyleColor();
-            ImGui::PopID();
-        }
+        };
+
+        render_swatch_row("Fill:", kFillSwatches, std::size(kFillSwatches), 0, true);
+        ImGui::Dummy(ImVec2(0.0f, row_gap));
+        render_swatch_row("Border:", kBorderSwatches, std::size(kBorderSwatches), 100, false);
         ImGui::EndChild();
         ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0.0f, compact_height ? 2.0f : kSpace4));
     };
+
+    const float bridge_avail_h = ImGui::GetContentRegionAvail().y;
+    const bool compact_right = bridge_avail_h < 420.0f;
 
     if (two_col) {
         const float col_w = (ImGui::GetContentRegionAvail().x - kSpace12) * 0.5f;
-        const ImGuiWindowFlags pane_flags = (devices.size() <= 1)
-            ? (ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)
-            : ImGuiWindowFlags_None;
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
-        ImGui::BeginChild("BridgeLeft", ImVec2(col_w, 0.0f), true, pane_flags);
+        const ImGuiWindowFlags auto_no_scroll = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, compact_right ? 6.0f : kSpace8));
+        ImGui::BeginChild(
+            "BridgeLeft",
+            ImVec2(col_w, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            auto_no_scroll
+        );
         ImGui::PopStyleVar();
         render_devices_pane();
         ImGui::EndChild();
         ImGui::SameLine(0.0f, kSpace12);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace8));
-        ImGui::BeginChild("BridgeRight", ImVec2(0.0f, 0.0f), true, ImGuiWindowFlags_None);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, compact_right ? 6.0f : kSpace8));
+        ImGui::BeginChild(
+            "BridgeRight",
+            ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            auto_no_scroll
+        );
         ImGui::PopStyleVar();
-        render_readiness_pane();
+        render_readiness_pane(compact_right);
         ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0.0f, kSpace8));
     } else {
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
-        ImGui::BeginChild("BridgeSingle", ImVec2(0.0f, 0.0f), true);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, compact_right ? kSpace12 : kSpace16));
+        ImGui::BeginChild(
+            "BridgeSingle",
+            ImVec2(0.0f, 0.0f),
+            ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse
+        );
         ImGui::PopStyleVar();
         render_devices_pane();
-        ImGui::Dummy(ImVec2(0.0f, kSpace12));
+        ImGui::Dummy(ImVec2(0.0f, compact_right ? kSpace8 : kSpace12));
         ImGui::Separator();
-        ImGui::Dummy(ImVec2(0.0f, kSpace12));
-        render_readiness_pane();
+        ImGui::Dummy(ImVec2(0.0f, compact_right ? kSpace8 : kSpace12));
+        render_readiness_pane(compact_right);
         ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0.0f, kSpace8));
     }
 }
 
