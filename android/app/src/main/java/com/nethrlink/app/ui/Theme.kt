@@ -131,8 +131,8 @@ object NethrLinks {
     const val PRIVACY_POLICY_URL = "https://github.com/ajaycarlos/NethrLink/blob/master/PRIVACY.md"
     const val REPOSITORY_URL = "https://github.com/ajaycarlos/NethrLink"
     const val MAINTAINER_EMAIL = "ajaypulikkal940@gmail.com"
-    const val APP_VERSION = "11.7.8"
-    const val VERSION_CODE = 24
+    const val APP_VERSION = "11.8.0"
+    const val VERSION_CODE = 26
 }
 
 object NethrTypography {

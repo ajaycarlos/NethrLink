@@ -8,7 +8,7 @@
   <Identity
     Name="NethrLink.DesktopPortal"
     Publisher="CN=NethrLinkPublisher"
-    Version="11.7.8.0"
+    Version="11.8.0.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

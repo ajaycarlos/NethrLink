@@ -27,6 +27,18 @@
 #include <windows.h>
 #include <shellapi.h>
 #else
+#include <SDL_syswm.h>
+#include <X11/Xatom.h>
+#include <X11/Xlib.h>
+#ifdef None
+#undef None
+#endif
+#ifdef Status
+#undef Status
+#endif
+#ifdef Success
+#undef Success
+#endif
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -80,6 +92,70 @@ bool spawn_wait_ok(const char* prog, const std::vector<std::string>& args) {
     int status = 0;
     if (::waitpid(pid, &status, 0) < 0) return false;
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+#endif
+
+#ifndef _WIN32
+struct X11XdndState {
+    bool initialized = false;
+    Display* display = nullptr;
+    Atom xdnd_enter = 0;
+    Atom xdnd_position = 0;
+    Atom xdnd_leave = 0;
+    Atom xdnd_drop = 0;
+    Atom xdnd_type_list = 0;
+    Atom uri_list = 0;
+    Window active_source = 0;
+    bool has_file_uri = false;
+};
+
+int ignore_x11_bad_window_error(Display*, XErrorEvent*) {
+    return 0;
+}
+
+bool x11_xdnd_source_has_uri_list(Display* dpy, Window source, Atom type_list_atom, Atom uri_list_atom, const long data_l[5]) {
+    if (!dpy || source == 0 || uri_list_atom == 0) return false;
+    const bool use_list = (data_l[1] & 1L) != 0;
+    if (!use_list) {
+        return static_cast<Atom>(data_l[2]) == uri_list_atom ||
+               static_cast<Atom>(data_l[3]) == uri_list_atom ||
+               static_cast<Atom>(data_l[4]) == uri_list_atom;
+    }
+    if (type_list_atom == 0) return true;
+    auto prev_handler = XSetErrorHandler(ignore_x11_bad_window_error);
+    Atom actual_type = 0;
+    int actual_format = 0;
+    unsigned long nitems = 0;
+    unsigned long bytes_after = 0;
+    unsigned char* prop = nullptr;
+    int rc = XGetWindowProperty(
+        dpy, source, type_list_atom, 0, 128, False, XA_ATOM,
+        &actual_type, &actual_format, &nitems, &bytes_after, &prop
+    );
+    XSetErrorHandler(prev_handler);
+    bool found = false;
+    if (rc == 0 && prop && actual_format == 32) {
+        const auto* atoms = reinterpret_cast<const Atom*>(prop);
+        for (unsigned long i = 0; i < nitems; ++i) {
+            if (atoms[i] == uri_list_atom) {
+                found = true;
+                break;
+            }
+        }
+    }
+    if (prop) XFree(prop);
+    return found;
+}
+
+bool x11_pointer_button_down(Display* dpy, Window root) {
+    if (!dpy || root == 0) return false;
+    Window out_root = 0, out_child = 0;
+    int rx = 0, ry = 0, wx = 0, wy = 0;
+    unsigned int mask = 0;
+    if (!XQueryPointer(dpy, root, &out_root, &out_child, &rx, &ry, &wx, &wy, &mask)) {
+        return false;
+    }
+    return (mask & (Button1Mask | Button2Mask | Button3Mask)) != 0;
 }
 #endif
 
@@ -392,6 +468,76 @@ void DesktopApp::upsert_transfer_status(const FileTransferStatus& st) {
     }
 }
 
+void DesktopApp::delete_received_transfer(
+    const std::string& device_id,
+    uint32_t transfer_id,
+    const std::string& local_path
+) {
+    auto remove_entry = [&]() {
+        transfers_.erase(
+            std::remove_if(transfers_.begin(), transfers_.end(), [&](const FileTransferStatus& item) {
+                return item.direction == FileTransferDirection::Incoming &&
+                       item.device_id == device_id &&
+                       item.transfer_id == transfer_id;
+            }),
+            transfers_.end()
+        );
+    };
+
+    if (local_path.empty()) {
+        remove_entry();
+        transfer_feedback_ = "Removed entry (no local file path recorded).";
+        transfer_feedback_is_error_ = true;
+        return;
+    }
+
+    std::error_code ec;
+    const fs::path p = fs::absolute(fs::path(local_path), ec);
+    if (ec) {
+        transfer_feedback_ = "Could not delete file: invalid path.";
+        transfer_feedback_is_error_ = true;
+        append_diag_log("Transfer delete failed (invalid path): " + local_path);
+        return;
+    }
+
+    const bool exists = fs::exists(p, ec);
+    if (ec) {
+        transfer_feedback_ = "Could not access file: " + ec.message();
+        transfer_feedback_is_error_ = true;
+        append_diag_log("Transfer delete failed (stat): " + p.string() + " (" + ec.message() + ")");
+        return;
+    }
+
+    if (!exists) {
+        remove_entry();
+        transfer_feedback_ = "Removed entry (file was already missing on disk).";
+        transfer_feedback_is_error_ = true;
+        append_diag_log("Transfer entry removed; file already missing: " + p.string());
+        return;
+    }
+
+    if (fs::is_symlink(p, ec) || !fs::is_regular_file(p, ec)) {
+        transfer_feedback_ = "Refused to delete non-regular file target.";
+        transfer_feedback_is_error_ = true;
+        append_diag_log("Transfer delete refused (non-regular/symlink): " + p.string());
+        return;
+    }
+
+    const bool removed = fs::remove(p, ec);
+    if (ec || !removed) {
+        const std::string reason = ec ? ec.message() : "file is locked or permission denied";
+        transfer_feedback_ = "Could not delete file: " + reason;
+        transfer_feedback_is_error_ = true;
+        append_diag_log("Transfer delete failed: " + p.string() + " (" + reason + ")");
+        return;
+    }
+
+    remove_entry();
+    transfer_feedback_ = "Deleted " + p.filename().string() + " and removed entry.";
+    transfer_feedback_is_error_ = false;
+    append_diag_log("Deleted received file: " + p.string());
+}
+
 void DesktopApp::send_files_to_device(const std::string& device_id, const std::vector<std::string>& paths, uint16_t flags) {
     if (device_id.empty() || paths.empty()) return;
     for (const auto& p : paths) {
@@ -681,6 +827,9 @@ int DesktopApp::run() {
     }
 
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
+#ifndef _WIN32
+    SDL_EventState(SDL_SYSWMEVENT, SDL_ENABLE);
+#endif
 
     Uint32 win_flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
     if (!window_visible_) win_flags |= SDL_WINDOW_HIDDEN;
@@ -728,6 +877,26 @@ int DesktopApp::run() {
 
     SDL_GL_MakeCurrent(window, gl_ctx);
     SDL_GL_SetSwapInterval(1);
+#ifndef _WIN32
+    X11XdndState xdnd_state;
+    {
+        SDL_SysWMinfo wm_info;
+        SDL_VERSION(&wm_info.version);
+        if (SDL_GetWindowWMInfo(window, &wm_info) && wm_info.subsystem == SDL_SYSWM_X11) {
+            Display* dpy = wm_info.info.x11.display;
+            if (dpy) {
+                xdnd_state.display = dpy;
+                xdnd_state.xdnd_enter = XInternAtom(dpy, "XdndEnter", False);
+                xdnd_state.xdnd_position = XInternAtom(dpy, "XdndPosition", False);
+                xdnd_state.xdnd_leave = XInternAtom(dpy, "XdndLeave", False);
+                xdnd_state.xdnd_drop = XInternAtom(dpy, "XdndDrop", False);
+                xdnd_state.xdnd_type_list = XInternAtom(dpy, "XdndTypeList", False);
+                xdnd_state.uri_list = XInternAtom(dpy, "text/uri-list", False);
+                xdnd_state.initialized = true;
+            }
+        }
+    }
+#endif
 
     if (SDL_Surface* icon_surf = SDL_CreateRGBSurfaceFrom(
             const_cast<uint8_t*>(ui::kAppIconRgba64),
@@ -1271,6 +1440,9 @@ int DesktopApp::run() {
             reveal_file_native(local_path);
         });
     };
+    ui_actions.on_delete_received_transfer = [this](const std::string& did, uint32_t tid, const std::string& local_path) {
+        delete_received_transfer(did, tid, local_path);
+    };
     ui_actions.on_cursor_style_changed = [this](uint32_t fill_argb, uint32_t border_argb) {
         const uint64_t next_rev = std::max<uint64_t>(now_epoch_ms(), config_.cursor_style_rev + 1);
         config_.cursor_fill_argb = fill_argb;
@@ -1349,6 +1521,7 @@ int DesktopApp::run() {
 
     Uint64 last_ticks = SDL_GetTicks64();
     Uint64 last_render_ticks = 0;
+    Uint64 last_drag_watchdog_ticks = 0;
     int current_swap_interval = 1;
     while (!quit_requested_.load() && !g_sig_quit_requested) {
         Uint64 frame_start = SDL_GetTicks64();
@@ -1368,8 +1541,52 @@ int DesktopApp::run() {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             ImGui_ImplSDL2_ProcessEvent(&event);
+#ifndef _WIN32
+            if (xdnd_state.initialized &&
+                event.type == SDL_SYSWMEVENT &&
+                event.syswm.msg &&
+                event.syswm.msg->subsystem == SDL_SYSWM_X11) {
+                const XEvent& xe = event.syswm.msg->msg.x11.event;
+                if (xe.type == ClientMessage) {
+                    const Atom mtype = xe.xclient.message_type;
+                    if (mtype == xdnd_state.xdnd_enter) {
+                        xdnd_state.active_source = static_cast<Window>(xe.xclient.data.l[0]);
+                        xdnd_state.has_file_uri = x11_xdnd_source_has_uri_list(
+                            xdnd_state.display,
+                            xdnd_state.active_source,
+                            xdnd_state.xdnd_type_list,
+                            xdnd_state.uri_list,
+                            xe.xclient.data.l
+                        );
+                        if (xdnd_state.has_file_uri) {
+                            portal_drag_hover_active_ = true;
+                        }
+                    } else if (mtype == xdnd_state.xdnd_position) {
+                        if (xdnd_state.has_file_uri) {
+                            const int root_x = static_cast<int>(static_cast<int16_t>((xe.xclient.data.l[2] >> 16) & 0xFFFF));
+                            const int root_y = static_cast<int>(static_cast<int16_t>(xe.xclient.data.l[2] & 0xFFFF));
+                            int wx = 0, wy = 0;
+                            SDL_GetWindowPosition(window, &wx, &wy);
+                            portal_drag_hover_x_ = static_cast<float>(root_x - wx);
+                            portal_drag_hover_y_ = static_cast<float>(root_y - wy);
+                            portal_drag_hover_active_ = true;
+                            if (config_.active_page == DesktopPage::Transfers) {
+                                const float tsec = static_cast<float>(SDL_GetTicks64()) * 0.001f;
+                                portal_drag_overlay_.notify_move(portal_drag_hover_x_, portal_drag_hover_y_, tsec);
+                            }
+                        }
+                    } else if (mtype == xdnd_state.xdnd_leave || mtype == xdnd_state.xdnd_drop) {
+                        xdnd_state.active_source = 0;
+                        xdnd_state.has_file_uri = false;
+                        portal_drag_hover_active_ = false;
+                        portal_drag_overlay_.clear();
+                    }
+                }
+            }
+#endif
             if (event.type == SDL_DROPBEGIN) {
                 os_file_drag_active_ = true;
+                portal_drag_hover_active_ = true;
                 pending_drop_files_.clear();
             } else if (event.type == SDL_DROPFILE) {
                 if (event.drop.file) {
@@ -1382,6 +1599,8 @@ int DesktopApp::run() {
                 }
             } else if (event.type == SDL_DROPCOMPLETE) {
                 os_file_drag_active_ = false;
+                portal_drag_hover_active_ = false;
+                portal_drag_overlay_.clear();
                 if (!pending_drop_files_.empty()) {
                     int mx = 0, my = 0;
                     SDL_GetMouseState(&mx, &my);
@@ -1423,6 +1642,11 @@ int DesktopApp::run() {
                     quit_requested_.store(true);
                 }
             } else if (event.type == SDL_WINDOWEVENT &&
+                       (event.window.event == SDL_WINDOWEVENT_HIDDEN ||
+                        event.window.event == SDL_WINDOWEVENT_MINIMIZED)) {
+                portal_drag_hover_active_ = false;
+                portal_drag_overlay_.clear();
+            } else if (event.type == SDL_WINDOWEVENT &&
                        event.window.event == SDL_WINDOWEVENT_CLOSE) {
                 if (config_.minimize_to_tray) {
                     window_visible_ = false;
@@ -1449,6 +1673,22 @@ int DesktopApp::run() {
         const float anim_time_sec = static_cast<float>(now) * 0.001f;
         if (portal_glow_.intensity > 0.0f) {
             portal_glow_.intensity = std::max(0.0f, portal_glow_.intensity - dt * 1.4f);
+        }
+#ifndef _WIN32
+        if (portal_drag_hover_active_ && xdnd_state.initialized && (now - last_drag_watchdog_ticks >= 150)) {
+            last_drag_watchdog_ticks = now;
+            if (!x11_pointer_button_down(xdnd_state.display, DefaultRootWindow(xdnd_state.display))) {
+                xdnd_state.active_source = 0;
+                xdnd_state.has_file_uri = false;
+                portal_drag_hover_active_ = false;
+                portal_drag_overlay_.clear();
+            }
+        }
+#endif
+        if (config_.active_page == DesktopPage::Transfers && portal_drag_hover_active_) {
+            portal_drag_overlay_.update(dt);
+        } else {
+            portal_drag_overlay_.clear();
         }
 
         const bool remote_active = (state_machine_.owner() == ControlOwner::RemoteAndroid);
@@ -1526,7 +1766,8 @@ int DesktopApp::run() {
                         ui::render_transfers_diagnostics_page(
                             devices_, transfers_, diag, log_copy_feedback_,
                             clipboard_has_files_ ? copied_local_files_.size() : 0,
-                            config_.dev_mode, fonts, ui_actions
+                            config_.dev_mode, fonts, ui_actions,
+                            transfer_feedback_, transfer_feedback_is_error_
                         );
                         break;
                     }
@@ -1573,6 +1814,17 @@ int DesktopApp::run() {
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::EndPopup();
+                }
+
+                if (config_.active_page == DesktopPage::Transfers && portal_drag_hover_active_) {
+                    ui::render_transfers_portal_drag_overlay(
+                        ImGui::GetForegroundDrawList(),
+                        vp->Pos,
+                        ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y),
+                        anim_time_sec,
+                        portal_drag_overlay_,
+                        fonts.sans_semibold ? fonts.sans_semibold : ImGui::GetFont()
+                    );
                 }
 
                 ImGui::End();

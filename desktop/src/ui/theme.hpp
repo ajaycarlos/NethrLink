@@ -4,6 +4,8 @@
 #include "nethrlink/workspace.hpp"
 #include "imgui.h"
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -12,7 +14,7 @@ namespace nethrlink::desktop::ui {
 
 inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
-inline constexpr const char* kAppVersion = "11.7.8";
+inline constexpr const char* kAppVersion = "11.8.0";
 
 // Unified 4px / 8px Fluent 2 + Obsidian & Nether Portal spacing & radius tokens
 inline constexpr float kSpace4  = 4.0f;
@@ -93,6 +95,7 @@ struct UiActions {
     std::function<void(const std::string& device_id)> on_paste_copied_files;
     std::function<void(const std::string& device_id, uint32_t transfer_id)> on_cancel_transfer;
     std::function<void(const std::string& local_path)> on_reveal_file;
+    std::function<void(const std::string& device_id, uint32_t transfer_id, const std::string& local_path)> on_delete_received_transfer;
     std::function<void(uint32_t fill_argb, uint32_t border_argb)> on_cursor_style_changed;
     std::function<void()> on_sync_clipboard_now;
     std::function<void()> on_copy_releases_url;
@@ -111,6 +114,32 @@ void shutdown_portal_texture();
 unsigned int portal_texture_id();
 unsigned int brand_logo_texture_id();
 
+struct PortalDragParticle {
+    float x = 0.0f;
+    float y = 0.0f;
+    float vx = 0.0f;
+    float vy = 0.0f;
+    float size = 3.0f;
+    float age = 0.0f;
+    float max_age = 0.6f;
+    uint8_t color_idx = 0; // 0 = white, 1 = lavender, 2 = purple
+    bool alive = false;
+};
+
+struct PortalDragOverlayState {
+    static constexpr size_t kMaxParticles = 40;
+    std::array<PortalDragParticle, kMaxParticles> particles{};
+    size_t next_slot = 0;
+    float last_spawn_time = -1.0f;
+    float last_spawn_x = -1000.0f;
+    float last_spawn_y = -1000.0f;
+    uint32_t rng_state = 0x9E3779B9u;
+
+    void clear() noexcept;
+    void notify_move(float x, float y, float time_sec) noexcept;
+    void update(float dt) noexcept;
+};
+
 void draw_nether_portal_card_bg(
     ImDrawList* dl,
     ImVec2 p0,
@@ -118,6 +147,15 @@ void draw_nether_portal_card_bg(
     float rounding,
     float time_sec,
     bool active_glow
+);
+
+void render_transfers_portal_drag_overlay(
+    ImDrawList* dl,
+    ImVec2 p0,
+    ImVec2 p1,
+    float time_sec,
+    const PortalDragOverlayState& state,
+    ImFont* label_font = nullptr
 );
 
 void render_top_header_bar(
@@ -209,7 +247,9 @@ void render_transfers_diagnostics_page(
     size_t copied_files_count,
     bool dev_mode,
     const UiFonts& fonts,
-    const UiActions& actions
+    const UiActions& actions,
+    const std::string& transfer_feedback = "",
+    bool transfer_feedback_is_error = false
 );
 
 void render_settings_page(

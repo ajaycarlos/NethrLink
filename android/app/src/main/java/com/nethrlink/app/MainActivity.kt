@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -170,7 +171,7 @@ class MainActivity : ComponentActivity() {
             prefs.getString("overlay_fallback_policy", OverlayHostPolicy.OverlayFallbackPolicy.AUTO.prefValue)
         )
         CursorOverlayController.fallbackPolicy = initialOverlayPolicy
-        NethrDiagLog.append("App", "Started NethrLink v11.7.8 (theme=obsidian_portal, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
+        NethrDiagLog.append("App", "Started NethrLink v11.8.0 (theme=obsidian_portal, devMode=$initialDevMode, overlayPolicy=${initialOverlayPolicy.prefValue})")
 
         val openAboutDeviceFn = {
             val deviceInfo = Intent(Settings.ACTION_DEVICE_INFO_SETTINGS).apply {
@@ -323,6 +324,41 @@ class MainActivity : ComponentActivity() {
                         },
                         onRevealFile = { tx ->
                             FileTransferHelper.revealReceivedFile(this@MainActivity, tx.savedUriString, tx.fileName)
+                        },
+                        onDeleteTransfer = { tx ->
+                            Thread {
+                                val result = FileTransferHelper.deleteReceivedFile(
+                                    this@MainActivity,
+                                    tx.savedUriString,
+                                    tx.fileName
+                                )
+                                runOnUiThread {
+                                    when (result) {
+                                        is FileTransferHelper.DeleteFileResult.Deleted -> {
+                                            linkService?.clientManager?.removeTransfer(tx.transferId, tx.direction)
+                                            NethrDiagLog.append("Transfer", "Deleted received file: ${tx.fileName}")
+                                            Toast.makeText(this@MainActivity, "Deleted ${tx.fileName}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        is FileTransferHelper.DeleteFileResult.Missing -> {
+                                            linkService?.clientManager?.removeTransfer(tx.transferId, tx.direction)
+                                            NethrDiagLog.append("Transfer", "Removed missing received entry: ${tx.fileName}")
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Removed entry — ${tx.fileName} was already missing",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        is FileTransferHelper.DeleteFileResult.Failed -> {
+                                            NethrDiagLog.append("Transfer", "Delete failed for ${tx.fileName}: ${result.reason}")
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Could not delete ${tx.fileName}: ${result.reason}",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            }.start()
                         },
                         onClearLogs = {
                             NethrDiagLog.clear()

@@ -890,6 +890,7 @@ internal fun TransfersDiagnosticsPageContent(
     isTallTablet: Boolean,
     onSendFiles: () -> Unit,
     onRevealFile: (FileTransferProgress) -> Unit = {},
+    onDeleteTransfer: (FileTransferProgress) -> Unit = {},
     onClearLogs: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -961,7 +962,13 @@ internal fun TransfersDiagnosticsPageContent(
                 .padding(horizontal = if (isTallTablet) NethrSpace.xl else NethrSpace.lg, vertical = NethrSpace.md),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
-            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
+            FileTransferCard(
+                connected = connectionState.connected,
+                transfers = transfers,
+                onSendFiles = onSendFiles,
+                onRevealFile = onRevealFile,
+                onDeleteTransfer = onDeleteTransfer
+            )
         }
         return
     }
@@ -980,7 +987,13 @@ internal fun TransfersDiagnosticsPageContent(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
             ) {
-                FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
+                FileTransferCard(
+                    connected = connectionState.connected,
+                    transfers = transfers,
+                    onSendFiles = onSendFiles,
+                    onRevealFile = onRevealFile,
+                    onDeleteTransfer = onDeleteTransfer
+                )
             }
             DiagnosticsCard(
                 modifier = Modifier
@@ -996,7 +1009,13 @@ internal fun TransfersDiagnosticsPageContent(
                 .padding(horizontal = NethrSpace.xl, vertical = NethrSpace.lg),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
-            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
+            FileTransferCard(
+                connected = connectionState.connected,
+                transfers = transfers,
+                onSendFiles = onSendFiles,
+                onRevealFile = onRevealFile,
+                onDeleteTransfer = onDeleteTransfer
+            )
             DiagnosticsCard(
                 modifier = Modifier.weight(1f),
                 logBoxModifier = Modifier.weight(1f)
@@ -1010,7 +1029,13 @@ internal fun TransfersDiagnosticsPageContent(
                 .padding(horizontal = NethrSpace.lg, vertical = NethrSpace.md),
             verticalArrangement = Arrangement.spacedBy(NethrSpace.lg)
         ) {
-            FileTransferCard(connected = connectionState.connected, transfers = transfers, onSendFiles = onSendFiles, onRevealFile = onRevealFile)
+            FileTransferCard(
+                connected = connectionState.connected,
+                transfers = transfers,
+                onSendFiles = onSendFiles,
+                onRevealFile = onRevealFile,
+                onDeleteTransfer = onDeleteTransfer
+            )
             DiagnosticsCard()
             Spacer(Modifier.height(NethrSpace.sm))
         }
@@ -2085,7 +2110,8 @@ internal fun FileTransferCard(
     connected: Boolean,
     transfers: List<FileTransferProgress>,
     onSendFiles: () -> Unit,
-    onRevealFile: (FileTransferProgress) -> Unit = {}
+    onRevealFile: (FileTransferProgress) -> Unit = {},
+    onDeleteTransfer: (FileTransferProgress) -> Unit = {}
 ) {
     var filterTab by remember { mutableStateOf(0) } // 0 = All, 1 = Sent, 2 = Received
     val sentList = remember(transfers) { transfers.filter { it.direction == TransferDirection.OUTGOING } }
@@ -2206,7 +2232,8 @@ internal fun FileTransferCard(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 text = tx.fileName,
@@ -2218,6 +2245,20 @@ internal fun FileTransferCard(
                             )
                             Spacer(Modifier.width(NethrSpace.sm))
                             Text(arrow, style = NethrTypography.mono, color = NethrColors.TextMuted)
+                            if (canReveal) {
+                                Spacer(Modifier.width(NethrSpace.xs))
+                                IconButton(
+                                    onClick = { onDeleteTransfer(tx) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete received file",
+                                        tint = NethrColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                         if (!tx.completed && !tx.failed && tx.totalBytes > 0L) {
                             val raw = (tx.bytesTransferred.toFloat() / tx.totalBytes.toFloat()).coerceIn(0f, 1f)

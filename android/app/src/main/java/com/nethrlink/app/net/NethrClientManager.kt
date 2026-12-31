@@ -402,6 +402,12 @@ class NethrClientManager internal constructor(
         }
     }
 
+    fun removeTransfer(transferId: Long, direction: TransferDirection) {
+        _transfers.value = _transfers.value.filterNot {
+            it.transferId == transferId && it.direction == direction
+        }
+    }
+
     fun disconnect() {
         manualDisconnect.set(true)
         val old: ClientSession?

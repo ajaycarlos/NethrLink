@@ -42,6 +42,7 @@ private:
     void poll_clipboard_changes();
     void send_files_to_device(const std::string& device_id, const std::vector<std::string>& paths, uint16_t flags);
     void upsert_transfer_status(const FileTransferStatus& st);
+    void delete_received_transfer(const std::string& device_id, uint32_t transfer_id, const std::string& local_path);
 
     std::string config_file_path() const;
     std::string prefs_file_path() const;
@@ -68,6 +69,12 @@ private:
     TransitionGlowState portal_glow_;
     std::string releases_copy_feedback_;
     std::string log_copy_feedback_;
+    std::string transfer_feedback_;
+    bool transfer_feedback_is_error_ = false;
+    ui::PortalDragOverlayState portal_drag_overlay_;
+    bool portal_drag_hover_active_ = false;
+    float portal_drag_hover_x_ = 0.0f;
+    float portal_drag_hover_y_ = 0.0f;
 
     std::vector<ManagedDevice> devices_;
     std::string selected_screen_id_;

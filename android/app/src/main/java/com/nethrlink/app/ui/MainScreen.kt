@@ -127,6 +127,7 @@ fun MainScreen(
     onDisconnect: () -> Unit,
     onSendFiles: () -> Unit = {},
     onRevealFile: (FileTransferProgress) -> Unit = {},
+    onDeleteTransfer: (FileTransferProgress) -> Unit = {},
     onClearLogs: () -> Unit = {},
     onResetPreferences: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {}
@@ -298,6 +299,7 @@ fun MainScreen(
                             onDisconnect = onDisconnect,
                             onSendFiles = onSendFiles,
                             onRevealFile = onRevealFile,
+                            onDeleteTransfer = onDeleteTransfer,
                             onClearLogs = onClearLogs,
                             onResetPreferences = onResetPreferences,
                             onOpenOnboarding = onOpenOnboarding,
@@ -420,6 +422,7 @@ fun MainScreen(
                         onDisconnect = onDisconnect,
                         onSendFiles = onSendFiles,
                         onRevealFile = onRevealFile,
+                        onDeleteTransfer = onDeleteTransfer,
                         onClearLogs = onClearLogs,
                         onResetPreferences = onResetPreferences,
                         onOpenOnboarding = onOpenOnboarding,
@@ -459,6 +462,7 @@ private fun RenderActivePage(
     onDisconnect: () -> Unit,
     onSendFiles: () -> Unit,
     onRevealFile: (FileTransferProgress) -> Unit,
+    onDeleteTransfer: (FileTransferProgress) -> Unit,
     onClearLogs: () -> Unit,
     onResetPreferences: () -> Unit,
     onOpenOnboarding: () -> Unit,
@@ -505,6 +509,7 @@ private fun RenderActivePage(
             isTallTablet = isTallTablet,
             onSendFiles = onSendFiles,
             onRevealFile = onRevealFile,
+            onDeleteTransfer = onDeleteTransfer,
             onClearLogs = onClearLogs
         )
         NethrPage.INPUT -> InputGesturesPageContent(

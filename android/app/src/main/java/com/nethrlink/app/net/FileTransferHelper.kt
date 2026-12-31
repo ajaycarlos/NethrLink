@@ -161,6 +161,79 @@ object FileTransferHelper {
         return false
     }
 
+    sealed class DeleteFileResult {
+        data object Deleted : DeleteFileResult()
+        data object Missing : DeleteFileResult()
+        data class Failed(val reason: String) : DeleteFileResult()
+    }
+
+    fun deleteReceivedFile(context: Context, savedUriString: String, fileName: String): DeleteFileResult {
+        if (savedUriString.isBlank()) {
+            return DeleteFileResult.Missing
+        }
+        val uri = runCatching { Uri.parse(savedUriString) }.getOrNull()
+            ?: return DeleteFileResult.Failed("Invalid file reference")
+
+        if ("content".equals(uri.scheme, ignoreCase = true)) {
+            return try {
+                val deletedRows = context.contentResolver.delete(uri, null, null)
+                if (deletedRows > 0) {
+                    DeleteFileResult.Deleted
+                } else {
+                    val stillExists = runCatching {
+                        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                    }.getOrDefault(false)
+                    if (!stillExists) {
+                        DeleteFileResult.Missing
+                    } else {
+                        DeleteFileResult.Failed("File is locked or read-only")
+                    }
+                }
+            } catch (se: SecurityException) {
+                DeleteFileResult.Failed(se.message ?: "Permission denied")
+            } catch (t: Throwable) {
+                val msg = t.message.orEmpty()
+                if (msg.contains("No such file", ignoreCase = true) ||
+                    msg.contains("does not exist", ignoreCase = true) ||
+                    msg.contains("ENOENT", ignoreCase = true)
+                ) {
+                    DeleteFileResult.Missing
+                } else {
+                    DeleteFileResult.Failed(msg.ifBlank { "Unable to delete $fileName" })
+                }
+            }
+        }
+
+        if ("file".equals(uri.scheme, ignoreCase = true)) {
+            val rawPath = uri.path
+            if (rawPath.isNullOrBlank()) return DeleteFileResult.Missing
+            val blockedRoots = listOfNotNull(
+                context.dataDir?.absolutePath,
+                context.filesDir?.absolutePath,
+                context.cacheDir?.absolutePath
+            )
+            if (isPathInsideRoots(rawPath, blockedRoots)) {
+                return DeleteFileResult.Failed("Refused to delete internal app file")
+            }
+            val target = File(rawPath)
+            if (!target.exists()) return DeleteFileResult.Missing
+            if (runCatching { Files.isSymbolicLink(target.toPath()) }.getOrDefault(false) || !target.isFile) {
+                return DeleteFileResult.Failed("Target is not a regular file")
+            }
+            return try {
+                if (target.delete()) {
+                    DeleteFileResult.Deleted
+                } else {
+                    DeleteFileResult.Failed("File is locked or permission denied")
+                }
+            } catch (t: Throwable) {
+                DeleteFileResult.Failed(t.message ?: "Unable to delete $fileName")
+            }
+        }
+
+        return DeleteFileResult.Failed("Unsupported file URI scheme")
+    }
+
     internal fun isPathInsideRoots(candidatePath: String, blockedRoots: Iterable<String>): Boolean {
         val resolved = runCatching { File(candidatePath).canonicalPath }.getOrNull() ?: return true
         return blockedRoots.any { root ->

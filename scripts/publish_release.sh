@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-VERSION="${1:-11.7.8}"
+VERSION="${1:-11.8.0}"
 TAG="v${VERSION}"
 DIST_DIR="${ROOT_DIR}/dist"
 
@@ -43,10 +43,9 @@ cat > "$NOTES_FILE" <<'EOF'
 ## NethrLink v__VERSION__
 
 ### Highlights
-- **Layered Editable SVG Brand Mark & Desktop Header Fix:** Master SVGs now use explicit `viewBox="0 0 512 512"` and separate movable `<g>` layers (`layer-background`, `layer-aura`, `layer-frame`, `layer-portal`, `layer-cursor`). Desktop renders the canonical mark via an OpenGL texture inside the vertically centered header slot.
-- **Clean `Connect` Button & Disabled Host Controls:** Removed leading icon from `Connect` buttons for clean centered text. `Snap to PC` and `Reclaim Control` are disabled and blacked out across Desktop UI and system tray whenever control is on the host PC, re-enabling automatically during remote handoff.
-- **Default White Cursor (Xiaomi Force-Dark Fix) & LWW Color Sync:** Disabled Android/MIUI Force Dark inversion on the cursor overlay so Xiaomi `M2006C3LII` renders crisp `#FFFFFF` fill + `#000000` border. Added cross-platform `CursorStyle` (`0x17`) sync using monotonic revision + origin tie-break + scope, with a dedicated Android **Cursor** page (tablet rail + Input/Settings link) and inline Desktop **Workspace** color controls.
-- **Transfers Split, Native Reveal & File Clipboard Guardrails:** Separated Transfers into `All / Sent / Received` with byte/count accounting; click (Android) or double-click (Desktop) received items to reveal them in the native file manager. Hardened bidirectional file copy-paste with 512 MiB size cap, symlink/traversal/reserved-name guards, executable MIME/extension warnings, strict chunk-bounds checks, atomic staging + SHA-256 verification, and echo suppression.
+- **Desktop Portal Drag-Hover Overlay (Transfers):** Dragging files from the native file manager over the NethrLink Desktop window while on the **Transfers** page now displays a lightweight animated Nether Portal violet overlay reusing the existing 32x32 pixelated portal texture, with bounded white/lavender/purple pixel particles that clear immediately on drop, leave, or cancel.
+- **Monochrome Delete Button on Received Files (Android & Desktop):** Added a compact neutral monochrome trash icon button on the right side of received transfer rows (no red fill or colored background) that removes the transfer entry and deletes the local file safely with clear error feedback if missing or locked, without affecting tap/double-click reveal.
+- **Desktop Header, Host Controls & Transfers Polish:** Preserved all existing input/scroll/gesture helpers, notification teardown, overlay lifecycle, layered SVG branding, LWW cursor color sync, and strict 6-asset release packaging.
 
 ### Downloads
 - **Linux:** `nethrlink___VERSION___amd64.deb`, `NethrLink-__VERSION__-linux-x86_64.tar.gz`, `NethrLink-x86_64.AppImage`
