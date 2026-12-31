@@ -27,6 +27,20 @@ nethrlink/
 └── tests/       # Catch2/CTest unit tests for core/desktop + Android JVM unit tests
 ```
 
+## Compatibility & Tested Platforms
+
+| OS / Platform | Architecture | Status | Tested / Notes |
+| :--- | :--- | :--- | :--- |
+| **Linux (Mint / Ubuntu / Debian-based)** | `x86_64` (`amd64`) | **Supported** | Tested on Linux Mint (X11/GTK + [`adb`](#1-prepare-your-pc-adb--usb-drivers)); `.deb`, `.AppImage`, `.tar.gz` |
+| **Linux (Fedora / Arch / other desktop distros)** | `x86_64` (`amd64`) | **Expected to work** | Requires X11/GTK/AppIndicator libs, `udev` rules, and [`adb`](#1-prepare-your-pc-adb--usb-drivers) |
+| **Linux (ARM / 32-bit / Wayland-only)** | `arm64` / `x86` | **Unsupported** | No official build or Wayland-native input hook |
+| **Windows 10 (22H2)** | `x64` (`amd64`) | **Supported** | Minimum Windows target; cross-compiled via MinGW (VM smoke test pending) |
+| **Windows 11** | `x64` (`amd64`) | **Supported (expected)** | Shares `x64` Win32/UCRT stack; check SmartScreen & DPI scaling |
+| **Windows 10 (32-bit)** | `x86` | **Untested / Unsupported** | Not verified; no official support |
+| **Windows 11 (32-bit)** | `x86` | **N/A** | 32-bit Windows 11 does not exist |
+| **Windows 7 / 8.1** | Any | **Unsupported** | End-of-life; modern `adb` and runtime APIs unsupported |
+| **Android** | `arm64` / `arm` | **Supported** | Tested on Samsung `SM-X115` & Xiaomi `M2006C3LII` ([USB/ADB](#2-enable-usb-debugging-on-android)) |
+
 ## Setup Guide
 
 ### 1. Prepare Your PC (ADB & USB Drivers)
