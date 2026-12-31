@@ -109,3 +109,12 @@ Runs Android JVM unit tests and produces `NethrLink-v11.9.0.apk` and `app-releas
 ## Privacy Policy
 
 NethrLink operates exclusively over a wired USB/ADB connection with zero cloud relays, ads, or analytics. See [PRIVACY.md](PRIVACY.md) for complete permission and local-data disclosures.
+
+## Open Source & License
+
+NethrLink is copyright © 2026 `ajaycarlos` and licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**.
+
+- [LICENSE](LICENSE) — Full GPL-3.0 license text
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Dependency licenses, bundled OFL-1.1 fonts, and asset provenance notes
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Local build steps, repro-required issue rules, and PR checklist
+- [PRIVACY.md](PRIVACY.md) — Permission disclosures and wired-only local-first policy

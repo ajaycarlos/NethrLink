@@ -1,0 +1,55 @@
+name: Feature Request
+description: Propose a new feature or improvement for NethrLink
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        NethrLink is a **wired-only USB/ADB**, local-first utility with zero cloud relays, ads, or analytics.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Desktop (Linux / Windows)
+        - Android Companion
+        - Core Engine / Protocol
+        - Packaging / Documentation
+        - Cross-Platform (Desktop + Android)
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Statement
+      description: What workflow or limitation does this solve?
+      placeholder: "When using NethrLink with ..., it is difficult to ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, UI, or protocol change you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered (Optional)
+      description: Any workarounds or alternative designs you considered.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Project Constraints
+      options:
+        - label: Compatible with wired-only USB/ADB transport and local-first privacy ([PRIVACY.md](PRIVACY.md))
+          required: true

@@ -96,7 +96,7 @@ TEST_CASE("InputStateMachine respects live Active Portal Edges toggles and local
         .active_edges = Edge::Left | Edge::Top | Edge::Bottom // Right disabled initially
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "samsung SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "samsung SM-X115", .is_pc = false,
         .transport = TransportType::UsbAdb,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5,
         .active_edges = Edge::All
@@ -114,12 +114,12 @@ TEST_CASE("InputStateMachine respects live Active Portal Edges toggles and local
     ws.find_screen("pc-0")->active_edges = ws.find_screen("pc-0")->active_edges | Edge::Right;
     auto enter = sm.on_local_pointer_abs("pc-0", 1925.0, 300.0);
     REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
-    REQUIRE(sm.active_screen_id() == "adb:R8YXC0HH24J");
+    REQUIRE(sm.active_screen_id() == "adb:TEST-TABLET-1");
 
     bool saw_switch = false;
     for (const auto& a : enter) {
         if (a.type == InputAction::Type::SwitchTarget &&
-            a.target_device_id == "adb:R8YXC0HH24J" &&
+            a.target_device_id == "adb:TEST-TABLET-1" &&
             a.crossed_edge == Edge::Right) {
             saw_switch = true;
         }
@@ -133,7 +133,7 @@ TEST_CASE("InputStateMachine respects live Active Portal Edges toggles and local
     bool saw_release_on_leave = false;
     bool saw_return_switch = false;
     for (const auto& a : leave) {
-        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "adb:R8YXC0HH24J") {
+        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "adb:TEST-TABLET-1") {
             saw_release_on_leave = true;
         }
         if (a.type == InputAction::Type::SwitchTarget && a.target_device_id.empty()) {
@@ -151,7 +151,7 @@ TEST_CASE("InputStateMachine tracks remote pointer movement and emits ReleaseAll
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
     });
 
@@ -178,7 +178,7 @@ TEST_CASE("InputStateMachine tracks remote pointer movement and emits ReleaseAll
     bool saw_release = false;
     bool saw_panic = false;
     for (const auto& a : panic) {
-        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "adb:R8YXC0HH24J") {
+        if (a.type == InputAction::Type::ReleaseAll && a.target_device_id == "adb:TEST-TABLET-1") {
             saw_release = true;
         }
         if (a.type == InputAction::Type::PanicReclaim) {
@@ -196,7 +196,7 @@ TEST_CASE("InputStateMachine tracks Ctrl, Alt, Super modifier chords accurately 
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
     });
 
@@ -248,7 +248,7 @@ TEST_CASE("InputStateMachine preserves canonical horizontal and vertical scroll 
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
     });
 
@@ -293,7 +293,7 @@ TEST_CASE("InputStateMachine accumulates sub-unit fractional scroll deltas witho
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
     });
 
@@ -327,7 +327,7 @@ TEST_CASE("InputStateMachine distinguishes discrete wheel notches from smooth to
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
     });
 
@@ -354,7 +354,7 @@ TEST_CASE("InputStateMachine forwards text keys, Shift+Enter, Space, and Backspa
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.5
     });
 
@@ -394,7 +394,7 @@ TEST_CASE("InputStateMachine tracks direct fractional cursor coordinates across 
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
     });
 
@@ -429,7 +429,7 @@ TEST_CASE("InputStateMachine clears horizontal and vertical scroll remainders in
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
     });
 
@@ -455,7 +455,7 @@ TEST_CASE("InputStateMachine supports 1-3px micro-tracking, live drag, right/mid
         .x = 0.0, .y = 0.0, .width_px = 1920, .height_px = 1080
     });
     ws.upsert_screen(ScreenNode{
-        .id = "adb:R8YXC0HH24J", .name = "SM-X115", .is_pc = false,
+        .id = "adb:TEST-TABLET-1", .name = "SM-X115", .is_pc = false,
         .x = 1920.0, .y = 0.0, .width_px = 800, .height_px = 1340, .dpi_scale = 1.33125
     });
 
@@ -466,7 +466,7 @@ TEST_CASE("InputStateMachine supports 1-3px micro-tracking, live drag, right/mid
     for (int cycle = 0; cycle < 10; ++cycle) {
         auto enter = sm.on_local_pointer_abs("pc-0", 1926.0, 400.0 + cycle);
         REQUIRE(sm.owner() == ControlOwner::RemoteAndroid);
-        REQUIRE(sm.active_screen_id() == "adb:R8YXC0HH24J");
+        REQUIRE(sm.active_screen_id() == "adb:TEST-TABLET-1");
         REQUIRE(enter.size() == 2);
         REQUIRE(enter[1].reliable);
 

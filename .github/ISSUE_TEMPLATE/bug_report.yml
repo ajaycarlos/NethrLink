@@ -1,0 +1,95 @@
+name: Bug Report
+description: Report a reproducible bug in NethrLink Desktop or Android
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please fill out **all required fields**, including **numbered steps to reproduce** and logs. Reports missing reproduction steps cannot be triaged effectively.
+
+  - type: input
+    id: version
+    attributes:
+      label: NethrLink Version
+      description: Version shown in Desktop About and/or Android About (e.g. `11.9.0` / `versionCode 27`).
+      placeholder: "Desktop: 11.9.0 | Android: 11.9.0 (27)"
+    validations:
+      required: true
+
+  - type: input
+    id: os_device
+    attributes:
+      label: OS & Device Model
+      description: Host PC OS/version (and desktop environment if Linux) plus Android version, OEM skin, and device model.
+      placeholder: "PC: Ubuntu 24.04 (X11/GNOME) | Android: Android 14 (One UI 6.1), Samsung SM-X115"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: usb_adb_mode
+    attributes:
+      label: USB / ADB Mode
+      description: Select how the device is connected and whether the optional ADB input daemon is active.
+      options:
+        - "USB Debugging + ADB Forward (Accessibility Service only)"
+        - "USB Debugging + ADB Forward + NethrInputDaemon active"
+        - "Multiple USB-connected Android devices simultaneously"
+        - "Device unauthorized / offline / not detected by adb"
+        - "Desktop-only issue (no Android device attached)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: Steps to Reproduce (Numbered)
+      description: Provide exact numbered steps someone else can follow from a clean launch to trigger the issue.
+      placeholder: |
+        1. Launch NethrLink Desktop and connect Android over USB.
+        2. Click Connect beside the device.
+        3. ...
+        4. Observe the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_behavior
+    attributes:
+      label: Expected Behavior
+      description: Describe what should have happened.
+      placeholder: "Cursor/scroll/transfer should..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual_behavior
+    attributes:
+      label: Actual Behavior
+      description: Describe what actually happened (include frequency, e.g., always / intermittent).
+      placeholder: "Instead, ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs & Diagnostics
+      description: |
+        Paste relevant output from:
+        - `adb devices`
+        - Desktop: `nethrlink --verbose` or `startup.log` (`~/.config/nethrlink/` or `%APPDATA%\NethrLink\`)
+        - Android: **Transfers & Diagnostics → Copy Logs**
+        *(Please redact personal file names or device serials if desired.)*
+      render: text
+      placeholder: "Paste adb devices output and relevant Desktop/Android logs here..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra_context
+    attributes:
+      label: Additional Context (Optional)
+      description: Screenshots, screen recordings, display arrangement, or recent changes.
+    validations:
+      required: false

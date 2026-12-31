@@ -80,3 +80,6 @@ desktop.ini
 
 # Tooling cache
 .tools/
+
+# Local test & scratch artifacts
+test_artifacts/
