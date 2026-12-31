@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.nethrlink.app.R
 import com.nethrlink.app.net.ConnectionUiState
 import com.nethrlink.app.net.FileTransferProgress
+import com.nethrlink.app.net.TransferHistoryEntry
 import com.nethrlink.app.overlay.OverlayHostPolicy
 import com.nethrlink.app.proto.NethrProto
 
@@ -106,6 +107,7 @@ private fun resolveAndroidLiveStatus(connectionState: ConnectionUiState): LiveAn
 fun MainScreen(
     connectionState: ConnectionUiState,
     transfers: List<FileTransferProgress> = emptyList(),
+    transferHistory: List<TransferHistoryEntry> = emptyList(),
     diagLogs: List<String> = emptyList(),
     setupChecklistState: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean = false,
@@ -127,7 +129,9 @@ fun MainScreen(
     onDisconnect: () -> Unit,
     onSendFiles: () -> Unit = {},
     onRevealFile: (FileTransferProgress) -> Unit = {},
+    onOpenFile: (FileTransferProgress) -> Unit = {},
     onDeleteTransfer: (FileTransferProgress) -> Unit = {},
+    onClearTransferHistory: () -> Unit = {},
     onClearLogs: () -> Unit = {},
     onResetPreferences: () -> Unit = {},
     onOpenOnboarding: () -> Unit = {}
@@ -277,6 +281,7 @@ fun MainScreen(
                             page = currentPage,
                             connectionState = connectionState,
                             transfers = transfers,
+                            transferHistory = transferHistory,
                             diagLogs = diagLogs,
                             setupChecklistState = setupChecklistState,
                             accessibilityEnabledInSettings = accessibilityEnabledInSettings,
@@ -299,7 +304,9 @@ fun MainScreen(
                             onDisconnect = onDisconnect,
                             onSendFiles = onSendFiles,
                             onRevealFile = onRevealFile,
+                            onOpenFile = onOpenFile,
                             onDeleteTransfer = onDeleteTransfer,
+                            onClearTransferHistory = onClearTransferHistory,
                             onClearLogs = onClearLogs,
                             onResetPreferences = onResetPreferences,
                             onOpenOnboarding = onOpenOnboarding,
@@ -400,6 +407,7 @@ fun MainScreen(
                         page = currentPage,
                         connectionState = connectionState,
                         transfers = transfers,
+                        transferHistory = transferHistory,
                         diagLogs = diagLogs,
                         setupChecklistState = setupChecklistState,
                         accessibilityEnabledInSettings = accessibilityEnabledInSettings,
@@ -422,7 +430,9 @@ fun MainScreen(
                         onDisconnect = onDisconnect,
                         onSendFiles = onSendFiles,
                         onRevealFile = onRevealFile,
+                        onOpenFile = onOpenFile,
                         onDeleteTransfer = onDeleteTransfer,
+                        onClearTransferHistory = onClearTransferHistory,
                         onClearLogs = onClearLogs,
                         onResetPreferences = onResetPreferences,
                         onOpenOnboarding = onOpenOnboarding,
@@ -440,6 +450,7 @@ private fun RenderActivePage(
     page: NethrPage,
     connectionState: ConnectionUiState,
     transfers: List<FileTransferProgress>,
+    transferHistory: List<TransferHistoryEntry>,
     diagLogs: List<String>,
     setupChecklistState: SetupChecklistState,
     accessibilityEnabledInSettings: Boolean,
@@ -462,7 +473,9 @@ private fun RenderActivePage(
     onDisconnect: () -> Unit,
     onSendFiles: () -> Unit,
     onRevealFile: (FileTransferProgress) -> Unit,
+    onOpenFile: (FileTransferProgress) -> Unit,
     onDeleteTransfer: (FileTransferProgress) -> Unit,
+    onClearTransferHistory: () -> Unit,
     onClearLogs: () -> Unit,
     onResetPreferences: () -> Unit,
     onOpenOnboarding: () -> Unit,
@@ -501,6 +514,7 @@ private fun RenderActivePage(
         NethrPage.TRANSFERS -> TransfersDiagnosticsPageContent(
             connectionState = connectionState,
             transfers = transfers,
+            transferHistory = transferHistory,
             diagLogs = diagLogs,
             hasOverlayPermission = setupChecklistState.overlayGranted,
             hasAccessibilityPermission = setupChecklistState.accessibilityEnabled,
@@ -509,7 +523,9 @@ private fun RenderActivePage(
             isTallTablet = isTallTablet,
             onSendFiles = onSendFiles,
             onRevealFile = onRevealFile,
+            onOpenFile = onOpenFile,
             onDeleteTransfer = onDeleteTransfer,
+            onClearTransferHistory = onClearTransferHistory,
             onClearLogs = onClearLogs
         )
         NethrPage.INPUT -> InputGesturesPageContent(

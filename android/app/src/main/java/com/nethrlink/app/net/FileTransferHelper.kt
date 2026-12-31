@@ -11,6 +11,8 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import com.nethrlink.app.proto.NethrProto
 import java.io.File
 import java.io.FileOutputStream
@@ -34,7 +36,9 @@ data class FileTransferProgress(
     val completed: Boolean = false,
     val failed: Boolean = false,
     val message: String = "",
-    val savedUriString: String = ""
+    val savedUriString: String = "",
+    val timestampMs: Long = System.currentTimeMillis(),
+    val peerName: String = ""
 )
 
 data class OutgoingFileSource(
@@ -111,6 +115,107 @@ object FileTransferHelper {
             }
         }
         return out
+    }
+
+    internal fun guessMimeTypeFromName(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
+        if (ext.isEmpty()) return "*/*"
+        val known = when (ext) {
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            "svg" -> "image/svg+xml"
+            "mp4" -> "video/mp4"
+            "mkv" -> "video/x-matroska"
+            "webm" -> "video/webm"
+            "mov" -> "video/quicktime"
+            "avi" -> "video/x-msvideo"
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "ogg" -> "audio/ogg"
+            "flac" -> "audio/flac"
+            "m4a" -> "audio/mp4"
+            "pdf" -> "application/pdf"
+            "txt", "log", "md", "csv" -> "text/plain"
+            "json" -> "application/json"
+            "zip" -> "application/zip"
+            "doc" -> "application/msword"
+            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xls" -> "application/vnd.ms-excel"
+            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "ppt" -> "application/vnd.ms-powerpoint"
+            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            else -> null
+        }
+        return known ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+    }
+
+    fun openReceivedFile(context: Context, savedUriString: String, fileName: String): Boolean {
+        if (savedUriString.isBlank()) {
+            return revealReceivedFile(context, savedUriString, fileName)
+        }
+        val parsed = runCatching { Uri.parse(savedUriString) }.getOrNull() ?: return false
+        val openUri: Uri = if ("file".equals(parsed.scheme, ignoreCase = true)) {
+            val rawPath = parsed.path ?: return false
+            val blockedRoots = listOfNotNull(
+                context.dataDir?.absolutePath,
+                context.filesDir?.absolutePath,
+                context.cacheDir?.absolutePath
+            )
+            if (isPathInsideRoots(rawPath, blockedRoots)) return false
+            val f = File(rawPath)
+            if (!f.exists() || !f.isFile || runCatching { Files.isSymbolicLink(f.toPath()) }.getOrDefault(false)) {
+                return false
+            }
+            runCatching {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+            }.getOrNull() ?: return false
+        } else if ("content".equals(parsed.scheme, ignoreCase = true)) {
+            parsed
+        } else {
+            return false
+        }
+
+        val resolverMime = runCatching { context.contentResolver.getType(openUri) }.getOrNull()
+        val mimeType = if (!resolverMime.isNullOrBlank() && resolverMime != "application/octet-stream") {
+            resolverMime
+        } else {
+            guessMimeTypeFromName(fileName)
+        }
+
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(openUri, mimeType)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooserTitle = when {
+            mimeType.startsWith("image/") -> "Open image"
+            mimeType.startsWith("video/") -> "Open video"
+            mimeType.startsWith("audio/") -> "Play audio"
+            else -> "Open with"
+        }
+        val launched = runCatching {
+            val chooser = Intent.createChooser(viewIntent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
+        if (launched) return true
+
+        // Fallback to wildcard chooser for unknown MIME types
+        return runCatching {
+            val fallback = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(openUri, "*/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(fallback, "Open with").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
+        }.getOrDefault(false)
     }
 
     fun revealReceivedFile(context: Context, savedUriString: String, fileName: String): Boolean {

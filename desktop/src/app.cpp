@@ -159,6 +159,36 @@ bool x11_pointer_button_down(Display* dpy, Window root) {
 }
 #endif
 
+void open_file_native(const std::string& raw_path) {
+    if (raw_path.empty()) return;
+    std::error_code ec;
+    fs::path p = fs::absolute(fs::path(raw_path), ec);
+    if (ec) return;
+    if (fs::is_symlink(p, ec) || !fs::is_regular_file(p, ec)) return;
+#ifdef _WIN32
+    std::string ps = p.string();
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, ps.c_str(), -1, nullptr, 0);
+    if (wlen > 0) {
+        std::wstring wp(static_cast<size_t>(wlen), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, ps.c_str(), -1, wp.data(), wlen);
+        ShellExecuteW(nullptr, L"open", wp.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
+#else
+    // Direct execvp invocation — zero shell injection risk.
+    spawn_wait_ok("xdg-open", {p.string()});
+#endif
+}
+
+std::string sanitize_tsv_field(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in) {
+        if (c == '\t' || c == '\r' || c == '\n') out.push_back(' ');
+        else out.push_back(c);
+    }
+    return out;
+}
+
 void reveal_file_native(const std::string& raw_path) {
     if (raw_path.empty()) return;
     std::error_code ec;
@@ -299,6 +329,90 @@ std::string DesktopApp::prefs_file_path() const {
     std::error_code ec;
     fs::create_directories(dir, ec);
     return (dir / "config.cfg").string();
+}
+
+std::string DesktopApp::history_file_path() const {
+#ifdef _WIN32
+    const char* appdata = std::getenv("APPDATA");
+    fs::path dir = appdata ? (fs::path(appdata) / "NethrLink") : fs::current_path();
+#else
+    const char* home = std::getenv("HOME");
+    fs::path dir = home ? (fs::path(home) / ".config" / "nethrlink") : fs::current_path();
+#endif
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    return (dir / "transfer_history.tsv").string();
+}
+
+void DesktopApp::save_transfer_history() const {
+    std::ofstream ofs(history_file_path(), std::ios::trunc);
+    if (!ofs) return;
+    for (const auto& h : transfer_history_) {
+        ofs << h.timestamp_ms << '\t'
+            << (h.direction == FileTransferDirection::Outgoing ? 'S' : 'R') << '\t'
+            << sanitize_tsv_field(h.device_name) << '\t'
+            << sanitize_tsv_field(h.file_name) << '\t'
+            << h.total_bytes << '\t'
+            << (h.completed ? 1 : 0) << '\t'
+            << sanitize_tsv_field(h.local_path) << '\n';
+    }
+}
+
+void DesktopApp::load_transfer_history() {
+    transfer_history_.clear();
+    std::ifstream ifs(history_file_path());
+    if (!ifs) return;
+    std::string line;
+    while (std::getline(ifs, line) && transfer_history_.size() < 200) {
+        if (line.empty()) continue;
+        std::vector<std::string> cols;
+        size_t start = 0;
+        while (start <= line.size()) {
+            size_t tab = line.find('\t', start);
+            if (tab == std::string::npos) {
+                cols.push_back(line.substr(start));
+                break;
+            }
+            cols.push_back(line.substr(start, tab - start));
+            start = tab + 1;
+        }
+        if (cols.size() < 6) continue;
+        TransferHistoryEntry entry;
+        try {
+            entry.timestamp_ms = static_cast<uint64_t>(std::stoull(cols[0]));
+            entry.direction = (cols[1] == "R") ? FileTransferDirection::Incoming : FileTransferDirection::Outgoing;
+            entry.device_name = cols[2];
+            entry.file_name = cols[3];
+            entry.total_bytes = static_cast<uint64_t>(std::stoull(cols[4]));
+            entry.completed = (cols[5] == "1");
+            if (cols.size() >= 7) entry.local_path = cols[6];
+            transfer_history_.push_back(std::move(entry));
+        } catch (...) {
+        }
+    }
+}
+
+void DesktopApp::record_transfer_history(const FileTransferStatus& st) {
+    if (!st.completed && !st.failed) return;
+    TransferHistoryEntry entry{
+        .timestamp_ms = st.timestamp_ms > 0 ? st.timestamp_ms : now_epoch_ms(),
+        .direction = st.direction,
+        .device_name = st.device_name.empty() ? st.device_id : st.device_name,
+        .file_name = st.file_name,
+        .total_bytes = st.total_bytes > 0 ? st.total_bytes : st.bytes_transferred,
+        .completed = st.completed,
+        .local_path = st.local_path
+    };
+    transfer_history_.insert(transfer_history_.begin(), std::move(entry));
+    if (transfer_history_.size() > 200) {
+        transfer_history_.resize(200);
+    }
+    save_transfer_history();
+}
+
+void DesktopApp::clear_transfer_history() {
+    transfer_history_.clear();
+    save_transfer_history();
 }
 
 void DesktopApp::save_prefs() {
@@ -456,15 +570,26 @@ void DesktopApp::update_tray_indicator() {
 }
 
 void DesktopApp::upsert_transfer_status(const FileTransferStatus& st) {
+    FileTransferStatus copy = st;
+    if (copy.timestamp_ms == 0) copy.timestamp_ms = now_epoch_ms();
+    bool was_terminal = false;
+    bool updated_existing = false;
     for (auto& existing : transfers_) {
-        if (existing.transfer_id == st.transfer_id && existing.direction == st.direction && existing.device_id == st.device_id) {
-            existing = st;
-            return;
+        if (existing.transfer_id == copy.transfer_id && existing.direction == copy.direction && existing.device_id == copy.device_id) {
+            was_terminal = existing.completed || existing.failed;
+            existing = copy;
+            updated_existing = true;
+            break;
         }
     }
-    transfers_.insert(transfers_.begin(), st);
-    if (transfers_.size() > 48) {
-        transfers_.resize(48);
+    if (!updated_existing) {
+        transfers_.insert(transfers_.begin(), copy);
+        if (transfers_.size() > 48) {
+            transfers_.resize(48);
+        }
+    }
+    if ((copy.completed || copy.failed) && !was_terminal) {
+        record_transfer_history(copy);
     }
 }
 
@@ -1002,6 +1127,7 @@ int DesktopApp::run() {
     }
 
     load_prefs();
+    load_transfer_history();
     if (!config_.onboarding_completed && !config_.start_minimized) {
         config_.show_onboarding_modal = true;
     }
@@ -1440,8 +1566,16 @@ int DesktopApp::run() {
             reveal_file_native(local_path);
         });
     };
+    ui_actions.on_open_file = [this](const std::string& local_path) {
+        launch_bg_worker([local_path]() {
+            open_file_native(local_path);
+        });
+    };
     ui_actions.on_delete_received_transfer = [this](const std::string& did, uint32_t tid, const std::string& local_path) {
         delete_received_transfer(did, tid, local_path);
+    };
+    ui_actions.on_clear_transfer_history = [this]() {
+        clear_transfer_history();
     };
     ui_actions.on_cursor_style_changed = [this](uint32_t fill_argb, uint32_t border_argb) {
         const uint64_t next_rev = std::max<uint64_t>(now_epoch_ms(), config_.cursor_style_rev + 1);
@@ -1569,13 +1703,21 @@ int DesktopApp::run() {
                             SDL_GetWindowPosition(window, &wx, &wy);
                             portal_drag_hover_x_ = static_cast<float>(root_x - wx);
                             portal_drag_hover_y_ = static_cast<float>(root_y - wy);
+                            portal_drag_has_pos_ = true;
                             portal_drag_hover_active_ = true;
                             if (config_.active_page == DesktopPage::Transfers) {
                                 const float tsec = static_cast<float>(SDL_GetTicks64()) * 0.001f;
                                 portal_drag_overlay_.notify_move(portal_drag_hover_x_, portal_drag_hover_y_, tsec);
                             }
                         }
-                    } else if (mtype == xdnd_state.xdnd_leave || mtype == xdnd_state.xdnd_drop) {
+                    } else if (mtype == xdnd_state.xdnd_leave) {
+                        xdnd_state.active_source = 0;
+                        xdnd_state.has_file_uri = false;
+                        portal_drag_hover_active_ = false;
+                        portal_drag_has_pos_ = false;
+                        portal_drag_overlay_.clear();
+                    } else if (mtype == xdnd_state.xdnd_drop) {
+                        // Capture exact Xdnd drop coordinates before SDL_DROPCOMPLETE arrives.
                         xdnd_state.active_source = 0;
                         xdnd_state.has_file_uri = false;
                         portal_drag_hover_active_ = false;
@@ -1601,35 +1743,71 @@ int DesktopApp::run() {
                 os_file_drag_active_ = false;
                 portal_drag_hover_active_ = false;
                 portal_drag_overlay_.clear();
+                const bool had_drag_pos = portal_drag_has_pos_;
+                const float last_dx = portal_drag_hover_x_;
+                const float last_dy = portal_drag_hover_y_;
+                portal_drag_has_pos_ = false;
                 if (!pending_drop_files_.empty()) {
                     int mx = 0, my = 0;
                     SDL_GetMouseState(&mx, &my);
-                    std::string target_id;
-                    for (const auto& hb : tile_hitboxes_) {
-                        if (!hb.is_pc && hb.connected &&
-                            mx >= hb.r0.x && mx <= hb.r1.x &&
-                            my >= hb.r0.y && my <= hb.r1.y) {
-                            target_id = hb.screen_id;
-                            break;
+                    const float drop_x = had_drag_pos ? last_dx : static_cast<float>(mx);
+                    const float drop_y = had_drag_pos ? last_dy : static_cast<float>(my);
+
+                    std::vector<ui::TransfersDropTarget> connected_targets;
+                    for (const auto& d : devices_) {
+                        if (d.connected) {
+                            connected_targets.push_back(ui::TransfersDropTarget{d.id, d.name});
                         }
                     }
-                    if (target_id.empty()) {
-                        std::vector<std::string> connected_ids;
-                        for (const auto& d : devices_) {
-                            if (d.connected) connected_ids.push_back(d.id);
-                        }
-                        if (connected_ids.size() == 1) {
-                            target_id = connected_ids.front();
-                        } else if (connected_ids.size() > 1) {
-                            if (std::find(connected_ids.begin(), connected_ids.end(), selected_screen_id_) != connected_ids.end()) {
-                                target_id = selected_screen_id_;
+
+                    bool send_to_all = false;
+                    std::string target_id;
+
+                    if (config_.active_page == DesktopPage::Transfers) {
+                        int win_w = 0, win_h = 0;
+                        SDL_GetWindowSize(window, &win_w, &win_h);
+                        const ui::TransfersDropLayout layout = ui::build_transfers_drop_layout(
+                            ImVec2(0.0f, 0.0f),
+                            ImVec2(static_cast<float>(win_w), static_cast<float>(win_h)),
+                            connected_targets
+                        );
+                        const ui::TransfersDropHit hit = layout.hit_test(drop_x, drop_y);
+                        if (hit.matched) {
+                            if (hit.send_to_all) {
+                                send_to_all = true;
                             } else {
-                                modal_drop_files_ = pending_drop_files_;
-                                drop_target_modal_open_ = true;
+                                target_id = hit.device_id;
+                            }
+                        }
+                    } else {
+                        for (const auto& hb : tile_hitboxes_) {
+                            if (!hb.is_pc && hb.connected &&
+                                drop_x >= hb.r0.x && drop_x <= hb.r1.x &&
+                                drop_y >= hb.r0.y && drop_y <= hb.r1.y) {
+                                target_id = hb.screen_id;
+                                break;
                             }
                         }
                     }
-                    if (!target_id.empty()) {
+
+                    if (!send_to_all && target_id.empty()) {
+                        if (connected_targets.size() == 1) {
+                            target_id = connected_targets.front().device_id;
+                        } else if (connected_targets.size() > 1) {
+                            // Never silently default to the first-connected device; prompt explicitly.
+                            modal_drop_files_ = pending_drop_files_;
+                            drop_target_modal_open_ = true;
+                        }
+                    }
+
+                    if (send_to_all) {
+                        for (const auto& t : connected_targets) {
+                            log_verbose("Drop Send-to-All -> %s (%s), %zu file(s)", t.device_name.c_str(), t.device_id.c_str(), pending_drop_files_.size());
+                            send_files_to_device(t.device_id, pending_drop_files_, 0x02);
+                        }
+                    } else if (!target_id.empty()) {
+                        log_verbose("Drop target resolved -> %s (pos=(%.0f,%.0f) xdnd=%d), %zu file(s)",
+                                    target_id.c_str(), drop_x, drop_y, had_drag_pos ? 1 : 0, pending_drop_files_.size());
                         send_files_to_device(target_id, pending_drop_files_, 0x02);
                     }
                     pending_drop_files_.clear();
@@ -1767,7 +1945,8 @@ int DesktopApp::run() {
                             devices_, transfers_, diag, log_copy_feedback_,
                             clipboard_has_files_ ? copied_local_files_.size() : 0,
                             config_.dev_mode, fonts, ui_actions,
-                            transfer_feedback_, transfer_feedback_is_error_
+                            transfer_feedback_, transfer_feedback_is_error_,
+                            transfer_history_
                         );
                         break;
                     }
@@ -1799,16 +1978,28 @@ int DesktopApp::run() {
                 }
                 if (ImGui::BeginPopupModal("Send Dropped Files", &drop_target_modal_open_, ImGuiWindowFlags_AlwaysAutoResize)) {
                     ImGui::Text("Select target device for %zu file(s):", modal_drop_files_.size());
+                    size_t modal_conn = 0;
                     for (const auto& d : devices_) {
                         if (!d.connected) continue;
-                        if (ImGui::Button(d.name.c_str(), ImVec2(240, 0))) {
+                        ++modal_conn;
+                        if (ImGui::Button(d.name.c_str(), ImVec2(260, 0))) {
                             send_files_to_device(d.id, modal_drop_files_, 0x02);
                             modal_drop_files_.clear();
                             drop_target_modal_open_ = false;
                             ImGui::CloseCurrentPopup();
                         }
                     }
-                    if (ImGui::Button("Cancel", ImVec2(240, 0))) {
+                    if (modal_conn >= 2) {
+                        if (ImGui::Button("Send to All Connected Devices", ImVec2(260, 0))) {
+                            for (const auto& d : devices_) {
+                                if (d.connected) send_files_to_device(d.id, modal_drop_files_, 0x02);
+                            }
+                            modal_drop_files_.clear();
+                            drop_target_modal_open_ = false;
+                            ImGui::CloseCurrentPopup();
+                        }
+                    }
+                    if (ImGui::Button("Cancel", ImVec2(260, 0))) {
                         modal_drop_files_.clear();
                         drop_target_modal_open_ = false;
                         ImGui::CloseCurrentPopup();
@@ -1817,13 +2008,23 @@ int DesktopApp::run() {
                 }
 
                 if (config_.active_page == DesktopPage::Transfers && portal_drag_hover_active_) {
+                    std::vector<ui::TransfersDropTarget> connected_targets;
+                    for (const auto& d : devices_) {
+                        if (d.connected) {
+                            connected_targets.push_back(ui::TransfersDropTarget{d.id, d.name});
+                        }
+                    }
                     ui::render_transfers_portal_drag_overlay(
                         ImGui::GetForegroundDrawList(),
                         vp->Pos,
                         ImVec2(vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y),
                         anim_time_sec,
                         portal_drag_overlay_,
-                        fonts.sans_semibold ? fonts.sans_semibold : ImGui::GetFont()
+                        fonts.sans_semibold ? fonts.sans_semibold : ImGui::GetFont(),
+                        connected_targets,
+                        portal_drag_has_pos_,
+                        portal_drag_hover_x_,
+                        portal_drag_hover_y_
                     );
                 }
 

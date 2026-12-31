@@ -122,6 +122,17 @@ struct FileTransferStatus {
     bool completed = false;
     bool failed = false;
     std::string message;
+    uint64_t timestamp_ms = 0;
+};
+
+struct TransferHistoryEntry {
+    uint64_t timestamp_ms = 0;
+    FileTransferDirection direction = FileTransferDirection::Outgoing;
+    std::string device_name;
+    std::string file_name;
+    uint64_t total_bytes = 0;
+    bool completed = false;
+    std::string local_path;
 };
 
 struct DiagnosticsSnapshot {

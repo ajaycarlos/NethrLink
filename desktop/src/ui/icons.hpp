@@ -43,6 +43,8 @@ enum class IconKind {
     AlignRight,
     AlignTop,
     AlignBottom,
+    OpenExternal,
+    History,
 };
 
 /**

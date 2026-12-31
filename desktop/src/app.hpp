@@ -43,9 +43,14 @@ private:
     void send_files_to_device(const std::string& device_id, const std::vector<std::string>& paths, uint16_t flags);
     void upsert_transfer_status(const FileTransferStatus& st);
     void delete_received_transfer(const std::string& device_id, uint32_t transfer_id, const std::string& local_path);
+    void record_transfer_history(const FileTransferStatus& st);
+    void load_transfer_history();
+    void save_transfer_history() const;
+    void clear_transfer_history();
 
     std::string config_file_path() const;
     std::string prefs_file_path() const;
+    std::string history_file_path() const;
     std::string startup_log_path() const;
     void save_layout();
     void load_layout(const std::string& only_screen_id = "");
@@ -73,6 +78,7 @@ private:
     bool transfer_feedback_is_error_ = false;
     ui::PortalDragOverlayState portal_drag_overlay_;
     bool portal_drag_hover_active_ = false;
+    bool portal_drag_has_pos_ = false;
     float portal_drag_hover_x_ = 0.0f;
     float portal_drag_hover_y_ = 0.0f;
 
@@ -90,6 +96,7 @@ private:
     std::vector<std::string> ignore_file_echo_paths_;
     std::chrono::steady_clock::time_point ignore_file_echo_until_{};
     std::vector<FileTransferStatus> transfers_;
+    std::vector<TransferHistoryEntry> transfer_history_;
     bool os_file_drag_active_ = false;
     std::vector<std::string> pending_drop_files_;
     std::vector<ui::ScreenTileHitbox> tile_hitboxes_;

@@ -432,6 +432,25 @@ void draw_icon(ImDrawList* dl, IconKind kind, ImVec2 pos, float size, ImU32 colo
             dl->AddRectFilled(p(4.5f, 10.5f), p(11.5f, 14.0f), color, 0.8f * s);
             break;
         }
+        case IconKind::OpenExternal: {
+            const ImVec2 box_pts[5] = {
+                p(7.5f, 3.2f), p(3.0f, 3.2f), p(3.0f, 13.0f), p(12.8f, 13.0f), p(12.8f, 8.5f),
+            };
+            dl->AddPolyline(box_pts, 5, color, 0, t);
+            dl->AddLine(p(7.6f, 8.4f), p(13.5f, 2.5f), color, t);
+            const ImVec2 corner[3] = {p(9.6f, 2.5f), p(13.5f, 2.5f), p(13.5f, 6.4f)};
+            dl->AddPolyline(corner, 3, color, 0, t);
+            break;
+        }
+        case IconKind::History: {
+            dl->PathArcTo(p(8.2f, 8.0f), 5.6f * s, 2.75f, 8.15f, 24);
+            dl->PathStroke(color, 0, t);
+            const ImVec2 tip[3] = {p(1.7f, 4.6f), p(3.2f, 8.0f), p(6.1f, 5.9f)};
+            dl->AddTriangleFilled(tip[0], tip[1], tip[2], color);
+            dl->AddLine(p(8.2f, 4.8f), p(8.2f, 8.2f), color, t);
+            dl->AddLine(p(8.2f, 8.2f), p(10.8f, 9.7f), color, t);
+            break;
+        }
     }
 }
 

@@ -2,8 +2,10 @@
 #include "ui/theme.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 namespace nethrlink::desktop::ui {
 
@@ -50,6 +52,40 @@ void push_blacked_out_button_colors() {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.055f, 0.055f, 0.070f, 1.0f));
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.32f, 0.32f, 0.37f, 1.0f));
+}
+
+std::string format_timestamp_short(uint64_t epoch_ms) {
+    if (epoch_ms == 0) return "--";
+    std::time_t secs = static_cast<std::time_t>(epoch_ms / 1000ULL);
+    std::tm tm_buf{};
+#ifdef _WIN32
+    localtime_s(&tm_buf, &secs);
+#else
+    localtime_r(&secs, &tm_buf);
+#endif
+    char buf[40]{};
+    std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M", &tm_buf);
+    return std::string(buf);
+}
+
+const char* open_tooltip_for_file(const std::string& file_name) {
+    const auto dot = file_name.find_last_of('.');
+    if (dot == std::string::npos) return "Open file with default app";
+    std::string ext = file_name.substr(dot);
+    for (auto& ch : ext) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" || ext == ".bmp" || ext == ".svg") {
+        return "Open image in viewer";
+    }
+    if (ext == ".mp4" || ext == ".mkv" || ext == ".webm" || ext == ".mov" || ext == ".avi") {
+        return "Open video in media player";
+    }
+    if (ext == ".mp3" || ext == ".wav" || ext == ".ogg" || ext == ".flac" || ext == ".m4a") {
+        return "Open audio in player";
+    }
+    if (ext == ".pdf" || ext == ".txt" || ext == ".md" || ext == ".doc" || ext == ".docx" || ext == ".odt" || ext == ".csv" || ext == ".xlsx") {
+        return "Open document with default app";
+    }
+    return "Open file with default app";
 }
 
 std::string format_bytes_short(uint64_t bytes) {
@@ -1500,10 +1536,13 @@ void render_transfers_diagnostics_page(
     const UiFonts& fonts,
     const UiActions& actions,
     const std::string& transfer_feedback,
-    bool transfer_feedback_is_error
+    bool transfer_feedback_is_error,
+    const std::vector<TransferHistoryEntry>& transfer_history
 ) {
     const auto& pal = current_palette();
     const bool two_col = dev_mode && (ImGui::GetContentRegionAvail().x >= 760.0f);
+    static bool history_modal_open = false;
+    static int history_filter = 0; // 0 = All, 1 = Sent, 2 = Received
 
     auto render_transfers_section = [&]() {
         static int tx_filter = 0; // 0 = All, 1 = Sent, 2 = Received
@@ -1528,8 +1567,42 @@ void render_transfers_diagnostics_page(
             pal.accent_primary,
             pal.text_primary
         );
+        ImGui::SameLine();
+        {
+            const float rem = ImGui::GetContentRegionAvail().x;
+            constexpr float kHistBtnSz = 28.0f;
+            if (rem > kHistBtnSz) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - kHistBtnSz);
+            }
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.10f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.16f));
+            ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+            if (ImGui::Button("##TxHistoryBtn", ImVec2(kHistBtnSz, kHistBtnSz))) {
+                history_modal_open = true;
+            }
+            const ImVec2 h0 = ImGui::GetItemRectMin();
+            const ImVec2 h1 = ImGui::GetItemRectMax();
+            const bool hist_hov = ImGui::IsItemHovered();
+            draw_icon(
+                ImGui::GetWindowDrawList(),
+                IconKind::History,
+                ImVec2(h0.x + (h1.x - h0.x - 16.0f) * 0.5f, h0.y + (h1.y - h0.y - 16.0f) * 0.5f),
+                16.0f,
+                hist_hov ? IM_COL32(255, 255, 255, 245) : IM_COL32(215, 215, 224, 195)
+            );
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                ImGui::SetTooltip("Transfer history (%zu)", transfer_history.size());
+            }
+            ImGui::PopStyleVar(2);
+            ImGui::PopStyleColor(4);
+        }
         ImGui::PushStyleColor(ImGuiCol_Text, pal.text_secondary);
-        ImGui::TextWrapped("Drop files onto a device tile in Displays, or press Ctrl+V while controlling Android.");
+        ImGui::TextWrapped("Drop files onto the Transfers window (or device tiles in Displays), or press Ctrl+V while controlling Android.");
         ImGui::PopStyleColor();
         if (copied_files_count > 0) {
             ImGui::TextColored(pal.accent_primary, "%zu copied local file(s) staged for Ctrl+V paste.", copied_files_count);
@@ -1610,8 +1683,9 @@ void render_transfers_diagnostics_page(
                 const FileTransferStatus& t = *tp;
                 const bool is_incoming_done = (t.direction == FileTransferDirection::Incoming && t.completed);
                 const bool can_reveal = is_incoming_done && !t.local_path.empty();
-                bool delete_hovered = false;
-                bool delete_clicked = false;
+                bool action_hovered = false;
+                bool action_clicked = false;
+                ImGui::PushID(t.device_id.c_str());
                 ImGui::PushID(static_cast<int>(t.transfer_id) + (t.direction == FileTransferDirection::Incoming ? 100000 : 0));
                 ImGui::PushStyleColor(ImGuiCol_ChildBg, pal.surface_2);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace12, kSpace12));
@@ -1619,7 +1693,8 @@ void render_transfers_diagnostics_page(
                 ImGui::PopStyleVar();
                 const char* dir_tag = (t.direction == FileTransferDirection::Outgoing) ? "SENT ->" : "RECV <-";
                 const float avail_w = ImGui::GetContentRegionAvail().x;
-                const float del_btn_sz = 24.0f;
+                const float act_btn_sz = 24.0f;
+                const float act_gap = 4.0f;
                 const float row_start_x = ImGui::GetCursorPosX();
                 if (fonts.sans_semibold) ImGui::PushFont(fonts.sans_semibold);
                 ImGui::TextColored(pal.text_primary, "%s %s: %s", dir_tag, t.device_name.c_str(), t.file_name.c_str());
@@ -1636,23 +1711,55 @@ void render_transfers_diagnostics_page(
                     if (fonts.mono) ImGui::PopFont();
                 }
                 if (is_incoming_done) {
+                    const float total_act_w = can_reveal ? (act_btn_sz * 2.0f + act_gap) : act_btn_sz;
                     ImGui::SameLine();
-                    const float target_x = row_start_x + avail_w - del_btn_sz;
+                    const float target_x = row_start_x + avail_w - total_act_w;
                     if (target_x > ImGui::GetCursorPosX()) {
                         ImGui::SetCursorPosX(target_x);
                     }
                     ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 2.0f);
-                    // Pure monochrome delete icon button (no red fill or colored background)
+                    // Pure monochrome row actions (Open + Delete; no red fill or colored background)
                     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
                     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(1.0f, 1.0f, 1.0f, 0.10f));
                     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(1.0f, 1.0f, 1.0f, 0.16f));
                     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
                     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
                     ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-                    delete_clicked = ImGui::Button("##TxDeleteBtn", ImVec2(del_btn_sz, del_btn_sz));
+
+                    if (can_reveal) {
+                        const bool open_clicked = ImGui::Button("##TxOpenBtn", ImVec2(act_btn_sz, act_btn_sz));
+                        const ImVec2 or0 = ImGui::GetItemRectMin();
+                        const ImVec2 or1 = ImGui::GetItemRectMax();
+                        const bool open_hovered = ImGui::IsItemHovered();
+                        if (open_hovered) action_hovered = true;
+                        if (open_clicked) action_clicked = true;
+                        const ImU32 o_col = open_hovered
+                            ? IM_COL32(255, 255, 255, 240)
+                            : IM_COL32(215, 215, 220, 185);
+                        constexpr float kOpenIconSz = 14.0f;
+                        draw_icon(
+                            ImGui::GetWindowDrawList(),
+                            IconKind::OpenExternal,
+                            ImVec2(or0.x + (or1.x - or0.x - kOpenIconSz) * 0.5f, or0.y + (or1.y - or0.y - kOpenIconSz) * 0.5f),
+                            kOpenIconSz,
+                            o_col
+                        );
+                        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                            ImGui::SetTooltip("%s", open_tooltip_for_file(t.file_name));
+                        }
+                        if (open_clicked && actions.on_open_file) {
+                            actions.on_open_file(t.local_path);
+                        }
+                        ImGui::SameLine(0.0f, act_gap);
+                    }
+
+                    const bool delete_clicked = ImGui::Button("##TxDeleteBtn", ImVec2(act_btn_sz, act_btn_sz));
                     const ImVec2 br0 = ImGui::GetItemRectMin();
                     const ImVec2 br1 = ImGui::GetItemRectMax();
-                    delete_hovered = ImGui::IsItemHovered();
+                    const bool delete_hovered = ImGui::IsItemHovered();
+                    if (delete_hovered) action_hovered = true;
+                    if (delete_clicked) action_clicked = true;
                     const ImU32 icon_col = delete_hovered
                         ? IM_COL32(255, 255, 255, 240)
                         : IM_COL32(215, 215, 220, 185);
@@ -1690,14 +1797,15 @@ void render_transfers_diagnostics_page(
                     }
                 }
                 ImGui::EndChild();
-                if (can_reveal && !delete_hovered && !delete_clicked && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+                if (can_reveal && !action_hovered && !action_clicked && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
                     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
                     ImGui::SetTooltip("Double-click to reveal %s in file manager", t.file_name.c_str());
                 }
-                if (can_reveal && !delete_hovered && !delete_clicked && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                if (can_reveal && !action_hovered && !action_clicked && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                     if (actions.on_reveal_file) actions.on_reveal_file(t.local_path);
                 }
                 ImGui::PopStyleColor();
+                ImGui::PopID();
                 ImGui::PopID();
                 ImGui::Dummy(ImVec2(0.0f, kSpace4));
             }
@@ -1782,6 +1890,108 @@ void render_transfers_diagnostics_page(
         ImGui::PopStyleColor();
     };
 
+    auto render_history_modal = [&]() {
+        if (history_modal_open) {
+            ImGui::OpenPopup("Transfer History");
+        }
+        const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+        ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(640.0f, 440.0f), ImGuiCond_Appearing);
+        if (ImGui::BeginPopupModal("Transfer History", &history_modal_open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            size_t h_sent = 0, h_recv = 0;
+            for (const auto& h : transfer_history) {
+                if (h.direction == FileTransferDirection::Outgoing) ++h_sent;
+                else ++h_recv;
+            }
+            auto h_tab = [&](int idx, const char* fmt, size_t cnt) {
+                char lbl[48]{};
+                std::snprintf(lbl, sizeof(lbl), fmt, cnt);
+                const bool active = (history_filter == idx);
+                if (active) push_accent_button_colors();
+                else push_ghost_button_colors(pal);
+                if (ImGui::Button(lbl, ImVec2(0.0f, 26.0f))) history_filter = idx;
+                pop_button_colors();
+            };
+            h_tab(0, "All (%zu)##HistAll", transfer_history.size());
+            ImGui::SameLine(0.0f, kSpace4);
+            h_tab(1, "Sent (%zu)##HistSent", h_sent);
+            ImGui::SameLine(0.0f, kSpace4);
+            h_tab(2, "Received (%zu)##HistRecv", h_recv);
+            if (!transfer_history.empty()) {
+                ImGui::SameLine();
+                const float rem = ImGui::GetContentRegionAvail().x;
+                if (rem > 72.0f) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - 72.0f);
+                push_ghost_button_colors(pal);
+                if (ImGui::Button("Clear##HistClear", ImVec2(72.0f, 26.0f))) {
+                    if (actions.on_clear_transfer_history) actions.on_clear_transfer_history();
+                }
+                pop_button_colors();
+            }
+            ImGui::Dummy(ImVec2(0.0f, kSpace8));
+
+            ImGui::BeginChild("TxHistoryScroll", ImVec2(0.0f, -42.0f), true);
+            bool any_shown = false;
+            if (ImGui::BeginTable("TxHistoryTable", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+                ImGui::TableSetupColumn("Date", ImGuiTableColumnFlags_WidthFixed, 126.0f);
+                ImGui::TableSetupColumn("Direction", ImGuiTableColumnFlags_WidthFixed, 76.0f);
+                ImGui::TableSetupColumn("Device", ImGuiTableColumnFlags_WidthFixed, 146.0f);
+                ImGui::TableSetupColumn("File");
+                ImGui::TableHeadersRow();
+                for (size_t i = 0; i < transfer_history.size(); ++i) {
+                    const auto& h = transfer_history[i];
+                    if (history_filter == 1 && h.direction != FileTransferDirection::Outgoing) continue;
+                    if (history_filter == 2 && h.direction != FileTransferDirection::Incoming) continue;
+                    any_shown = true;
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    if (fonts.mono) ImGui::PushFont(fonts.mono);
+                    ImGui::TextColored(pal.text_muted, "%s", format_timestamp_short(h.timestamp_ms).c_str());
+                    if (fonts.mono) ImGui::PopFont();
+
+                    ImGui::TableSetColumnIndex(1);
+                    const char* dlabel = (h.direction == FileTransferDirection::Outgoing) ? "SENT" : "RECV";
+                    ImGui::TextColored(
+                        h.completed
+                            ? (h.direction == FileTransferDirection::Outgoing ? pal.accent_primary : pal.success_emerald)
+                            : pal.error_crimson,
+                        "%s",
+                        h.completed ? dlabel : "FAIL"
+                    );
+
+                    ImGui::TableSetColumnIndex(2);
+                    ImGui::TextColored(pal.text_secondary, "%s", h.device_name.empty() ? "Device" : h.device_name.c_str());
+
+                    ImGui::TableSetColumnIndex(3);
+                    ImGui::TextColored(pal.text_primary, "%s", h.file_name.c_str());
+                    if (h.total_bytes > 0) {
+                        ImGui::SameLine();
+                        if (fonts.mono) ImGui::PushFont(fonts.mono);
+                        ImGui::TextColored(pal.text_muted, "(%s)", format_bytes_short(h.total_bytes).c_str());
+                        if (fonts.mono) ImGui::PopFont();
+                    }
+                }
+                ImGui::EndTable();
+            }
+            if (!any_shown) {
+                ImGui::Dummy(ImVec2(0.0f, kSpace8));
+                ImGui::TextColored(pal.text_muted, "No transfer history recorded yet.");
+            }
+            ImGui::EndChild();
+
+            ImGui::Dummy(ImVec2(0.0f, kSpace4));
+            const float close_w = 100.0f;
+            const float rem = ImGui::GetContentRegionAvail().x;
+            if (rem > close_w) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + rem - close_w);
+            push_accent_button_colors();
+            if (ImGui::Button("Close##HistClose", ImVec2(close_w, 30.0f))) {
+                history_modal_open = false;
+                ImGui::CloseCurrentPopup();
+            }
+            pop_button_colors();
+            ImGui::EndPopup();
+        }
+    };
+
     if (!dev_mode) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kSpace16, kSpace16));
         const ImGuiWindowFlags tx_flags = (transfers.size() <= 3)
@@ -1791,6 +2001,7 @@ void render_transfers_diagnostics_page(
         ImGui::PopStyleVar();
         render_transfers_section();
         ImGui::EndChild();
+        render_history_modal();
         return;
     }
 
@@ -1818,6 +2029,7 @@ void render_transfers_diagnostics_page(
         render_diagnostics_section();
         ImGui::EndChild();
     }
+    render_history_modal();
 }
 
 void render_settings_page(

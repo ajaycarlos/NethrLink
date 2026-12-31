@@ -67,6 +67,7 @@ internal interface PlatformBridge {
     fun log(msg: String, err: Throwable? = null)
     fun openIncomingFileSink(fileName: String, mimeType: String): IncomingFileSink? = null
     fun readOutgoingFileSource(uri: Uri): OutgoingFileSource? = null
+    fun recordTransferHistory(entry: FileTransferProgress) {}
 }
 
 private class AndroidPlatformBridge(private val context: Context) : PlatformBridge {
@@ -107,6 +108,10 @@ private class AndroidPlatformBridge(private val context: Context) : PlatformBrid
 
     override fun readOutgoingFileSource(uri: Uri): OutgoingFileSource? =
         FileTransferHelper.readOutgoingFileSource(context, uri)
+
+    override fun recordTransferHistory(entry: FileTransferProgress) {
+        TransferHistoryStore.record(context, entry)
+    }
 }
 
 class NethrClientManager internal constructor(
@@ -130,6 +135,7 @@ class NethrClientManager internal constructor(
     private class ClientSession(
         val generation: Long,
         val tcpSocket: Socket,
+        @Volatile var peerName: String = "PC",
         @Volatile var tcpJob: Job? = null,
         @Volatile var closeReason: String? = null
     )
@@ -392,13 +398,22 @@ class NethrClientManager internal constructor(
     }
 
     private fun upsertTransfer(item: FileTransferProgress) {
+        val enriched = if (item.peerName.isBlank()) {
+            item.copy(peerName = currentSession?.peerName?.ifBlank { _uiState.value.peerName } ?: _uiState.value.peerName)
+        } else {
+            item
+        }
         val current = _transfers.value.toMutableList()
-        val idx = current.indexOfFirst { it.transferId == item.transferId && it.direction == item.direction }
-        if (idx >= 0) current[idx] = item else current.add(0, item)
+        val idx = current.indexOfFirst { it.transferId == enriched.transferId && it.direction == enriched.direction }
+        val wasTerminal = if (idx >= 0) (current[idx].completed || current[idx].failed) else false
+        if (idx >= 0) current[idx] = enriched else current.add(0, enriched)
         if (current.size > 48) {
             _transfers.value = current.take(15)
         } else {
             _transfers.value = current
+        }
+        if ((enriched.completed || enriched.failed) && !wasTerminal) {
+            runCatching { bridge.recordTransferHistory(enriched) }
         }
     }
 
@@ -678,6 +693,7 @@ class NethrClientManager internal constructor(
             val inp = sock.getInputStream()
 
             var peerName = initialPeerName
+            session.peerName = peerName
             bridge.log("Session gen=${session.generation} started with peer='$peerName'")
 
             val helloBytes = NethrProto.serializeHello(
@@ -732,6 +748,7 @@ class NethrClientManager internal constructor(
                             NethrProto.deserializeHello(pkt.payload)?.let { h ->
                                 if (h.deviceName.isNotEmpty()) {
                                     peerName = h.deviceName
+                                    session.peerName = peerName
                                     if (currentSession === session) {
                                         _uiState.value = _uiState.value.copy(peerName = peerName)
                                         runCatching { listener.onSessionPeerUpdated(peerName) }

@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Layers
@@ -120,6 +121,10 @@ import com.nethrlink.app.accessibility.AdbInputBridge
 import com.nethrlink.app.net.ConnectionUiState
 import com.nethrlink.app.net.FileTransferProgress
 import com.nethrlink.app.net.TransferDirection
+import com.nethrlink.app.net.TransferHistoryEntry
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.nethrlink.app.overlay.CursorOverlayController
 import com.nethrlink.app.overlay.DisplayBoundsHelper
 import com.nethrlink.app.overlay.OverlayHostPolicy
@@ -882,6 +887,7 @@ internal fun InputGesturesPageContent(
 internal fun TransfersDiagnosticsPageContent(
     connectionState: ConnectionUiState,
     transfers: List<FileTransferProgress>,
+    transferHistory: List<TransferHistoryEntry> = emptyList(),
     diagLogs: List<String>,
     hasOverlayPermission: Boolean,
     hasAccessibilityPermission: Boolean,
@@ -890,7 +896,9 @@ internal fun TransfersDiagnosticsPageContent(
     isTallTablet: Boolean,
     onSendFiles: () -> Unit,
     onRevealFile: (FileTransferProgress) -> Unit = {},
+    onOpenFile: (FileTransferProgress) -> Unit = {},
     onDeleteTransfer: (FileTransferProgress) -> Unit = {},
+    onClearTransferHistory: () -> Unit = {},
     onClearLogs: () -> Unit
 ) {
     val clipboard = LocalClipboardManager.current
@@ -965,9 +973,12 @@ internal fun TransfersDiagnosticsPageContent(
             FileTransferCard(
                 connected = connectionState.connected,
                 transfers = transfers,
+                transferHistory = transferHistory,
                 onSendFiles = onSendFiles,
                 onRevealFile = onRevealFile,
-                onDeleteTransfer = onDeleteTransfer
+                onOpenFile = onOpenFile,
+                onDeleteTransfer = onDeleteTransfer,
+                onClearTransferHistory = onClearTransferHistory
             )
         }
         return
@@ -990,9 +1001,12 @@ internal fun TransfersDiagnosticsPageContent(
                 FileTransferCard(
                     connected = connectionState.connected,
                     transfers = transfers,
+                    transferHistory = transferHistory,
                     onSendFiles = onSendFiles,
                     onRevealFile = onRevealFile,
-                    onDeleteTransfer = onDeleteTransfer
+                    onOpenFile = onOpenFile,
+                    onDeleteTransfer = onDeleteTransfer,
+                    onClearTransferHistory = onClearTransferHistory
                 )
             }
             DiagnosticsCard(
@@ -1012,9 +1026,12 @@ internal fun TransfersDiagnosticsPageContent(
             FileTransferCard(
                 connected = connectionState.connected,
                 transfers = transfers,
+                transferHistory = transferHistory,
                 onSendFiles = onSendFiles,
                 onRevealFile = onRevealFile,
-                onDeleteTransfer = onDeleteTransfer
+                onOpenFile = onOpenFile,
+                onDeleteTransfer = onDeleteTransfer,
+                onClearTransferHistory = onClearTransferHistory
             )
             DiagnosticsCard(
                 modifier = Modifier.weight(1f),
@@ -1032,9 +1049,12 @@ internal fun TransfersDiagnosticsPageContent(
             FileTransferCard(
                 connected = connectionState.connected,
                 transfers = transfers,
+                transferHistory = transferHistory,
                 onSendFiles = onSendFiles,
                 onRevealFile = onRevealFile,
-                onDeleteTransfer = onDeleteTransfer
+                onOpenFile = onOpenFile,
+                onDeleteTransfer = onDeleteTransfer,
+                onClearTransferHistory = onClearTransferHistory
             )
             DiagnosticsCard()
             Spacer(Modifier.height(NethrSpace.sm))
@@ -2105,15 +2125,26 @@ internal fun CursorPageContent(
     }
 }
 
+private fun formatHistoryDate(epochMs: Long): String {
+    if (epochMs <= 0L) return "--"
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+    return fmt.format(Date(epochMs))
+}
+
 @Composable
 internal fun FileTransferCard(
     connected: Boolean,
     transfers: List<FileTransferProgress>,
+    transferHistory: List<TransferHistoryEntry> = emptyList(),
     onSendFiles: () -> Unit,
     onRevealFile: (FileTransferProgress) -> Unit = {},
-    onDeleteTransfer: (FileTransferProgress) -> Unit = {}
+    onOpenFile: (FileTransferProgress) -> Unit = {},
+    onDeleteTransfer: (FileTransferProgress) -> Unit = {},
+    onClearTransferHistory: () -> Unit = {}
 ) {
     var filterTab by remember { mutableStateOf(0) } // 0 = All, 1 = Sent, 2 = Received
+    var showHistoryDialog by remember { mutableStateOf(false) }
+    var historyFilter by remember { mutableStateOf(0) } // 0 = All, 1 = Sent, 2 = Received
     val sentList = remember(transfers) { transfers.filter { it.direction == TransferDirection.OUTGOING } }
     val recvList = remember(transfers) { transfers.filter { it.direction == TransferDirection.INCOMING } }
     val sentBytes = remember(sentList) { sentList.sumOf { it.bytesTransferred } }
@@ -2124,8 +2155,157 @@ internal fun FileTransferCard(
         else -> transfers
     }
 
+    if (showHistoryDialog) {
+        val histFiltered = remember(transferHistory, historyFilter) {
+            when (historyFilter) {
+                1 -> transferHistory.filter { it.direction == TransferDirection.OUTGOING }
+                2 -> transferHistory.filter { it.direction == TransferDirection.INCOMING }
+                else -> transferHistory
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showHistoryDialog = false },
+            containerColor = NethrColors.Surface1,
+            titleContentColor = NethrColors.TextPrimary,
+            textContentColor = NethrColors.TextSecondary,
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(NethrSpace.sm)
+                ) {
+                    Icon(Icons.Rounded.History, contentDescription = null, tint = NethrColors.AccentPrimary, modifier = Modifier.size(20.dp))
+                    Text("Transfer History", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(NethrSpace.sm)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(NethrSpace.xs)
+                    ) {
+                        listOf(
+                            0 to "All (${transferHistory.size})",
+                            1 to "Sent",
+                            2 to "Recv"
+                        ).forEach { (idx, lbl) ->
+                            val active = historyFilter == idx
+                            Surface(
+                                shape = RoundedCornerShape(NethrSpace.radiusSm),
+                                color = if (active) NethrColors.AccentBtn else NethrColors.Surface2,
+                                border = BorderStroke(1.dp, if (active) NethrColors.AccentPrimary else NethrColors.BorderSubtle),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(NethrSpace.radiusSm))
+                                    .clickable { historyFilter = idx }
+                            ) {
+                                Text(
+                                    text = lbl,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (active) Color.White else NethrColors.TextSecondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (histFiltered.isEmpty()) {
+                        Text(
+                            "No transfer history recorded yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NethrColors.TextMuted,
+                            modifier = Modifier.padding(vertical = NethrSpace.md)
+                        )
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(NethrSpace.xs)
+                        ) {
+                            histFiltered.forEach { h ->
+                                Surface(
+                                    shape = RoundedCornerShape(NethrSpace.radiusSm),
+                                    color = NethrColors.Surface2,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = NethrSpace.sm, vertical = NethrSpace.xs),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = h.fileName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = NethrColors.TextPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(NethrSpace.xs))
+                                            val tag = if (!h.completed) "FAIL" else if (h.direction == TransferDirection.OUTGOING) "SENT" else "RECV"
+                                            Text(
+                                                text = tag,
+                                                style = NethrTypography.mono,
+                                                color = when {
+                                                    !h.completed -> NethrColors.ErrorCrimson
+                                                    h.direction == TransferDirection.OUTGOING -> NethrColors.AccentPrimary
+                                                    else -> NethrColors.SuccessEmerald
+                                                }
+                                            )
+                                        }
+                                        Text(
+                                            text = "${formatHistoryDate(h.timestampMs)} · ${h.deviceName} · ${formatBytesShort(h.totalBytes)}",
+                                            style = NethrTypography.mono,
+                                            color = NethrColors.TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                if (transferHistory.isNotEmpty()) {
+                    TextButton(onClick = onClearTransferHistory) {
+                        Text("Clear", color = NethrColors.TextSecondary)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHistoryDialog = false }) {
+                    Text("Close", color = NethrColors.AccentPrimary, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
     NethrCard {
-        SectionHeader(Icons.Rounded.Folder, "File Sharing", tint = NethrColors.AccentPrimary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SectionHeader(Icons.Rounded.Folder, "File Sharing", tint = NethrColors.AccentPrimary)
+            IconButton(
+                onClick = { showHistoryDialog = true },
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = "Transfer history",
+                    tint = NethrColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
         Text(
             text = "Received files save to Downloads/NethrLink. Tap a received item to open its folder.",
             style = MaterialTheme.typography.bodySmall,
@@ -2247,6 +2427,17 @@ internal fun FileTransferCard(
                             Text(arrow, style = NethrTypography.mono, color = NethrColors.TextMuted)
                             if (canReveal) {
                                 Spacer(Modifier.width(NethrSpace.xs))
+                                IconButton(
+                                    onClick = { onOpenFile(tx) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "Open received file",
+                                        tint = NethrColors.TextSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = { onDeleteTransfer(tx) },
                                     modifier = Modifier.size(28.dp)

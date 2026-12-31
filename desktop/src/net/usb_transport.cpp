@@ -1209,7 +1209,7 @@ void UsbTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
                 {
                     std::lock_guard<std::mutex> lk(transfers_mtx_);
                     auto it = outgoing_transfers_.find(ack.transfer_id);
-                    if (it != outgoing_transfers_.end()) {
+                    if (it != outgoing_transfers_.end() && it->second->device_id == session->device_id) {
                         tx = it->second;
                         if (ack.status == proto::FileAckStatus::Completed ||
                             ack.status == proto::FileAckStatus::Error ||
@@ -1251,7 +1251,8 @@ void UsbTransportServer::process_packet(const std::shared_ptr<PeerSession>& sess
                         inc = it->second;
                         incoming_transfers_.erase(it);
                     }
-                    if (auto it = outgoing_transfers_.find(fc.transfer_id); it != outgoing_transfers_.end()) {
+                    if (auto it = outgoing_transfers_.find(fc.transfer_id);
+                        it != outgoing_transfers_.end() && it->second->device_id == session->device_id) {
                         it->second->cancelled.store(true);
                     }
                 }

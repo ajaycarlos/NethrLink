@@ -14,7 +14,7 @@ namespace nethrlink::desktop::ui {
 
 inline constexpr const char* kGithubReleasesUrl = "https://github.com/ajaycarlos/NethrLink/releases";
 inline constexpr const char* kGithubReleasesDisplay = "github.com/ajaycarlos/NethrLink/releases";
-inline constexpr const char* kAppVersion = "11.8.0";
+inline constexpr const char* kAppVersion = "11.9.0";
 
 // Unified 4px / 8px Fluent 2 + Obsidian & Nether Portal spacing & radius tokens
 inline constexpr float kSpace4  = 4.0f;
@@ -95,7 +95,9 @@ struct UiActions {
     std::function<void(const std::string& device_id)> on_paste_copied_files;
     std::function<void(const std::string& device_id, uint32_t transfer_id)> on_cancel_transfer;
     std::function<void(const std::string& local_path)> on_reveal_file;
+    std::function<void(const std::string& local_path)> on_open_file;
     std::function<void(const std::string& device_id, uint32_t transfer_id, const std::string& local_path)> on_delete_received_transfer;
+    std::function<void()> on_clear_transfer_history;
     std::function<void(uint32_t fill_argb, uint32_t border_argb)> on_cursor_style_changed;
     std::function<void()> on_sync_clipboard_now;
     std::function<void()> on_copy_releases_url;
@@ -149,13 +151,54 @@ void draw_nether_portal_card_bg(
     bool active_glow
 );
 
+struct TransfersDropTarget {
+    std::string device_id;
+    std::string device_name;
+};
+
+struct TransfersDropZoneRect {
+    std::string device_id;
+    std::string label;
+    ImVec2 r0;
+    ImVec2 r1;
+    bool is_send_all = false;
+
+    bool contains(float x, float y) const noexcept {
+        return x >= r0.x && x <= r1.x && y >= r0.y && y <= r1.y;
+    }
+};
+
+struct TransfersDropHit {
+    bool matched = false;
+    bool send_to_all = false;
+    std::string device_id;
+};
+
+struct TransfersDropLayout {
+    std::vector<TransfersDropZoneRect> device_zones;
+    TransfersDropZoneRect send_all_zone{};
+    bool has_send_all = false;
+
+    TransfersDropHit hit_test(float x, float y) const noexcept;
+};
+
+TransfersDropLayout build_transfers_drop_layout(
+    ImVec2 p0,
+    ImVec2 p1,
+    const std::vector<TransfersDropTarget>& targets
+);
+
 void render_transfers_portal_drag_overlay(
     ImDrawList* dl,
     ImVec2 p0,
     ImVec2 p1,
     float time_sec,
     const PortalDragOverlayState& state,
-    ImFont* label_font = nullptr
+    ImFont* label_font = nullptr,
+    const std::vector<TransfersDropTarget>& targets = {},
+    bool has_cursor_pos = false,
+    float cursor_x = 0.0f,
+    float cursor_y = 0.0f
 );
 
 void render_top_header_bar(
@@ -249,7 +292,8 @@ void render_transfers_diagnostics_page(
     const UiFonts& fonts,
     const UiActions& actions,
     const std::string& transfer_feedback = "",
-    bool transfer_feedback_is_error = false
+    bool transfer_feedback_is_error = false,
+    const std::vector<TransferHistoryEntry>& transfer_history = {}
 );
 
 void render_settings_page(

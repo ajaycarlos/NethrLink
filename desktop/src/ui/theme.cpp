@@ -395,32 +395,135 @@ void PortalDragOverlayState::update(float dt) noexcept {
     }
 }
 
+TransfersDropHit TransfersDropLayout::hit_test(float x, float y) const noexcept {
+    if (has_send_all && send_all_zone.contains(x, y)) {
+        return TransfersDropHit{.matched = true, .send_to_all = true, .device_id = {}};
+    }
+    for (const auto& z : device_zones) {
+        if (z.contains(x, y)) {
+            return TransfersDropHit{.matched = true, .send_to_all = false, .device_id = z.device_id};
+        }
+    }
+    if (device_zones.size() == 1) {
+        return TransfersDropHit{.matched = true, .send_to_all = false, .device_id = device_zones.front().device_id};
+    }
+    if (device_zones.size() >= 2) {
+        // Fallback when dropped inside narrow gap/margin between lanes
+        if (has_send_all && y >= send_all_zone.r0.y - 7.0f) {
+            return TransfersDropHit{.matched = true, .send_to_all = true, .device_id = {}};
+        }
+        size_t best_idx = 0;
+        float best_dist = std::fabs(x - (device_zones[0].r0.x + device_zones[0].r1.x) * 0.5f);
+        for (size_t i = 1; i < device_zones.size(); ++i) {
+            const float cx = (device_zones[i].r0.x + device_zones[i].r1.x) * 0.5f;
+            const float d = std::fabs(x - cx);
+            if (d < best_dist) {
+                best_dist = d;
+                best_idx = i;
+            }
+        }
+        return TransfersDropHit{.matched = true, .send_to_all = false, .device_id = device_zones[best_idx].device_id};
+    }
+    return TransfersDropHit{};
+}
+
+TransfersDropLayout build_transfers_drop_layout(
+    ImVec2 p0,
+    ImVec2 p1,
+    const std::vector<TransfersDropTarget>& targets
+) {
+    TransfersDropLayout layout;
+    if (targets.empty() || p1.x <= p0.x || p1.y <= p0.y) {
+        return layout;
+    }
+    const float w = p1.x - p0.x;
+    const float h = p1.y - p0.y;
+    const float inset = std::min(22.0f, std::min(w, h) * 0.05f);
+
+    if (targets.size() == 1) {
+        layout.device_zones.push_back(TransfersDropZoneRect{
+            .device_id = targets[0].device_id,
+            .label = targets[0].device_name,
+            .r0 = ImVec2(p0.x + inset, p0.y + inset),
+            .r1 = ImVec2(p1.x - inset, p1.y - inset),
+            .is_send_all = false
+        });
+        return layout;
+    }
+
+    const float gap = 12.0f;
+    const float dock_gap = 14.0f;
+    const float dock_h = std::clamp(h * 0.14f, 54.0f, 76.0f);
+    const float inner_x0 = p0.x + inset;
+    const float inner_x1 = p1.x - inset;
+    const float inner_w = std::max(1.0f, inner_x1 - inner_x0);
+
+    const float dock_y1 = p1.y - inset;
+    const float dock_y0 = std::max(p0.y + inset + 60.0f, dock_y1 - dock_h);
+    const float dock_w = std::min(inner_w, std::max(280.0f, inner_w * 0.62f));
+    const float dock_x0 = p0.x + (w - dock_w) * 0.5f;
+    layout.has_send_all = true;
+    layout.send_all_zone = TransfersDropZoneRect{
+        .device_id = "",
+        .label = "Send to All (" + std::to_string(targets.size()) + " devices)",
+        .r0 = ImVec2(dock_x0, dock_y0),
+        .r1 = ImVec2(dock_x0 + dock_w, dock_y1),
+        .is_send_all = true
+    };
+
+    const float lanes_y0 = p0.y + inset;
+    const float lanes_y1 = std::max(lanes_y0 + 48.0f, dock_y0 - dock_gap);
+    const size_t n = targets.size();
+    const float lane_w = std::max(1.0f, (inner_w - gap * static_cast<float>(n - 1)) / static_cast<float>(n));
+    layout.device_zones.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        const float x0 = inner_x0 + static_cast<float>(i) * (lane_w + gap);
+        const float x1 = (i + 1 == n) ? inner_x1 : (x0 + lane_w);
+        layout.device_zones.push_back(TransfersDropZoneRect{
+            .device_id = targets[i].device_id,
+            .label = targets[i].device_name,
+            .r0 = ImVec2(x0, lanes_y0),
+            .r1 = ImVec2(x1, lanes_y1),
+            .is_send_all = false
+        });
+    }
+    return layout;
+}
+
 void render_transfers_portal_drag_overlay(
     ImDrawList* dl,
     ImVec2 p0,
     ImVec2 p1,
     float time_sec,
     const PortalDragOverlayState& state,
-    ImFont* label_font
+    ImFont* label_font,
+    const std::vector<TransfersDropTarget>& targets,
+    bool has_cursor_pos,
+    float cursor_x,
+    float cursor_y
 ) {
     if (!dl || p1.x <= p0.x || p1.y <= p0.y) return;
     const float w = p1.x - p0.x;
     const float h = p1.y - p0.y;
     const float pulse = 0.85f + 0.15f * std::sin(time_sec * 3.2f);
+    // +15% opacity boost (+38/255 alpha, clamped safely to preserve text & particle legibility)
+    auto boost_alpha = [](float base_alpha, float mult = 1.0f, int add = 38) -> int {
+        return std::clamp(static_cast<int>(base_alpha * mult) + add, 0, 255);
+    };
 
     dl->PushClipRect(p0, p1, true);
 
-    // Lightweight translucent violet wash
+    // Lightweight translucent violet wash (+15% opacity)
     dl->AddRectFilledMultiColor(
         p0,
         p1,
-        IM_COL32(42, 10, 82, static_cast<int>(76.0f * pulse)),
-        IM_COL32(72, 18, 128, static_cast<int>(64.0f * pulse)),
-        IM_COL32(52, 12, 98, static_cast<int>(82.0f * pulse)),
-        IM_COL32(30, 7, 64, static_cast<int>(72.0f * pulse))
+        IM_COL32(42, 10, 82, boost_alpha(76.0f, pulse)),
+        IM_COL32(72, 18, 128, boost_alpha(64.0f, pulse)),
+        IM_COL32(52, 12, 98, boost_alpha(82.0f, pulse)),
+        IM_COL32(30, 7, 64, boost_alpha(72.0f, pulse))
     );
 
-    // Reuse existing 32x32 pixelated Nether Portal texture (no heavy shaders)
+    // Reuse existing 32x32 pixelated Nether Portal texture (+15% opacity)
     if (g_portal_gl_tex != 0) {
         constexpr float kTileA = 144.0f;
         const float rep_ax = w / kTileA;
@@ -433,7 +536,7 @@ void render_transfers_portal_drag_overlay(
             p1,
             ImVec2(off_au, off_av),
             ImVec2(off_au + rep_ax, off_av + rep_ay),
-            IM_COL32(216, 172, 255, static_cast<int>(72.0f * pulse))
+            IM_COL32(216, 172, 255, boost_alpha(72.0f, pulse))
         );
 
         constexpr float kTileB = 224.0f;
@@ -447,7 +550,7 @@ void render_transfers_portal_drag_overlay(
             p1,
             ImVec2(off_bu, off_bv),
             ImVec2(off_bu + rep_bx, off_bv + rep_by),
-            IM_COL32(244, 224, 255, static_cast<int>(34.0f * pulse))
+            IM_COL32(244, 224, 255, boost_alpha(34.0f, pulse))
         );
     }
 
@@ -457,7 +560,7 @@ void render_transfers_portal_drag_overlay(
     dl->AddRect(
         f0,
         f1,
-        IM_COL32(192, 132, 252, static_cast<int>(185.0f * pulse)),
+        IM_COL32(192, 132, 252, boost_alpha(185.0f, pulse)),
         10.0f,
         0,
         2.0f
@@ -465,18 +568,106 @@ void render_transfers_portal_drag_overlay(
     dl->AddRect(
         ImVec2(f0.x + 4.0f, f0.y + 4.0f),
         ImVec2(f1.x - 4.0f, f1.y - 4.0f),
-        IM_COL32(243, 232, 255, static_cast<int>(70.0f * pulse)),
+        IM_COL32(243, 232, 255, boost_alpha(70.0f, pulse)),
         7.0f,
         0,
         1.0f
     );
 
-    // Subtle bounded white / lavender / purple square pixel particles
+    ImFont* font = label_font ? label_font : ImGui::GetFont();
+    const float font_sz = font ? font->FontSize : ImGui::GetFontSize();
+
+    auto draw_pill = [&](ImVec2 center, const std::string& text, ImU32 bg_col, ImU32 border_col, ImU32 text_col, float pad_x = 18.0f, float pad_y = 10.0f) {
+        const ImVec2 tsz = font ? font->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, text.c_str()) : ImGui::CalcTextSize(text.c_str());
+        const ImVec2 b0(center.x - tsz.x * 0.5f - pad_x, center.y - tsz.y * 0.5f - pad_y);
+        const ImVec2 b1(center.x + tsz.x * 0.5f + pad_x, center.y + tsz.y * 0.5f + pad_y);
+        dl->AddRectFilled(b0, b1, bg_col, 10.0f);
+        dl->AddRect(b0, b1, border_col, 10.0f, 0, 1.5f);
+        dl->AddText(
+            font,
+            font_sz,
+            ImVec2(center.x - tsz.x * 0.5f, center.y - tsz.y * 0.5f),
+            text_col,
+            text.c_str()
+        );
+    };
+
+    if (targets.size() >= 2) {
+        const TransfersDropLayout layout = build_transfers_drop_layout(p0, p1, targets);
+        const TransfersDropHit hover = has_cursor_pos ? layout.hit_test(cursor_x, cursor_y) : TransfersDropHit{};
+
+        for (const auto& z : layout.device_zones) {
+            const bool is_hot = hover.matched && !hover.send_to_all && hover.device_id == z.device_id;
+            const ImU32 fill_col = is_hot
+                ? IM_COL32(108, 38, 196, std::clamp(static_cast<int>(112.0f * pulse), 0, 190))
+                : IM_COL32(28, 10, 56, 68);
+            const ImU32 rim_col = is_hot
+                ? IM_COL32(233, 213, 255, 245)
+                : IM_COL32(192, 132, 252, static_cast<int>(170.0f * pulse));
+            dl->AddRectFilled(z.r0, z.r1, fill_col, 12.0f);
+            dl->AddRect(z.r0, z.r1, rim_col, 12.0f, 0, is_hot ? 2.6f : 1.5f);
+
+            const ImVec2 zc((z.r0.x + z.r1.x) * 0.5f, (z.r0.y + z.r1.y) * 0.5f);
+            const std::string sub = "Drop to send here";
+            const ImVec2 sub_sz = font ? font->CalcTextSizeA(font_sz * 0.88f, FLT_MAX, 0.0f, sub.c_str()) : ImGui::CalcTextSize(sub.c_str());
+            draw_pill(
+                ImVec2(zc.x, zc.y - 12.0f),
+                z.label,
+                is_hot ? IM_COL32(42, 14, 78, 242) : IM_COL32(18, 8, 34, 232),
+                is_hot ? IM_COL32(243, 232, 255, 250) : IM_COL32(216, 180, 254, 210),
+                IM_COL32(252, 248, 255, 255),
+                16.0f,
+                9.0f
+            );
+            dl->AddText(
+                font,
+                font_sz * 0.88f,
+                ImVec2(zc.x - sub_sz.x * 0.5f, zc.y + 18.0f),
+                is_hot ? IM_COL32(245, 235, 255, 245) : IM_COL32(216, 200, 238, 205),
+                sub.c_str()
+            );
+        }
+
+        if (layout.has_send_all) {
+            const auto& az = layout.send_all_zone;
+            const bool is_hot = hover.matched && hover.send_to_all;
+            const ImU32 fill_col = is_hot
+                ? IM_COL32(22, 118, 92, std::clamp(static_cast<int>(185.0f * pulse), 0, 235))
+                : IM_COL32(18, 38, 42, 216);
+            const ImU32 rim_col = is_hot
+                ? IM_COL32(110, 231, 183, 255)
+                : IM_COL32(52, 211, 153, static_cast<int>(210.0f * pulse));
+            dl->AddRectFilled(az.r0, az.r1, fill_col, 14.0f);
+            dl->AddRect(az.r0, az.r1, rim_col, 14.0f, 0, is_hot ? 2.8f : 1.8f);
+            const ImVec2 ac((az.r0.x + az.r1.x) * 0.5f, (az.r0.y + az.r1.y) * 0.5f);
+            const ImVec2 tsz = font ? font->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, az.label.c_str()) : ImGui::CalcTextSize(az.label.c_str());
+            dl->AddText(
+                font,
+                font_sz,
+                ImVec2(ac.x - tsz.x * 0.5f, ac.y - tsz.y * 0.5f),
+                IM_COL32(242, 255, 250, 255),
+                az.label.c_str()
+            );
+        }
+    } else {
+        const std::string cue = (targets.size() == 1)
+            ? ("Drop files to send to " + targets[0].device_name)
+            : std::string("No connected devices — connect a device first");
+        draw_pill(
+            ImVec2(p0.x + w * 0.5f, p0.y + h * 0.5f),
+            cue,
+            IM_COL32(18, 8, 34, 236),
+            IM_COL32(216, 180, 254, boost_alpha(190.0f, pulse, 28)),
+            IM_COL32(252, 248, 255, 252)
+        );
+    }
+
+    // Subtle bounded white / lavender / purple square pixel particles (rendered above zones)
     for (const auto& p : state.particles) {
         if (!p.alive) continue;
         const float t = std::clamp(p.age / p.max_age, 0.0f, 1.0f);
         const float fade = (1.0f - t) * (1.0f - t);
-        const int alpha = static_cast<int>(195.0f * fade);
+        const int alpha = std::clamp(static_cast<int>(233.0f * fade), 0, 255);
         if (alpha <= 2) continue;
         const ImU32 col = (p.color_idx == 0u)
             ? IM_COL32(252, 248, 255, alpha)
@@ -490,26 +681,6 @@ void render_transfers_portal_drag_overlay(
             col
         );
     }
-
-    // Minimal centered drop cue badge
-    const char* cue = "Drop files to send";
-    ImFont* font = label_font ? label_font : ImGui::GetFont();
-    const float font_sz = font ? font->FontSize : ImGui::GetFontSize();
-    const ImVec2 tsz = font ? font->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, cue) : ImGui::CalcTextSize(cue);
-    const float pad_x = 18.0f;
-    const float pad_y = 10.0f;
-    const ImVec2 cx(p0.x + w * 0.5f, p0.y + h * 0.5f);
-    const ImVec2 b0(cx.x - tsz.x * 0.5f - pad_x, cx.y - tsz.y * 0.5f - pad_y);
-    const ImVec2 b1(cx.x + tsz.x * 0.5f + pad_x, cx.y + tsz.y * 0.5f + pad_y);
-    dl->AddRectFilled(b0, b1, IM_COL32(18, 8, 34, 215), 10.0f);
-    dl->AddRect(b0, b1, IM_COL32(216, 180, 254, static_cast<int>(190.0f * pulse)), 10.0f, 0, 1.4f);
-    dl->AddText(
-        font,
-        font_sz,
-        ImVec2(cx.x - tsz.x * 0.5f, cx.y - tsz.y * 0.5f),
-        IM_COL32(248, 242, 255, 240),
-        cue
-    );
 
     dl->PopClipRect();
 }
